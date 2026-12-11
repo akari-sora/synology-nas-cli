@@ -145,7 +145,7 @@ assert (c["disk_model"], c["disk_version"], c["mac"]) == ("DS918+", "6.2.3", "00
 assert c["detail"] == "DSM is not running on 127.0.0.1: Web Assistant status sys_migrat — disks from DS918+ DSM 6.2.3"
 assert c["next_step"] == f"open http://127.0.0.1:{WA} to migrate", c
 c = discover.classify("127.0.0.1", [("http", DSM)])
-assert c == {"ip": "127.0.0.1", "kind": "dsm", "url": f"http://127.0.0.1:{DSM}", "title": "nas-office & co\\x1b[31m"}, c
+assert c == {"ip": "127.0.0.1", "kind": "dsm", "url": f"http://127.0.0.1:{DSM}", "title": "nas-office & co[31m"}, c
 # the title is looked for in the first 16 KB only (a pathological page stays fast)
 t0 = time.monotonic()
 assert discover._title("<title>" * 60000) is None and time.monotonic() - t0 < 1.0, time.monotonic() - t0
@@ -157,6 +157,14 @@ assert c["kind"] == "dsm" and c["url"].endswith(str(DSM)), c
 c = discover.classify("127.0.0.1", [("http", RD)])
 assert c["kind"] == "other" and c["redirect"] == "https://127.0.0.1:5001/", c
 assert discover.classify("127.0.0.1", [("http", DEAD)])["kind"] == "no_answer"
+# device strings in the data: capped, control and bidi-override characters removed; odd types coerced
+STATE["data"]["dsinfo"].update(hostname="evil\u202e\x1b[2Jname" + "h" * 500, model="DS\x00920+\u2066", disk_count="4",
+                               is_installing="yes")
+c = discover.classify("127.0.0.1", [("http", WA)])
+assert c["hostname"] == "evil[2Jname" + "h" * (discover.DEVICE_TEXT_MAX - 11) and c["model"] == "DS920+", c
+assert c["disk_count"] is None and c["is_installing"] is None, c
+assert not any(ch in json.dumps(c, ensure_ascii=False) for ch in ("\u202e", "\x1b", "\x00", "\u2066")), c
+STATE["data"]["dsinfo"].update(hostname="SynologyNAS", model="DS920+", disk_count=4, is_installing=False)
 # a status that is not a string (list, object, number) is an unknown status, not a crash
 for odd in (["sys_migrat"], {"a": 1}, 7):
     STATE["data"]["dsinfo"]["status"] = odd

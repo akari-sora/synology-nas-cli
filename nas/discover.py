@@ -13,7 +13,8 @@ No credentials are sent. These requests go through `_get()`: a plain HTTP/1.0 GE
 redirects followed), no certificate check or trust-on-first-use pin, because nothing secret is sent and a pin for
 a box that may be a different device (or Web Assistant) must not be recorded; each request ends within its timeout
 however slowly the peer sends, and reads at most MAX_BODY bytes. Text the devices send (titles, hostnames,
-Server headers) is data: it is passed through `clean()` before it is printed.
+Server headers) is data: in --json / MCP results it is capped at DEVICE_TEXT_MAX characters with control and
+bidi-override characters removed (`_text`), and passed through `clean()` before it is printed.
 """
 
 from __future__ import annotations
@@ -45,6 +46,28 @@ STATUS_TEXT = {
     "sys_migrat": "disks from another model or DSM version: Web Assistant offers Migrate",
     "sys_crash": "DSM has been reset (e.g. RESET button Mode 2) and has to be reinstalled",
 }
+
+
+DEVICE_TEXT_MAX = 160
+# C0 / C1 controls and the bidi embedding / override / isolate marks (they can reorder what a terminal shows)
+_UNSAFE_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _text(v, limit: int = DEVICE_TEXT_MAX) -> str | None:
+    """A value a device sent, as data: text (lists / objects as JSON), unsafe characters removed, capped."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        v = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
+    return _UNSAFE_CHARS.sub("", v)[:limit]
+
+
+def _flag(v):
+    return v if isinstance(v, bool) else None
+
+
+def _num(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
 def norm_mac(mac) -> str | None:
@@ -196,16 +219,16 @@ def web_assistant_info(host: str, base: str, data: dict) -> dict:
     """The fields of get_state.cgi worth showing, a one-line detail and the next step (base: where it answered)."""
     ds = data.get("dsinfo") or {}
     disk = ds.get("disk_sysinfo") if isinstance(ds.get("disk_sysinfo"), dict) else {}
-    status = ds.get("status")
-    if status is not None and not isinstance(status, str):  # not a status this code knows: shown as text
-        status = clean(json.dumps(status) if isinstance(status, (dict, list)) else status, 40)
+    status = _text(ds.get("status"), 40)  # not a string (list, object): shown as text, an unknown status
     url = base
-    info = {"status": status, "status_text": STATUS_TEXT.get(status) if status else None, "model": ds.get("model"),
-            "hostname": ds.get("hostname"), "build_ver": ds.get("build_ver"), "mac": norm_mac(ds.get("mac_addr")),
-            "disk_count": ds.get("disk_count"), "has_disk": data.get("has_disk"),
-            "is_installing": ds.get("is_installing"), "internet_install_version": ds.get("internet_install_version"),
-            "disk_model": disk.get("model"), "disk_version": disk.get("version"), "disk_build": disk.get("build_num"),
-            "url": url}
+    build = disk.get("build_num")
+    info = {"status": status, "status_text": STATUS_TEXT.get(status) if status else None, "model": _text(ds.get("model")),
+            "hostname": _text(ds.get("hostname")), "build_ver": _text(ds.get("build_ver")),
+            "mac": norm_mac(ds.get("mac_addr")), "disk_count": _num(ds.get("disk_count")),
+            "has_disk": _flag(data.get("has_disk")), "is_installing": _flag(ds.get("is_installing")),
+            "internet_install_version": _text(ds.get("internet_install_version")),
+            "disk_model": _text(disk.get("model")), "disk_version": _text(disk.get("version")),
+            "disk_build": build if _num(build) is not None else _text(build, 40), "url": url}
     detail = f"DSM is not running on {host}: Web Assistant status {clean(status, 40)}"
     if info["disk_model"] or info["disk_version"]:
         detail += f" — disks from {clean(info['disk_model'] or '?', 40)} DSM {clean(info['disk_version'] or '?', 20)}"
@@ -213,7 +236,7 @@ def web_assistant_info(host: str, base: str, data: dict) -> dict:
         detail += f" — {info['status_text']}"
     if info["is_installing"]:
         step = f"DSM is being installed; wait, then open {url}"
-    elif data.get("has_disk") is False:
+    elif info["has_disk"] is False:
         step = f"no disk found: insert the disks, then open {url}"
     elif status == "sys_migrat":
         step = f"open {url} to migrate"
@@ -246,8 +269,8 @@ def web_assistant_at(origins: list, include_default_port: bool = True, include_o
 def _title(body: str) -> str | None:
     # only the head of the page: a lazy match over a large page with many "<title" and no "</title>" is quadratic
     m = re.search(r"<title[^>]*>(.*?)</title>", (body or "")[:16384], re.I | re.S)
-    # DSM titles use &nbsp; between words; any Unicode space becomes one plain space before clean()
-    return (clean(re.sub(r"\s+", " ", html.unescape(m.group(1))).strip(), 120) or None) if m else None
+    # DSM titles use &nbsp; between words; any Unicode space becomes one plain space
+    return (_text(re.sub(r"\s+", " ", html.unescape(m.group(1))).strip(), 120) or None) if m else None
 
 
 def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) -> dict:
@@ -265,9 +288,8 @@ def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) 
             st2, _, page = _get(base + "/", timeout, op)
             return {"ip": host, "kind": "dsm", "url": base, "title": _title(page) if st2 == 200 else None}
         if st is not None:
-            server = hdr.get("server")
-            seen.append({"url": base, "http_status": st, "server": clean(server, 80) if server else None,
-                         "redirect": clean(hdr.get("location"), 120) if hdr.get("location") else None})
+            seen.append({"url": base, "http_status": st, "server": _text(hdr.get("server"), 80) or None,
+                         "redirect": _text(hdr.get("location"), 120) or None})
     if seen:
         return dict(seen[0], ip=host, kind="other")
     return {"ip": host, "kind": "no_answer", "url": None}
@@ -294,12 +316,12 @@ def _summary(h: dict) -> str:
     if h["kind"] == "web_assistant":
         return f"{clean(h.get('model') or '?', 30)}  {h['detail']}"
     if h["kind"] == "dsm":
-        return f"DSM at {h['url']}" + (f"  title \"{h['title']}\"" if h.get("title") else "")
+        return f"DSM at {h['url']}" + (f"  title \"{clean(h['title'], 120)}\"" if h.get("title") else "")
     if h["kind"] == "other" and h.get("error"):
         return f"could not classify: {h['error']}"
     if h["kind"] == "other":
-        return (f"HTTP {h['http_status']} at {h['url']}" + (f"  Server: {h['server']}" if h.get("server") else "")
-                + (f"  redirect to {h['redirect']}" if h.get("redirect") else ""))
+        return (f"HTTP {h['http_status']} at {h['url']}" + (f"  Server: {clean(h['server'], 80)}" if h.get("server") else "")
+                + (f"  redirect to {clean(h['redirect'], 120)}" if h.get("redirect") else ""))
     return "no answer on " + ", ".join(f"{p}" for _, p in ENDPOINTS)
 
 
