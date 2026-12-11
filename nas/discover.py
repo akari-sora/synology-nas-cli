@@ -1,0 +1,296 @@
+"""`discover`: find Synology boxes on the LAN and tell a running DSM from Synology Web Assistant (DSM not
+installed or not booted) from anything else that answers on port 5000/5001.
+
+Candidates come from the ARP table (Synology MAC prefixes) plus `--host` addresses, and with `--subnet` from a
+TCP probe of ports 5000/5001 on every address (bounded concurrency, short timeouts). Each candidate is
+classified by what it answers, not by the open port (AirPlay receivers listen on 5000 too, `Server: AirTunes`):
+
+- web_assistant: GET /webman/get_state.cgi returns JSON with data.dsinfo (model, status, disk_sysinfo, ...);
+- dsm: GET /webapi/query.cgi?api=SYNO.API.Info returns {"success": true, ...}; the login page <title> is shown;
+- other: anything else.
+
+No credentials are sent. These requests go through `opener()`: no proxies, no redirects followed, and no
+certificate check or trust-on-first-use pin, because nothing secret is sent and a pin for a box that may be
+a different device (or Web Assistant) must not be recorded. Text the devices send (titles, hostnames,
+Server headers) is data: it is passed through `clean()` before it is printed.
+"""
+
+from __future__ import annotations
+
+import html
+import ipaddress
+import json
+import os
+import re
+import ssl
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .errors import NasError
+from .ioc import clean
+
+SYNOLOGY_OUIS = ("00:11:32", "90:09:d0")
+WEB_ASSISTANT_PORT = 5000
+ENDPOINTS = [("http", 5000), ("https", 5001)]  # (scheme, port) tried on every candidate
+MAX_SUBNET = 4096
+HTTP_TIMEOUT = 4.0
+
+# Web Assistant statuses seen on real boxes; any other value is reported as it is.
+STATUS_TEXT = {
+    "sys_migrat": "disks from another model or DSM version: Web Assistant offers Migrate",
+    "sys_crash": "DSM has been reset (e.g. RESET button Mode 2) and has to be reinstalled",
+}
+
+
+def norm_mac(mac) -> str | None:
+    """'0:11:32:a:b:4f' (macOS arp drops leading zeros) or '00-11-32-0A-0B-4F' -> '00:11:32:0a:0b:4f'."""
+    parts = re.split(r"[:-]", str(mac or "").strip())
+    if len(parts) != 6 or not all(1 <= len(p) <= 2 for p in parts):
+        return None
+    try:
+        return ":".join("%02x" % int(p, 16) for p in parts)
+    except ValueError:
+        return None
+
+
+def is_synology(mac: str | None) -> bool:
+    return bool(mac) and mac[:8] in SYNOLOGY_OUIS
+
+
+_ARP_BSD = re.compile(r"\((\d{1,3}(?:\.\d{1,3}){3})\) at ([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})")
+_ARP_WIN = re.compile(r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})\s", re.M)
+_ARP_PROC = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3})\s+\S+\s+\S+\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s", re.M)
+
+
+def parse_arp(text: str) -> dict:
+    """{ip: mac} from `arp -an` (macOS, BSD, Linux net-tools), Windows `arp -a` or /proc/net/arp."""
+    out = {}
+    for rx in (_ARP_BSD, _ARP_WIN, _ARP_PROC):
+        for ip, mac in rx.findall(text or ""):
+            m = norm_mac(mac)
+            if m and m != "00:00:00:00:00:00":
+                out.setdefault(ip, m)
+    return out
+
+
+def read_arp() -> str:
+    """The ARP table as text ('' when it cannot be read)."""
+    try:
+        with open("/proc/net/arp", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        pass
+    try:
+        p = subprocess.run(["arp", "-a"] if os.name == "nt" else ["arp", "-an"], capture_output=True, text=True,
+                           timeout=10)
+        return p.stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+def opener():
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # discovery sends nothing secret; see the module docstring
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
+                                       urllib.request.HTTPSHandler(context=ctx))
+
+
+def _get(url: str, timeout: float, op=None) -> tuple:
+    """(HTTP status, headers, body text up to 256 KB) or (None, {}, error text)."""
+    try:
+        with (op or opener()).open(urllib.request.Request(url, headers={"User-Agent": "synology-nas-cli"}),
+                                   timeout=timeout) as r:
+            return r.status, dict(r.headers), r.read(262144).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read(65536).decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        return e.code, dict(e.headers or {}), body
+    except Exception as e:  # refused, timeout, TLS on a plain port, ...
+        return None, {}, f"{type(e).__name__}: {getattr(e, 'reason', e)}"
+
+
+def _json(body: str):
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+def _url(scheme: str, host: str, port: int) -> str:
+    h = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{h}:{port}"
+
+
+def get_state(base: str, timeout: float = HTTP_TIMEOUT, op=None) -> dict | None:
+    """Web Assistant's get_state.cgi data ({has_disk, dsinfo: {...}}), or None (DSM answers with an HTML page)."""
+    st, _, body = _get(base + "/webman/get_state.cgi", timeout, op)
+    d = _json(body) if st == 200 else None
+    if isinstance(d, dict) and d.get("success") and isinstance(d.get("data"), dict) and \
+            isinstance(d["data"].get("dsinfo"), dict):
+        return d["data"]
+    return None
+
+
+def web_assistant_info(host: str, base: str, data: dict) -> dict:
+    """The fields of get_state.cgi worth showing, a one-line detail and the next step (base: where it answered)."""
+    ds = data.get("dsinfo") or {}
+    disk = ds.get("disk_sysinfo") if isinstance(ds.get("disk_sysinfo"), dict) else {}
+    status = ds.get("status")
+    url = base
+    info = {"status": status, "status_text": STATUS_TEXT.get(status), "model": ds.get("model"),
+            "hostname": ds.get("hostname"), "build_ver": ds.get("build_ver"), "mac": norm_mac(ds.get("mac_addr")),
+            "disk_count": ds.get("disk_count"), "has_disk": data.get("has_disk"),
+            "is_installing": ds.get("is_installing"), "internet_install_version": ds.get("internet_install_version"),
+            "disk_model": disk.get("model"), "disk_version": disk.get("version"), "disk_build": disk.get("build_num"),
+            "url": url}
+    detail = f"DSM is not running on {host}: Web Assistant status {clean(status, 40)}"
+    if info["disk_model"] or info["disk_version"]:
+        detail += f" — disks from {clean(info['disk_model'] or '?', 40)} DSM {clean(info['disk_version'] or '?', 20)}"
+    elif info["status_text"]:
+        detail += f" — {info['status_text']}"
+    if info["is_installing"]:
+        step = f"DSM is being installed; wait, then open {url}"
+    elif data.get("has_disk") is False:
+        step = f"no disk found: insert the disks, then open {url}"
+    elif status == "sys_migrat":
+        step = f"open {url} to migrate"
+    elif status == "sys_crash":
+        step = f"open {url} to reinstall DSM"
+    else:
+        step = f"open {url} (Synology Web Assistant)"
+    info.update(detail=detail, next_step=step)
+    return info
+
+
+def web_assistant_at(origins: list, include_default_port: bool = True, include_origin: bool = True,
+                     timeout: float = HTTP_TIMEOUT) -> dict | None:
+    """First origin whose host answers as Web Assistant: on the origin itself (include_origin) and on
+    http://HOST:5000 (include_default_port). {"origin", "ip", ...web_assistant_info} or None."""
+    op = opener()
+    for origin in origins:
+        u = urllib.parse.urlsplit(origin)
+        if not u.hostname:
+            continue
+        bases = [origin.rstrip("/")] if include_origin else []
+        if include_default_port:
+            bases.append(_url("http", u.hostname, WEB_ASSISTANT_PORT))
+        for base in dict.fromkeys(bases):
+            data = get_state(base, timeout, op)
+            if data is not None:
+                return dict(web_assistant_info(u.hostname, base, data), origin=origin, ip=u.hostname)
+    return None
+
+
+def _title(body: str) -> str | None:
+    m = re.search(r"<title[^>]*>(.*?)</title>", body or "", re.I | re.S)
+    return (clean(html.unescape(m.group(1)).strip(), 120) or None) if m else None
+
+
+def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) -> dict:
+    """{ip, kind: dsm | web_assistant | other | no_answer, url, ...} from what host answers on the endpoints."""
+    op = op or opener()
+    seen = []
+    for scheme, port in endpoints or ENDPOINTS:
+        base = _url(scheme, host, port)
+        data = get_state(base, timeout, op)
+        if data is not None:
+            return dict(web_assistant_info(host, base, data), ip=host, kind="web_assistant")
+        st, hdr, body = _get(base + "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth",
+                             timeout, op)
+        d = _json(body) if st == 200 else None
+        if isinstance(d, dict) and d.get("success") is True:
+            st2, _, page = _get(base + "/", timeout, op)
+            return {"ip": host, "kind": "dsm", "url": base, "title": _title(page) if st2 == 200 else None}
+        if st is not None:
+            server = hdr.get("Server") or hdr.get("server")
+            seen.append({"url": base, "http_status": st, "server": clean(server, 80) if server else None,
+                         "redirect": clean(hdr.get("Location"), 120) if hdr.get("Location") else None})
+    if seen:
+        return dict(seen[0], ip=host, kind="other")
+    return {"ip": host, "kind": "no_answer", "url": None}
+
+
+def _subnet_hosts(cidr: str) -> list:
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError as e:
+        raise NasError(f"--subnet {cidr!r}: {e}")
+    if net.num_addresses > MAX_SUBNET:
+        raise NasError(f"--subnet {cidr} has {net.num_addresses} addresses; at most {MAX_SUBNET} (a /20) per run")
+    return [str(h) for h in (net.hosts() if net.num_addresses > 2 else net)]
+
+
+def _summary(h: dict) -> str:
+    if h["kind"] == "web_assistant":
+        return f"{clean(h.get('model') or '?', 30)}  {h['detail']}"
+    if h["kind"] == "dsm":
+        return f"DSM at {h['url']}" + (f"  title {h['title']!r}" if h.get("title") else "")
+    if h["kind"] == "other":
+        return (f"HTTP {h['http_status']} at {h['url']}" + (f"  Server: {h['server']}" if h.get("server") else "")
+                + (f"  redirect to {h['redirect']}" if h.get("redirect") else ""))
+    return "no answer on " + ", ".join(f"{p}" for _, p in ENDPOINTS)
+
+
+def discover(args):
+    from .commands import probe_ports
+    arp = parse_arp(read_arp())
+    candidates = {ip: "arp" for ip, mac in arp.items() if is_synology(mac)}
+    for h in getattr(args, "host", None) or []:
+        candidates.setdefault(h, "host")
+    scanned = []
+    for cidr in getattr(args, "subnet", None) or []:
+        hosts = _subnet_hosts(cidr)
+        scanned.append(cidr)
+        ports = {p: "" for _, p in ENDPOINTS}
+        res = probe_ports([(h, h) for h in hosts], ports, args.probe_timeout)
+        for h in hosts:
+            if any(res[(h, p)] == "OPEN" for p in ports):
+                candidates.setdefault(h, "subnet")
+        arp.update(parse_arp(read_arp()))  # the probe filled the ARP table
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        found = list(ex.map(lambda ip: classify(ip, timeout=args.timeout), sorted(candidates, key=_ip_key)))
+    for h in found:
+        h["source"] = candidates[h["ip"]]
+        h["mac"] = h.get("mac") or arp.get(h["ip"])
+    # one device per MAC prefix: a NAS with two LAN ports has two addresses whose MACs differ in the last byte
+    groups = {}
+    for h in found:
+        key = h["mac"][:14] if h.get("mac") and (is_synology(h["mac"]) or h["kind"] != "other") else h["ip"]
+        groups.setdefault(key, []).append(h)
+    devices = [{"key": k, "ips": [h["ip"] for h in hs], "macs": sorted({h["mac"] for h in hs if h.get("mac")}),
+                "kind": next((h["kind"] for h in hs if h["kind"] in ("web_assistant", "dsm")), hs[0]["kind"])}
+               for k, hs in groups.items()]
+    lines = []
+    if not found:
+        lines.append("No Synology device found" + ("" if scanned else " in the ARP table") + ". "
+                     + ("Try --subnet 192.168.1.0/24 (your LAN) or --host IP." if not scanned else ""))
+    for dev in devices:
+        hs = groups[dev["key"]]
+        macs = "/".join([dev["macs"][0]] + [m[15:] for m in dev["macs"][1:]]) if dev["macs"] else "-"
+        lines.append(f"{', '.join(dev['ips'])}  [{macs}]  {dev['kind']}")
+        for h in hs:
+            lines.append(f"    {h['ip']}: {_summary(h)}")
+            if h.get("next_step"):
+                lines.append(f"    -> {h['next_step']}")
+    data = {"hosts": found, "devices": devices, "sources": {"arp_synology": sum(1 for v in candidates.values() if v == "arp"),
+                                                            "subnets": scanned, "hosts": list(getattr(args, "host", None) or [])}}
+    return lines, data
+
+
+def _ip_key(ip: str):
+    try:
+        a = ipaddress.ip_address(ip)
+        return (a.version, int(a), "")
+    except ValueError:
+        return (9, 0, ip)

@@ -12,6 +12,7 @@ Common issues encountered when hardening or operating a Synology NAS with `nas`,
 - [8. The "DSM says up to date but is not" case](#8-the-dsm-says-up-to-date-but-is-not-case)
 - [9. TLS certificate pin changes (`nas trust`)](#9-tls-certificate-pin-changes-nas-trust)
 - [10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)](#10-crashed-or-degraded-pools-and-volumes-reuse_n-after-a-reinstall)
+- [11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)](#11-dsm-not-running-synology-web-assistant-answers-sys_migrat-sys_crash)
 
 ---
 
@@ -291,4 +292,28 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
 2. **Degraded (readable):** back up what matters first, then repair with a replacement disk in Storage Manager (`Storage Manager > Storage Pool > Repair`).
 3. **Several pools with one member each (`pool_fragments`):** find the disks that belonged to the same old arrays (the other members) and put them in together. Repair, Delete or creating a new pool on these disks writes to them; leave them as they are while the data is still wanted.
 4. **Silence the beep** while you work: `nas beep off` (what Control Panel's "Beep off" button sends; it stops the current beep and leaves the alarm settings on, so the next event beeps again).
+
+---
+
+## 11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)
+
+### Symptoms
+
+- `nas doctor` / `nas setup` print `DSM is not running on 192.0.2.10: Web Assistant status sys_migrat — disks from DS918+ DSM 6.2.3` with `-> open http://192.0.2.10:5000 to migrate` (older versions: a generic origin or login failure, e.g. `SYNO.API.Info query failed`, or the HTTPS origin refusing connections).
+- A browser on `http://IP:5000` shows "Synology Web Assistant" instead of the DSM login page.
+
+### Cause
+
+- DSM is not installed or not booted on the disks. `sys_migrat`: the disks were moved from another model or carry an older DSM (`disk_sysinfo` names it), so DSM waits for Migrate (or a reinstall). `sys_crash`: DSM was reset with the RESET button (Mode 2) and has to be reinstalled. While Web Assistant runs there is no DSM API to sign in to, and port 5001 is usually closed.
+
+### Fix
+
+1. **Find the box and its state** (no sign-in, nothing is sent but HTTP GETs):
+   ```bash
+   nas discover                          # Synology MAC addresses in this computer's ARP table
+   nas discover --subnet 192.168.1.0/24  # plus a TCP probe of 5000/5001 on every address of the LAN
+   ```
+   Each address is `dsm`, `web_assistant` (status, model, the model/DSM found on the disks, next step) or `other` (e.g. an AirPlay receiver on port 5000). Two addresses with MACs that differ only in the last byte are the two LAN ports of one NAS.
+2. **Open `http://IP:5000`** and follow Web Assistant: Migrate for `sys_migrat`, install DSM for `sys_crash`. Read what each option keeps before choosing; if the data on the disks matters, check the pools with `nas storage` once DSM runs, before creating or repairing anything.
+3. **Then** `nas setup` / `nas doctor` again.
 

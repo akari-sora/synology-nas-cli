@@ -9,14 +9,16 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, incident, manage, onboard, selfmon, storage, upgrade
+from . import __version__, alert, commands, config, discover, incident, manage, onboard, selfmon, storage, upgrade
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
 
 COMMANDS = {
     "setup": (None, "write the config and sign in once; reports missing information as JSON (exit 3)"),
-    "doctor": (None, "check config, credentials, origin, TLS, login, DSM version, 2FA, capabilities, clock"),
+    "doctor": (None, "check config, credentials, origin, TLS, login, DSM version, beep, 2FA, capabilities, clock"),
+    "discover": (None, "find Synology boxes on the LAN (ARP, --subnet, --host) and tell DSM from Web Assistant "
+                       "(DSM not installed / migratable / reset) from other devices; sends no credentials"),
     "whoami": (commands.whoami, "log in and show backend, origin, credential source, account, admin flag, DSM version"),
     "status": (commands.status, "model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19 and overall DSM-patch verdict"),
     "net": (commands.net, "interfaces, PPPoE, firewall"),
@@ -79,7 +81,7 @@ incident.rescue_commit):
   the capture. JSON: schemas/incident-rescue.schema.json.""",
 }
 
-NO_SESSION = ("config", "login", "logout", "trust", "mcp", "setup", "doctor")
+NO_SESSION = ("config", "login", "logout", "trust", "mcp", "setup", "doctor", "discover")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -113,6 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--timeout", type=int, default=3600, help="give up polling after N seconds")
             sp.add_argument("--pattern", help="override the glob list (comma-separated, one search task each), "
                                               "e.g. '*.html' as a positive control")
+        if name == "discover":
+            sp.add_argument("--subnet", action="append", metavar="CIDR",
+                            help="also TCP-probe ports 5000/5001 on every address of this network (repeatable; at most "
+                                 f"{discover.MAX_SUBNET} addresses each), e.g. 192.168.1.0/24")
+            sp.add_argument("--host", action="append", metavar="IP", help="also classify this address (repeatable)")
+            sp.add_argument("--probe-timeout", type=float, default=0.5, help="seconds per TCP connect (--subnet)")
+            sp.add_argument("--timeout", type=float, default=discover.HTTP_TIMEOUT, help="seconds per HTTP request")
         if name == "exposure":
             sp.add_argument("--probe-timeout", type=float, default=1.5, help="seconds per TCP connect")
         if name == "logs":
@@ -459,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
                     lines, data, rc = onboard.doctor(args, config_error)
                 print(json.dumps(data, ensure_ascii=False, indent=2, default=str) if args.json else _paint("\n".join(lines)))
                 return rc
+            elif args.cmd == "discover":
+                lines, data = discover.discover(args)
             elif args.cmd == "login":
                 lines, data = login_cmd(args, lan)
             else:

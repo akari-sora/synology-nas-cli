@@ -51,6 +51,7 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | Disks, SMART, temperatures, pools, volumes, UPS, CPU, memory | `nas health` |
 | Why a pool is degraded / crashed: RAID members present vs designed, missing slots, sataN vs Drive N | `nas storage` |
 | Why the NAS beeps; silence the current beep (alarm settings stay on) | `nas beep`, `nas beep off` |
+| Find the NAS on the LAN; is DSM running or only Synology Web Assistant (migrate / reinstall)? | `nas discover [--subnet CIDR]` |
 | Interfaces, PPPoE public address, firewall | `nas net` |
 | SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock | `nas services` |
 | Shares, packages (SA-26:14), containers, users and 2FA, scheduled tasks | `nas inventory` |

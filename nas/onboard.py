@@ -19,7 +19,7 @@ import shutil
 import socket
 import sys
 
-from . import advisories, commands, config
+from . import advisories, commands, config, discover
 from .backends import (PasswordBackend, _host_port, describe_error, load_pins, open_session, origin_key)
 from .credentials import Credentials, parse_op_ref
 from .errors import (AuthFailed, Blocked, CertificateChanged, InputRequired, NasError, Unreachable, can_prompt)
@@ -198,6 +198,25 @@ def setup(args):
     b.trust_device = bool(args.trust_device)
     data = {"config": path, "written": True, "origin": None, "account": None, "credentials": creds.describe(),
             "tls": {"mode": "verify" if cfg["tls"]["verify"] else "pin"}, "login": None}
+
+    def not_running(wa):  # Synology Web Assistant answers instead of DSM: nothing to sign in to
+        data.update(origin=wa["origin"], login="not attempted: DSM is not running (Synology Web Assistant)",
+                    web_assistant=wa)
+        return [f"Config written to {path}.", wa["detail"], f"  -> {wa['next_step']}",
+                "Then run nas setup again (or nas doctor)."], data, Unreachable.exit_code
+
+    t = cfg["connect_timeout"]
+    try:
+        origin = b.select_origin()
+    except Unreachable as e:
+        wa = discover.web_assistant_at(cfg["origins"], include_origin=False, timeout=t)
+        if wa:
+            return not_running(wa)
+        data.update(login=f"failed: {e}")
+        return [f"Config written to {path}.", f"Login not possible: {e}"], data, e.exit_code
+    wa = discover.web_assistant_at([origin], include_default_port=False, timeout=t)
+    if wa:
+        return not_running(wa)
     try:
         b.login()
         info = b.call_many([{"api": "SYNO.Core.System", "method": "info", "version": 1}])[0]
@@ -214,6 +233,11 @@ def setup(args):
     except (Blocked, Unreachable, CertificateChanged) as e:
         data.update(origin=b.origin, login=f"failed: {e}")
         return [f"Config written to {path}.", f"Login not possible: {e}"], data, e.exit_code
+    except NasError:  # no DSM API answer (e.g. SYNO.API.Info unreadable): Web Assistant on port 5000?
+        wa = discover.web_assistant_at([origin], include_origin=False, timeout=t)
+        if wa:
+            return not_running(wa)
+        raise
     pin = load_pins(config.path(cfg["tls"]["known_certs_file"])).get(origin_key(b.origin)) if not cfg["tls"]["verify"] else None
     data["tls"]["sha256"] = (pin or {}).get("sha256")
     data.update(origin=b.origin, account=b.account, login="ok",
@@ -271,7 +295,7 @@ def doctor(args, config_error: str | None = None):
     else:
         add("credentials", "skip", f"--backend {backend} signs in without stored credentials")
 
-    reachable = None
+    reachable, wa = None, None
     if backend == "password":
         if not cfg["origins"]:
             add("origin", "fail", "no origin configured", "Ask the human: " + ASK["origin"] + " Then: nas setup --origin URL")
@@ -285,13 +309,21 @@ def doctor(args, config_error: str | None = None):
                     reachable = reachable or o
                 except OSError as e:
                     states.append(f"{o} {type(e).__name__}")
-            if reachable:
+            t = cfg["connect_timeout"]
+            # Synology Web Assistant (DSM not installed, migratable, reset) answers on port 5000 instead of DSM
+            wa = discover.web_assistant_at([reachable], include_default_port=False, timeout=t) if reachable else \
+                discover.web_assistant_at(cfg["origins"], include_origin=False, timeout=t)
+            if wa:
+                add("origin", "fail", f"{wa['detail']} ({'; '.join(states)})", wa["next_step"])
+            elif reachable:
                 add("origin", "ok", "; ".join(states))
             else:
                 add("origin", "fail", "; ".join(states), "Ask the human: is the NAS on and is this computer on its LAN or "
                     "VPN? (nas setup --origin URL to change the address)")
 
-        if cfg["tls"]["verify"]:
+        if wa:
+            add("tls", "skip", "DSM is not running (Synology Web Assistant)")
+        elif cfg["tls"]["verify"]:
             add("tls", "ok", "tls.verify: certificates are checked against the system CAs")
         elif reachable:
             pin = load_pins(config.path(cfg["tls"]["known_certs_file"])).get(origin_key(reachable))
@@ -302,7 +334,7 @@ def doctor(args, config_error: str | None = None):
             add("tls", "skip", "no reachable origin")
 
     sysinfo, session, needs_otp = None, None, False
-    if backend != "password" or (cred_ok and reachable):
+    if backend != "password" or (cred_ok and reachable and not wa):
         try:
             session = open_session(backend)
             r = session.call("SYNO.Core.System", "info", version=1)
@@ -325,7 +357,14 @@ def doctor(args, config_error: str | None = None):
             add("login", "fail", str(e), "Ask the human whether the DSM certificate was replaced; if yes: "
                 f"nas trust --reset {origin_key(reachable) if reachable else 'ORIGIN'}")
         except NasError as e:
-            add("login", "fail", str(e), "nas doctor (after fixing the reported problem)")
+            wa = discover.web_assistant_at([reachable], include_origin=False, timeout=cfg["connect_timeout"]) \
+                if backend == "password" and reachable else None
+            if wa:
+                add("login", "fail", f"{wa['detail']} ({e})", wa["next_step"])
+            else:
+                add("login", "fail", str(e), "nas doctor (after fixing the reported problem)")
+    elif wa:
+        add("login", "skip", "DSM is not running (Synology Web Assistant)")
     else:
         add("login", "skip", "credentials or origin not ready")
 

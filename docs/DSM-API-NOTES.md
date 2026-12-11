@@ -112,6 +112,15 @@ Error codes (common / `SYNO.API.Auth`):
 - `disks[]`: `id` (`sataN`), `name` / `longName` (`Drive N`, the bay number DSM's UI shows, 硬碟 N in Chinese; it need not match N in `sataN`), `model` (trailing spaces), `status`, `smart_status`, `temp`, `size_total` (bytes, string), `used_by` (pool id, empty when unused), `unc` (bad sectors), `serial` (not printed by `nas`).
 - `raidStatus` and `raidCrashedReason` are reported as numbers; their meanings are not documented (`nas storage --json` passes them through as `raid_status` / `crashed_reason`).
 
+## Synology Web Assistant (DSM not running) and discovery
+
+- When DSM is not installed or not booted (disks from another model, after a Mode 2 reset, a new box), port 5000 serves "Synology Web Assistant". `GET http://IP:5000/webman/get_state.cgi` (no session) returns `{"success": true, "data": {"has_disk": true, "dsinfo": {"model": "DS920+", "status": "sys_migrat", "build_ver": "6.2.4-25556", "ip_addr": "...", "mac_addr": "00:11:32:..", "disk_count": 4, "is_installing": false, "internet_install_version": "DSM 7.4.1-90080", "disk_sysinfo": {"model": "DS918+", "version": "6.2.3", "build_num": 25426, "admin_port": 5000}, "hostname": "SynologyNAS", ...}}}`.
+- `dsinfo.status` values seen: `sys_migrat` (the disks come from another model / DSM version; Web Assistant offers Migrate; `disk_sysinfo` says from what), `sys_crash` (after a RESET-button Mode 2 reset: "DSM has been reset", reinstall). Other values are shown as they are, with "open http://IP:5000".
+- With DSM up, `/webman/get_state.cgi` returns an HTML error page and `webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth` returns `{"success": true, ...}` JSON. DSM's port 5000 may answer with a redirect to HTTPS 5001 instead.
+- AirPlay receivers (macOS, Apple TV, speakers) also listen on TCP 5000 (`Server: AirTunes/...`): an open 5000 says nothing; `nas discover` classifies by the answer.
+- Synology MAC prefixes (OUI): `00:11:32`, `90:09:d0`. macOS `arp -an` prints MAC bytes without leading zeros (`0:11:32:a:b:4f`). A NAS with two LAN ports has two MACs that differ in the last byte (…:4f, …:50) and two addresses.
+- `nas setup` and `nas doctor` look at `/webman/get_state.cgi` on the origin before signing in, and on `http://HOST:5000` when the origin does not answer or its API cannot be read; a Web Assistant answer is reported as "DSM is not running on HOST: Web Assistant status ... — disks from MODEL DSM VERSION" with the next step, and no sign-in is attempted.
+
 ## Beep (`SYNO.Core.Hardware.BeepControl`)
 
 - `get` v1: the alarm settings as booleans (`fan_fail`, `volume_or_cache_crash`, `poweron_beep`, `poweroff_beep`, ...), `support_*` flags for what the model has, and `beep_reason` only while the NAS beeps, e.g. `{"beep_reason": "reason_volume_or_cache_crash", "fan_fail": true, "volume_or_cache_crash": true, "poweron_beep": true, ...}`.

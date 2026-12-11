@@ -15,6 +15,7 @@
 - `nas/onboard.py`: `nas setup` (collects missing fields as `{missing: [{field, why, ask_user}]}` before writing anything; merges into the config file; one sign-in) and `nas doctor` (`{checks: [{name, status, detail, next_step}]}`). `tests/onboard_check.py` drives both against a fake DSM over HTTPS.
 - `nas/mcp.py`: `nas mcp` (stdio MCP server; tools build CLI argv and call the same command functions). `nas/errors.py`: `NasError` subclasses with `exit_code` ([docs/EXIT-CODES.md](docs/EXIT-CODES.md)) and the `--no-input` switch (`can_prompt`).
 - `schemas/`: JSON Schemas of `--json` outputs, checked by `tests/schema_check.py`; update them when an output changes.
+- `nas/discover.py`: `discover` (ARP Synology OUIs, `--host`, `--subnet` TCP probe -> classify by answer: `dsm`, `web_assistant` via `/webman/get_state.cgi`, `other`; grouped by MAC prefix) and `web_assistant_at` (used by `setup` / `doctor` when the origin answers as Web Assistant).
 - `nas/storage.py`: `storage` (load_info -> pools with per-array members present vs designed, missing slots, readability by RAID type; findings such as `pool_fragments`).
 - `nas/alert.py` (`alert`, `--push`), `nas/selfmon.py` (`alert-deploy`), `nas/upgrade.py`, `nas/manage.py` (`pkg`, `volume`, `beep`, `tailscale`; `beep off` sends `stop_beep`, which `api` / `api_read` refuse as a write), `nas/advisories.py` (SA-26:13 / SA-26:14 tables).
 - `docs/`: `AGENT-RUNBOOK.md`, `INCIDENT-C3RB3R.md`, `HARDENING.md`, `TROUBLESHOOTING.md`, `ALERTS.md`, `DSM-API-NOTES.md`, `MCP.md`, `EXIT-CODES.md`, `GROK-BOT.md`.
@@ -34,7 +35,7 @@
 - Secrets (passwords, SIDs, SynoTokens, webhook headers) are never printed, logged or put on a command line. Commands with a secret go through stdin (`security -i`, `secret-tool store`, `op item edit`).
 - DSM parameters are passed as Python values; `backends._encode_params` JSON-encodes them. Fields that need "a string containing JSON" are `json.dumps`ed once more by the caller.
 - A failed DSM login is never retried with the same password (AutoBlock).
-- Every DSM HTTP request goes through `PasswordBackend._open` (the proxy-free, pinned opener); other `urllib` calls (Synology download API, webhooks) use normal certificate verification.
+- Every DSM HTTP request goes through `PasswordBackend._open` (the proxy-free, pinned opener); other `urllib` calls (Synology download API, webhooks) use normal certificate verification. Exception: `discover.opener()` (discovery and the Web Assistant check in `setup` / `doctor`) sends nothing secret, so it skips certificate checks and pins (no proxies, no redirects).
 
 ## Adding an incident item or fix
 
