@@ -188,4 +188,10 @@ assert not is_read_method("stop_beep"), "api / api_read keep refusing it; only `
 lines, data = manage.beep(Beeper(QUIET), cli.parse_args(["beep", "off"]))
 assert "no beep reason was reported" in lines[0] and len(lines) == 1, lines
 
+# a new pool after creation: background_optimizing is WARN with the reason, never FAIL
+busy = commands._space_problem("pool", {"id": "reuse_1", "status": "background_optimizing"})
+assert busy["level"] == "warn" and "no action needed" in busy["message"], busy
+assert commands._space_problem("volume", {"id": "volume_1", "status": "crashed"})["level"] == "fail"
+assert commands._space_problem("volume", {"id": "volume_1", "status": "normal"}) is None
+
 print(f"storage checks ok (python {sys.version.split()[0]})")

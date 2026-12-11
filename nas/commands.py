@@ -535,6 +535,12 @@ _SPACE_TEXT = {
     "degraded": "degraded: running without redundancy (a member is missing or failed)",
 }
 
+# Not normal yet, but nothing to do: WARN with the reason (seen on DSM 7.4.1 right after creating an SHR pool).
+_SPACE_BUSY = {
+    "background_optimizing": "background optimizing: parity check after creating or repairing the pool; usable, "
+                             "no action needed (hours on large disks)",
+}
+
 
 def _space_problem(kind: str, x: dict) -> dict | None:
     """A pool or volume whose status is not normal: crashed and degraded are FAIL, anything else WARN."""
@@ -542,7 +548,7 @@ def _space_problem(kind: str, x: dict) -> dict | None:
     if st in (None, "normal"):
         return None
     return {"level": "fail" if st in _SPACE_TEXT else "warn", "kind": kind, "id": x.get("id"), "status": st,
-            "message": _SPACE_TEXT.get(st, f"status {st}")}
+            "message": _SPACE_TEXT.get(st) or _SPACE_BUSY.get(st) or f"status {st}"}
 
 
 # SYNO.Core.Hardware.BeepControl get: beep_reason is present only while the NAS beeps.

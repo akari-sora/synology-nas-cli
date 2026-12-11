@@ -132,8 +132,9 @@ def analyze(st: dict) -> dict:
             code = "pool_incomplete" if a["verdict"] == "incomplete" else "pool_degraded"
             add("fail", code, [p["id"]], f"{p['id']} {a['path'] or ''}: {a['summary']}".replace("  ", " "))
         if not bad and p["status"] not in (None, "normal"):
-            add("fail" if p["status"] in ("crashed", "degrade", "degraded") else "warn", "pool_status", [p["id"]],
-                f"{p['id']}: status {p['status']}" + (f" ({p['arrays'][0]['summary']})" if p["arrays"] else ""))
+            prob = _space_problem("pool", p)
+            add(prob["level"], "pool_status", [p["id"]],
+                f"{p['id']}: {prob['message']}" + (f" ({p['arrays'][0]['summary']})" if p["arrays"] else ""))
     for v in vols:
         prob = _space_problem("volume", v)
         if prob:
