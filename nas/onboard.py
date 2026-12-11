@@ -145,6 +145,10 @@ def setup(args):
         cred["source"] = kind
     else:
         missing.append(_missing("password_source", "no credential source configured", ASK["password_source"]))
+    if not user and kind != "op" and not cred.get("op_username") and can_prompt():
+        sys.stderr.write("DSM account (an administrator): ")
+        sys.stderr.flush()
+        user = sys.stdin.readline().strip()
     if user:
         cred["username"] = user
     elif kind != "op" and not cred.get("op_username"):

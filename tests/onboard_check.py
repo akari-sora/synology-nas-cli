@@ -53,6 +53,22 @@ rc, d, _, _ = run(["setup", "--json", "--origin", "https://192.0.2.10:5001", "--
 assert rc == 3 and [m["field"] for m in d["missing"]] == ["user", "password"], d  # NAS_PASSWORD not set either
 rc, _, _, err = run(["setup", "--password-source", "magic"])
 assert rc == 1 and "--password-source 'magic'" in err, err
+# in a terminal, a missing account name is asked for (the password is still reported missing: no NAS_PASSWORD)
+if hasattr(os, "openpty"):
+    master, slave = os.openpty()
+    os.write(master, b"ops\n")
+    rc, d, _, err = run(["setup", "--json", "--origin", "https://192.0.2.10:5001", "--password-source", "env"],
+                        stdin=slave)
+    os.close(slave)
+    os.close(master)
+    assert rc == 3 and [m["field"] for m in d["missing"]] == ["password"] and "DSM account" in err, (rc, d, err)
+    # --no-input keeps reporting it, prompt or not
+    master, slave = os.openpty()
+    rc, d, _, err = run(["setup", "--json", "--no-input", "--origin", "https://192.0.2.10:5001", "--password-source",
+                         "env"], stdin=slave)
+    os.close(slave)
+    os.close(master)
+    assert rc == 3 and [m["field"] for m in d["missing"]] == ["user", "password"] and "DSM account" not in err, d
 
 if not shutil.which("openssl"):
     print(f"onboard checks ok, fake-DSM part skipped: no openssl (python {sys.version.split()[0]})")

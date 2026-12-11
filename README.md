@@ -146,6 +146,8 @@ nas setup --origin https://192.0.2.10:5001 --user ops --password-source op:op://
 nas doctor
 ```
 
+In a terminal, `nas setup` asks for the DSM account when `--user` is missing; with `--no-input` (or without a terminal) it reports it in `missing` (exit 3) as before.
+
 Or create the config file from the template and edit it by hand:
 
 ```bash
