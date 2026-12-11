@@ -210,7 +210,7 @@ st = {c["name"]: c["status"] for c in d["checks"]}
 assert rc == 1 and st["origin"] == "fail" and st["login"] == "skip" and len(STATE["logins"]) == n, d
 # a broken config file: doctor still answers
 open(CFG, "w").write("{broken")
-rc, d, _, _ = run(["doctor", "--json"])
+rc, d, _, _ = run(["doctor", "--json"], env={"NAS_CREDENTIAL_SOURCE": "env"})  # not this computer's keychain
 assert rc == 1 and d["checks"][0]["name"] == "config" and d["checks"][0]["status"] == "fail" and "not valid JSON" in d["checks"][0]["detail"]
 srv.shutdown()
 print(f"onboard checks ok (python {sys.version.split()[0]})")

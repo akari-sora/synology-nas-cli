@@ -183,8 +183,8 @@ def status(items):
 
 # SYNO.Storage.CGI.Storage load_info of a DS920+ after a DSM reinstall with disks from different old arrays
 # (2026-12-11): reuse_1 is a 3-disk array with one member missing (degraded, readable); reuse_2 and reuse_3
-# each hold a single member of a different 3-disk array (crashed). volume_2 and volume_1 are the records DSM
-# returned, as they were.
+# each hold a single member of a different 3-disk array (crashed). volume_2 is the record DSM returned as it was;
+# volume_1 keeps the reported fields (status degrade, fs_type ext4, deploy_path null), the rest is filled in.
 def _disk(sata, drive, pool, temp, model="WD40EFRX-68N32N0 "):
     return {"id": sata, "name": f"Drive {drive}", "longName": f"Drive {drive}", "model": model, "status": "normal",
             "smart_status": "normal", "temp": temp, "size_total": "4000787030016", "used_by": pool, "unc": 0,

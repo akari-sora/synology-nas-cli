@@ -305,7 +305,7 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
 
 ### Cause
 
-- DSM is not installed or not booted on the disks. `sys_migrat`: the disks were moved from another model or carry an older DSM (`disk_sysinfo` names it), so DSM waits for Migrate (or a reinstall). `sys_crash`: DSM was reset with the RESET button (Mode 2) and has to be reinstalled. While Web Assistant runs there is no DSM API to sign in to, and port 5001 is usually closed.
+- DSM is not installed or not booted on the disks. `sys_migrat`: the disks were moved from another model or carry an older DSM (`disk_sysinfo` names it), so DSM waits for Migrate (or a reinstall). `sys_crash`: DSM was reset with the RESET button (Mode 2) and has to be reinstalled. While Web Assistant runs there is no DSM API to sign in to (and the HTTPS port 5001 may not answer at all).
 
 ### Fix
 

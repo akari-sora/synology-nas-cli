@@ -216,6 +216,14 @@ for d in (discover.discover(cli.parse_args(["discover"]))[1], grouped):
     d = json.loads(json.dumps(d))
     assert not validate(d, schema, schema), validate(d, schema, schema)[:5]
     assert validate({"hosts": d["hosts"], "devices": d["devices"]}, schema, schema), "validator accepted a broken one"
+# through cli.main: discover needs no session and prints the JSON
+import contextlib  # noqa: E402
+import io  # noqa: E402
+discover.ENDPOINTS, discover.read_arp = [("http", DEAD)], lambda: ""
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = cli.main(["--json", "discover", "--host", "127.0.0.1"])
+assert rc == 0 and json.loads(buf.getvalue())["hosts"][0]["kind"] == "no_answer", buf.getvalue()
 for srv in (wa_srv, dsm_srv, rd_srv, air_srv):
     srv.shutdown()
 print(f"discover checks ok (python {sys.version.split()[0]})")

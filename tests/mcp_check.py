@@ -261,6 +261,7 @@ eff["origins"] = []
 r = mcp.Server(factory, lan_origins=["https://192.0.2.30:5001"]).call_tool("setup", {"origin": "https://192.0.2.31:5001"})
 assert r["isError"] and "origin" in r["content"][0]["text"], r
 eff["origins"], eff["deploy"], eff["webhook"], eff["tls"], eff["credentials"] = saved
+nas_config.get()["credentials"]["store"] = ""  # no lookups in this computer's keychain (security, launchctl)
 dr = mcp.Server(factory).call_tool("doctor", {})
 assert dr["_meta"]["exit_code"] == 1 and "checks" in json.loads(dr["content"][0]["text"])
 _env.use_config({})
