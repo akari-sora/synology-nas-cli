@@ -11,6 +11,7 @@ Common issues encountered when hardening or operating a Synology NAS with `nas`,
 - [7. DSM Web API errors 105 / 106 / 107 / 119 / 400 / 403 / 404 / 407 (and 498 / 499)](#7-dsm-web-api-errors-105--106--107--119--400--403--404--407-and-498--499)
 - [8. The "DSM says up to date but is not" case](#8-the-dsm-says-up-to-date-but-is-not-case)
 - [9. TLS certificate pin changes (`nas trust`)](#9-tls-certificate-pin-changes-nas-trust)
+- [10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)](#10-crashed-or-degraded-pools-and-volumes-reuse_n-after-a-reinstall)
 
 ---
 
@@ -264,3 +265,29 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
    The next connection (`nas doctor` or `nas whoami`) will pin the new certificate's SHA-256 fingerprint.
 3. **If the NAS uses a valid CA-signed certificate (such as Let's Encrypt on a domain or Tailscale HTTPS cert):**
    - Set `"tls": {"verify": true}` in `config.json` (or run `nas setup --tls verify`) so certificates are validated against the system CA store instead of pinned by SHA-256 fingerprint, avoiding pin resets on routine renewals.
+
+---
+
+## 10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)
+
+### Symptoms
+
+- `nas health` prints `FAIL: crashed` or `FAIL: degraded` on a pool or volume (older versions of `nas` stopped with `TypeError: unsupported format string passed to NoneType.__format__` on a crashed volume).
+- Storage Manager shows pools named `reuse_1`, `reuse_2`, ... after DSM was reinstalled or the disks were moved into this NAS, some of them crashed; the NAS beeps.
+
+### Cause
+
+- A pool is one or more md arrays. Each array has a designed member count (`designedDiskCount`) and can lose as many members as its RAID type allows (RAID 5 / SHR-1: one, RAID 6 / SHR-2: two, RAID 0 / basic: none). With one member too many missing it crashes and its volume cannot be read; with fewer missing it is degraded and readable.
+- After a reinstall DSM names each array it finds on the disks `reuse_N`. When the disks come from different old arrays, every array is incomplete: several pools that each hold a single member of a 3-disk array are three different arrays, and none can be read from the disks present.
+
+### Fix
+
+1. **See which members each pool has and which slots are missing:**
+   ```bash
+   nas storage            # per array: "2 of 3 members: slot 0 sata4 (Drive 3), slot 1 sata2 (Drive 2); slot 2 missing"
+   nas --json storage     # schemas/storage.schema.json; findings pool_fragments / pool_incomplete / pool_degraded
+   ```
+   `sataN` is the kernel's disk name and `Drive N` (硬碟 N) the bay number DSM's UI shows; they need not match, so match disks by both before pulling one.
+2. **Degraded (readable):** back up what matters first, then repair with a replacement disk in Storage Manager (`Storage Manager > Storage Pool > Repair`).
+3. **Several pools with one member each (`pool_fragments`):** find the disks that belonged to the same old arrays (the other members) and put them in together. Repair, Delete or creating a new pool on these disks writes to them; leave them as they are while the data is still wanted.
+

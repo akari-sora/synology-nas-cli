@@ -49,6 +49,7 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | Backend, origin, credential source, session, account, admin flag, DSM build | `nas whoami` |
 | Model, DSM build, SA-26:13, SA-26:18, SA-26:19, and the overall DSM-patch verdict | `nas status` |
 | Disks, SMART, temperatures, pools, volumes, UPS, CPU, memory | `nas health` |
+| Why a pool is degraded / crashed: RAID members present vs designed, missing slots, sataN vs Drive N | `nas storage` |
 | Interfaces, PPPoE public address, firewall | `nas net` |
 | SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock | `nas services` |
 | Shares, packages (SA-26:14), containers, users and 2FA, scheduled tasks | `nas inventory` |

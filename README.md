@@ -337,7 +337,7 @@ Order: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### MCP server (`nas mcp`)
 
-`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 15 tools: `setup`, `doctor`, `whoami`, `status`, `health`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, and `api_read`.
+`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 16 tools: `setup`, `doctor`, `whoami`, `status`, `health`, `storage`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, and `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -386,6 +386,7 @@ nas net           # interfaces, PPPoE (public address), firewall, gateway
 nas services      # SSH / FTP / SMB / AFP / NFS / rsync / QuickConnect / AutoBlock / DSM ports
 nas inventory     # shares, packages (SA-26:14 flags), containers, users (2FA), scheduled tasks
 nas health        # disks (SMART, temperature), pools, volumes (crashed / degraded = FAIL), UPS, CPU, memory
+nas storage       # pools: RAID members present vs designed, missing slots, why degraded/crashed; volumes; disks (sataN = Drive N)
 nas logs --since "2026-10-30 00:00" --top 5   # failed sign-ins by user/IP, external successes
 nas ransom-scan   # File Station search for *.L0CK3D, *.LOCK3D, read-me3.txt (one task per pattern)
 nas exposure      # TCP probe of LAN and public addresses from this machine
@@ -415,13 +416,13 @@ nas mcp [--auto-confirm]                                      # MCP server on st
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — Step-by-step sequence for AI agents (`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`).
 - [`docs/INCIDENT-C3RB3R.md`](docs/INCIDENT-C3RB3R.md) — Public incident page for the 2026 C3RB3R / `.L0CK3D` ransomware campaign, advisories, timeline, IOCs, decision steps, recovery and prevention.
 - [`docs/HARDENING.md`](docs/HARDENING.md) — Synology DSM security hardening checklist with sourced explanations, English / 繁體中文 DSM UI paths, and matching `nas` commands.
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Solutions for firewall/AutoBlock/2FA lockouts, Mode 1 reset, reverse proxies and Tailscale `127.0.0.1`, unsupported WORM models, Google Drive 750 GB/day quota, SMB1 devices, DSM API error codes, "up to date" branch traps, and TLS pin resets.
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Solutions for firewall/AutoBlock/2FA lockouts, Mode 1 reset, reverse proxies and Tailscale `127.0.0.1`, unsupported WORM models, Google Drive 750 GB/day quota, SMB1 devices, DSM API error codes, "up to date" branch traps, TLS pin resets, and crashed / degraded pools (`reuse_N`).
 - [`docs/MCP.md`](docs/MCP.md) — MCP server tools, arguments, schemas, and client setup.
 - [`docs/GROK-BOT.md`](docs/GROK-BOT.md) — Grok Bot: `nas` on the bot's cloud computer (Tailscale) or on a computer with the Grok Bot app, skills, the alert routine webhook, and a bot description.
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Alert codes, webhook payload, receivers, and deployment (`alert-deploy`, manual DSM task, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — DSM 7 Web API quirks and parameter encoding rules relied on by `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI and MCP `_meta.exit_code` definitions (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, and `whoami`.
+- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, and `whoami`.
 - [`llms.txt`](llms.txt) — Entry-point index for LLM agents.
 
 ## What changes the NAS

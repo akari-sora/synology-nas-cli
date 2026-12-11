@@ -1,12 +1,13 @@
 """Offline checks of the storage views against the load_info DSM returned on a DS920+ with crashed and degraded
-pools (fakenas.LOAD_INFO_FIELD): `health` and `volume list` with null fields."""
+pools (fakenas.LOAD_INFO_FIELD): `health` and `volume list` with null fields, `storage` (RAID members, missing
+slots, pools holding single members of different arrays)."""
 import copy
 import sys
 import types
 
 import _env
 
-from nas import cli, commands, manage
+from nas import cli, commands, manage, storage
 from fakenas import LOAD_INFO_FIELD
 
 _env.use_config({})
@@ -76,5 +77,62 @@ assert any(line.split()[:2] == ["-", "-"] for line in inv), inv
 pk = manage.pkg(Storage({}, {("SYNO.Core.Package", "list"): {"ok": True, "data": {"packages": [
     {"id": "X", "version": None, "additional": {}}]}}}), types.SimpleNamespace(action="list", pkg_id=None))[0]
 assert pk[1].split()[:3] == ["X", "-", "-"], pk
+
+# 4. storage: members present vs designed per array, missing slots, the different-arrays pattern
+lines, data, rc = storage.storage(Storage(LOAD_INFO_FIELD), cli.parse_args(["storage"]))
+text = "\n".join(lines)
+pools = {p["id"]: p for p in data["pools"]}
+assert {k: p["verdict"] for k, p in pools.items()} == {"reuse_1": "degraded", "reuse_2": "incomplete",
+                                                       "reuse_3": "incomplete"}, pools
+a1 = pools["reuse_1"]["arrays"][0]
+assert (a1["designed"], a1["present"], a1["working"], a1["missing_slots"], a1["readable"]) == (3, 2, 2, [2], True), a1
+assert [m["disk"] for m in a1["members"]] == ["sata4", "sata2"] and a1["members"][0]["name"] == "Drive 3"
+assert "2 of 3 members" in a1["summary"] and "slot 2 missing" in a1["summary"] and "readable" in a1["summary"]
+a2 = pools["reuse_2"]["arrays"][0]
+assert (a2["present"], a2["missing_slots"], a2["readable"]) == (1, [0, 1], False) and "needs 2 of 3" in a2["summary"]
+assert pools["reuse_1"]["lvm"] is True and pools["reuse_3"]["lvm"] is False and pools["reuse_3"]["space_path"] == "/dev/md4"
+assert pools["reuse_1"]["reused"] and pools["reuse_1"]["volumes"] == ["volume_1"] and pools["reuse_3"]["volumes"] == []
+codes = [(f["code"], f["ids"]) for f in data["findings"]]
+assert codes == [("pool_fragments", ["reuse_2", "reuse_3"]), ("pool_degraded", ["reuse_1"]),
+                 ("volume_status", ["volume_1"]), ("volume_status", ["volume_2"])], codes
+frag = data["findings"][0]["message"]
+assert "single member of a different 3-disk array" in frag and "sata1 (Drive 1)" in frag and "sata3 (Drive 4)" in frag
+assert rc == 1 and "sata4 (Drive 3)" in text and "no LVM (/dev/md4)" in text and "WD-SECRET" not in text + str(data)
+assert data["disks"][3] == {"id": "sata4", "name": "Drive 3", "model": "WD40EFRX-68N32N0", "status": "normal",
+                            "smart": "normal", "temp_c": 36, "size": "4.00 TB", "pool": "reuse_1", "bad_sectors": 0}
+# one crashed pool alone is incomplete, not "different arrays"
+one = copy.deepcopy(LOAD_INFO_FIELD)
+one["storagePools"] = one["storagePools"][:2]
+one["disks"][2]["used_by"] = ""
+data = storage.analyze(one)
+assert [(f["code"], f["ids"]) for f in data["findings"]][:2] == [("pool_degraded", ["reuse_1"]),
+                                                                  ("pool_incomplete", ["reuse_2"])], data["findings"]
+assert ("disk_unused", ["sata3"]) in [(f["code"], f["ids"]) for f in data["findings"]]
+# a lone member of a 2-disk mirror is readable: degraded, never "different arrays"
+mirror = copy.deepcopy(LOAD_INFO_FIELD)
+for p, d in zip(mirror["storagePools"], ("sata1", "sata2", "sata3")):
+    p.update(device_type="raid_1", status="degrade", raids=[{"designedDiskCount": 2, "hasParity": False,
+                                                              "devices": [{"id": d, "slot": 0, "status": "normal"}]}])
+data = storage.analyze(mirror)
+assert {p["verdict"] for p in data["pools"]} == {"degraded"} and "pool_fragments" not in str(data["findings"])
+assert "with no redundancy left" in data["pools"][0]["arrays"][0]["summary"]
+# RAID 6 missing one: readable with one failure to spare; unknown type without parity: unknown
+r6 = storage._array({"designedDiskCount": 4, "devices": [{"id": f"sata{i}", "slot": i - 1, "status": "normal"}
+                                                          for i in (1, 2, 3)]}, "raid_6", {})
+assert r6["verdict"] == "degraded" and "1 more failure lose" in r6["summary"], r6
+assert storage._array({"designedDiskCount": 2, "devices": [{"id": "sata1", "slot": 0}]}, "mystery", {})["verdict"] == "unknown"
+# healthy: no findings, exit 0
+ok = copy.deepcopy(LOAD_INFO_FIELD)
+ok["storagePools"] = [dict(ok["storagePools"][0], status="normal", raids=[
+    {"designedDiskCount": 2, "normalDevCount": 2, "hasParity": True,
+     "devices": [{"id": "sata2", "slot": 0, "status": "normal"}, {"id": "sata4", "slot": 1, "status": "normal"}]}])]
+ok["volumes"] = [dict(ok["volumes"][0], status="normal")]
+ok["disks"] = [d for d in ok["disks"] if d["id"] in ("sata2", "sata4")]
+lines, data, rc = storage.storage(Storage(ok), cli.parse_args(["storage"]))
+assert rc == 0 and data["findings"] == [] and lines[-1] == "Findings     none" and "2 of 2 members" in lines[2], lines
+# --json data passes through unchanged: no DSM write, one read
+s = Storage(LOAD_INFO_FIELD)
+storage.storage(s, cli.parse_args(["storage"]))
+assert [(a, m) for a, m, _, _ in s.sent] == [("SYNO.Storage.CGI.Storage", "load_info")]
 
 print(f"storage checks ok (python {sys.version.split()[0]})")

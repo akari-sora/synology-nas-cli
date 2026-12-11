@@ -85,6 +85,9 @@ class Field(Minimal):  # crashed and degraded pools and volumes, null fields
 field = commands.health(Field(), cli.parse_args(["health"]))[1]
 assert len(field["problems"]) == 5, field["problems"]
 check("health", field)
+from nas import storage  # noqa: E402
+check("storage", storage.storage(Field(), cli.parse_args(["storage"]))[1])
+check("storage", storage.storage(m, cli.parse_args(["storage"]))[1])
 findings = alert.alert(m, cli.parse_args(["alert", "--no-update"]))[1]
 assert any(f["code"] == "firewall_off" for f in findings), findings
 check("alert", findings)

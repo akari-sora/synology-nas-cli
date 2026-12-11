@@ -9,7 +9,7 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, incident, manage, onboard, selfmon, upgrade
+from . import __version__, alert, commands, config, incident, manage, onboard, selfmon, storage, upgrade
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -25,6 +25,8 @@ COMMANDS = {
     "ransom-scan": (commands.ransom_scan, "search all shares for .L0CK3D / read-me3.txt"),
     "exposure": (commands.exposure, "TCP probe of the LAN and public addresses from this machine"),
     "health": (commands.health, "disks/SMART/temps, pools, volumes, UPS, CPU and memory"),
+    "storage": (storage.storage, "pools with their RAID members (present vs designed, missing slots), volumes, "
+                                 "disks (sataN and Drive N); why a pool is degraded or crashed"),
     "logs": (commands.logs, "connection-log summary: failed sign-ins, external successful sign-ins"),
     "incident": (incident.incident, "C3RB3R/.L0CK3D audit (read-only); `incident fix` applies the hardening"),
     "upgrade": (upgrade.upgrade, "DSM manual update: download .pat, upload, PreCheck, install with --yes"),

@@ -79,6 +79,10 @@ TOOLS = {
                "(patched only when every tracked advisory is).", _obj(), READ, lambda a: ["status"]),
     "health": ("Disks (SMART, temperature), storage pools, volumes, UPS, CPU and memory.", _obj(), READ,
                lambda a: ["health"]),
+    "storage": ("Storage pools with their RAID members (present vs designed, missing slots), volumes and disks "
+                "(sataN and DSM's bay name, e.g. Drive 3), with findings that explain a degraded or crashed pool, "
+                "including several pools that each hold one member of a different old array.", _obj(), READ,
+                lambda a: ["storage"]),
     "net": ("Network interfaces, PPPoE (public address), firewall state, gateway.", _obj(), READ, lambda a: ["net"]),
     "services": ("SSH, FTP, SMB, AFP, NFS, rsync, QuickConnect, AutoBlock and DSM ports.", _obj(), READ,
                  lambda a: ["services"]),

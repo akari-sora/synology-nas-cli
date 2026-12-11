@@ -15,6 +15,7 @@
 - `nas/onboard.py`: `nas setup` (collects missing fields as `{missing: [{field, why, ask_user}]}` before writing anything; merges into the config file; one sign-in) and `nas doctor` (`{checks: [{name, status, detail, next_step}]}`). `tests/onboard_check.py` drives both against a fake DSM over HTTPS.
 - `nas/mcp.py`: `nas mcp` (stdio MCP server; tools build CLI argv and call the same command functions). `nas/errors.py`: `NasError` subclasses with `exit_code` ([docs/EXIT-CODES.md](docs/EXIT-CODES.md)) and the `--no-input` switch (`can_prompt`).
 - `schemas/`: JSON Schemas of `--json` outputs, checked by `tests/schema_check.py`; update them when an output changes.
+- `nas/storage.py`: `storage` (load_info -> pools with per-array members present vs designed, missing slots, readability by RAID type; findings such as `pool_fragments`).
 - `nas/alert.py` (`alert`, `--push`), `nas/selfmon.py` (`alert-deploy`), `nas/upgrade.py`, `nas/manage.py` (`pkg`, `volume`, `tailscale`), `nas/advisories.py` (SA-26:13 / SA-26:14 tables).
 - `docs/`: `AGENT-RUNBOOK.md`, `INCIDENT-C3RB3R.md`, `HARDENING.md`, `TROUBLESHOOTING.md`, `ALERTS.md`, `DSM-API-NOTES.md`, `MCP.md`, `EXIT-CODES.md`, `GROK-BOT.md`.
 - `README.<lang>.md` (zh-TW, zh-CN, ja, ko, de, es, fr) and `docs/INCIDENT-C3RB3R.<lang>.md` (zh-TW, zh-CN): translations of the user-facing pages; update them with README.md / the incident page.

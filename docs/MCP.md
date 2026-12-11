@@ -18,6 +18,7 @@
 | `whoami` | - | `nas --json whoami` | no |
 | `status` | - | `nas --json status` | no |
 | `health` | - | `nas --json health` | no |
+| `storage` | - | `nas --json storage` | no |
 | `net` | - | `nas --json net` | no |
 | `services` | - | `nas --json services` | no |
 | `logs` | `since` (string), `limit` (int), `top` (int) | `nas --json logs` | no |

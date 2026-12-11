@@ -101,6 +101,17 @@ Error codes (common / `SYNO.API.Auth`):
 
 - DSM webhook: `SYNO.Core.Notification.Push.Webhook.Provider create|set` v2 with `type=custom`, `url`, `req_method=post`, `req_header` = `Name:value\r` lines joined, `req_param` = the body template as a JSON string (`"{\"text\": \"@@TEXT@@\"}"`; a JSON object gives 4681), `template_id` (from `SYNO.Core.Notification.Advance.FilterSettings.Template list`, e.g. the built-in "Warning"), `provider`, `prefix`, `sepchar`, `needssl`, `port`, `interval`, `use_default_lang`. `list`, `send_test profile_id=N`.
 
+## Storage pools, RAID members, disks (`SYNO.Storage.CGI.Storage load_info` v1)
+
+`nas storage` and `nas health` read this one call. Records seen on a DS920+ (DSM 7) on 2026-12-11, after DSM was reinstalled on disks from different old arrays:
+
+- `storagePools[]`: `id` (`pool_N`; `reuse_N` for an array DSM found on the disks after a reinstall or migration), `status` / `summary_status` (`normal`, `degrade`, `crashed`), `device_type` (`shr_with_1_disk_protect`, `raid_5`, ...; can be missing), `space_path` (`/dev/vgN` = LVM on top of the array, `/dev/mdN` = no LVM), `uuid`, `repair_action` (`degrade`, `rebuild`), `pool_child` (`[{id: "volume_N"}]`), `can_do`, `size`.
+- `storagePools[].raids[]`, one per md array (an SHR pool over mixed disk sizes has several): `{"designedDiskCount": 3, "devices": [{"id": "sata4", "slot": 0, "status": "normal"}, {"id": "sata2", "slot": 1, "status": "normal"}], "normalDevCount": 2, "raidPath": "/dev/md3", "raidStatus": 2, "raidCrashedReason": 0, "hasParity": true}`. `slot` is the member's position in the array (0 .. designedDiskCount-1): the missing slots are the positions no device holds. `nas storage` compares `normalDevCount` with `designedDiskCount` against what the RAID type can lose (RAID 5 / SHR-1: 1, RAID 6 / SHR-2: 2, RAID 1: all but one, RAID 0 / basic / JBOD: 0; an unknown type with `hasParity` is taken as 1).
+- Several `reuse_N` pools that each hold one member of a 3-disk array are three different old arrays (md would assemble members of one array into one pool): none can be read without its other members. One pool with 2 of 3 members is degraded and readable.
+- `volumes[]`: a crashed volume came back as `{"id": "volume_2", "status": "crashed", "fs_type": null, "size": {"free_inode": "0", "total": "0", "total_device": "7991698259968", "total_inode": "0", "used": "0"}, "pool_path": "reuse_2", "summary_status": "crashed", "is_writable": false, "readonly": null, "desc": "", "deploy_path": "volume_2"}` (no `vol_path`, no `atime_opt`); a degraded one with `"status": "degrade"`, `"fs_type": "ext4"`, `"deploy_path": null`. Fields can be `null` or absent: code that pads them in a table has to handle that.
+- `disks[]`: `id` (`sataN`), `name` / `longName` (`Drive N`, the bay number DSM's UI shows, 硬碟 N in Chinese; it need not match N in `sataN`), `model` (trailing spaces), `status`, `smart_status`, `temp`, `size_total` (bytes, string), `used_by` (pool id, empty when unused), `unc` (bad sectors), `serial` (not printed by `nas`).
+- `raidStatus` and `raidCrashedReason` are reported as numbers; their meanings are not documented (`nas storage --json` passes them through as `raid_status` / `crashed_reason`).
+
 ## Other quirks
 
 - `SYNO.Core.System.Utilization`: load averages are multiplied by 100 (13 means 0.13).
