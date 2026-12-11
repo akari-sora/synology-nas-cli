@@ -248,6 +248,7 @@ class Credentials:
             try:
                 b = self.run(["launchctl", "bootstrap", domain, plist], capture_output=True, text=True, timeout=30)
             except (OSError, subprocess.SubprocessError) as e:
+                loaded = True  # launchd may have taken the job before launchctl failed or timed out: boot it out
                 return subprocess.CompletedProcess(argv, 1, "", f"launchctl bootstrap: {e}")
             if b.returncode != 0:
                 return subprocess.CompletedProcess(argv, 1, "", f"launchctl bootstrap {domain}: "
@@ -280,6 +281,11 @@ class Credentials:
                     rc = self._job_exit_once(domain, label)
                     if rc is None:
                         time.sleep(0.1)
+                while select.select([fd], [], [], 0)[0]:  # output that arrived with the exit status
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    out += chunk
             try:
                 with open(err_file, encoding="utf-8", errors="replace") as f:
                     err = f.read(4096)

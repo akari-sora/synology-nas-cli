@@ -169,7 +169,7 @@ class Launchd:
 
     def __init__(self, mode="ok", password="kc-pw", exit_code=0, locked_rc=36, direct=None, stderr=None):
         self.mode, self.password, self.exit_code, self.locked_rc = mode, password, exit_code, locked_rc
-        self.stderr = stderr
+        self.stderr, self.late = stderr, 0.3
         self.direct = direct or {}
         self.calls, self.jobs, self.stdin, self.booted_out, self.threads = [], [], [], [], []
 
@@ -184,6 +184,8 @@ class Launchd:
         if argv[1] == "bootstrap":
             if self.mode == "no-bootstrap":
                 return subprocess.CompletedProcess(argv, 5, "", "Bootstrap failed: 125: Domain does not support specified action")
+            if self.mode == "bootstrap-timeout":
+                raise subprocess.TimeoutExpired(argv, 30)
             with open(argv[3], "rb") as f:
                 raw = f.read()
             job = plistlib.loads(raw)
@@ -192,12 +194,17 @@ class Launchd:
                               "folder_mode": stat.S_IMODE(os.stat(folder).st_mode),
                               "fifo_modes": [stat.S_IMODE(os.stat(job[k]).st_mode) for k in ("StandardOutPath", "StandardInPath")
                                              if job.get(k, "/dev/null") != "/dev/null" and stat.S_ISFIFO(os.stat(job[k]).st_mode)]})
-            if self.mode != "silent":
+            if self.mode not in ("silent", "late-output"):
                 t = threading.Thread(target=self._play, args=(job,), daemon=True)
                 t.start()
                 self.threads.append(t)
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[1] == "print":  # launchd reports an exit code once the job has exited
+            if self.mode == "late-output":  # the output lands while launchctl print is slow, past the deadline
+                with open(self.jobs[-1]["job"]["StandardOutPath"], "w") as f:
+                    f.write(self.password + "\n")
+                time.sleep(self.late)
+                return subprocess.CompletedProcess(argv, 0, "\tlast exit code = 0\n", "")
             if self.mode in ("silent", "no-exit") or any(t.is_alive() for t in self.threads):
                 return subprocess.CompletedProcess(argv, 0, "state = running\n\tlast exit code = (never exited)\n", "")
             return subprocess.CompletedProcess(argv, 0, f"state = not running\n\tlast exit code = {self.exit_code}\n", "")
@@ -262,6 +269,16 @@ c.gui_timeout = 0.3
 t0 = time.time()
 assert c.store_read("ops") is None and time.time() - t0 < 5
 assert ld.booted_out and not os.path.exists(ld.jobs[0]["folder"])
+# launchctl bootstrap timed out: launchd may still have the job, so it is booted out anyway
+ld = Launchd(mode="bootstrap-timeout")
+before = set(os.listdir(tempfile.gettempdir()))
+assert mac_creds(ld).store_read("ops") is None and len(ld.booted_out) == 1, ld.calls
+assert not {d for d in set(os.listdir(tempfile.gettempdir())) - before if d.startswith("nas-keychain-")}
+# output that arrives together with the exit status after the deadline is still read
+ld = Launchd(mode="late-output")
+c = mac_creds(ld)
+c.gui_timeout = ld.late = 0.3
+assert c.store_read("ops") == ("ops", "kc-pw"), ld.calls
 # bootstrap refused (no GUI session for this user): no answer, folder removed, nothing to boot out
 ld = Launchd(mode="no-bootstrap")
 c = mac_creds(ld)
