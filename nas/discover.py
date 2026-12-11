@@ -193,7 +193,8 @@ def web_assistant_at(origins: list, include_default_port: bool = True, include_o
 
 def _title(body: str) -> str | None:
     m = re.search(r"<title[^>]*>(.*?)</title>", body or "", re.I | re.S)
-    return (clean(html.unescape(m.group(1)).strip(), 120) or None) if m else None
+    # DSM titles use &nbsp; between words; any Unicode space becomes one plain space before clean()
+    return (clean(re.sub(r"\s+", " ", html.unescape(m.group(1))).strip(), 120) or None) if m else None
 
 
 def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) -> dict:
@@ -234,7 +235,7 @@ def _summary(h: dict) -> str:
     if h["kind"] == "web_assistant":
         return f"{clean(h.get('model') or '?', 30)}  {h['detail']}"
     if h["kind"] == "dsm":
-        return f"DSM at {h['url']}" + (f"  title {h['title']!r}" if h.get("title") else "")
+        return f"DSM at {h['url']}" + (f"  title \"{h['title']}\"" if h.get("title") else "")
     if h["kind"] == "other":
         return (f"HTTP {h['http_status']} at {h['url']}" + (f"  Server: {h['server']}" if h.get("server") else "")
                 + (f"  redirect to {h['redirect']}" if h.get("redirect") else ""))

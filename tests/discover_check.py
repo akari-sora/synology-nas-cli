@@ -72,7 +72,7 @@ def server(kind):
                     return self._reply(200, json.dumps({"success": True, "data": {"SYNO.API.Auth": {
                         "path": "entry.cgi", "minVersion": 1, "maxVersion": 7}}}), "application/json")
                 if self.path == "/":
-                    return self._reply(200, "<html><head><title>nas-office &amp; co\x1b[31m</title></head></html>")
+                    return self._reply(200, "<html><head><title>nas-office&nbsp;&amp;\xa0co\x1b[31m</title></head></html>")
                 return self._reply(404, "<html><title>Error</title></html>")
             if kind == "redirect":
                 return self._reply(301, "", extra={"Location": "https://127.0.0.1:5001/"})
