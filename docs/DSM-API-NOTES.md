@@ -119,7 +119,7 @@ Error codes (common / `SYNO.API.Auth`):
 - With DSM up, `/webman/get_state.cgi` returns an HTML error page and `webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth` returns `{"success": true, ...}` JSON. DSM's port 5000 may answer with a redirect to HTTPS 5001 instead.
 - AirPlay receivers (macOS, Apple TV, speakers) also listen on TCP 5000 (`Server: AirTunes/...`): an open 5000 says nothing; `nas discover` classifies by the answer.
 - Synology MAC prefixes (OUI): `00:11:32`, `90:09:d0`. macOS `arp -an` prints MAC bytes without leading zeros (`0:11:32:a:b:4f`). A NAS with two LAN ports has two MACs that differ in the last byte (…:4f, …:50) and two addresses.
-- `nas setup` and `nas doctor` look at `/webman/get_state.cgi` on the origin before signing in, and on `http://HOST:5000` when the origin does not answer or its API cannot be read; a Web Assistant answer is reported as "DSM is not running on HOST: Web Assistant status ... — disks from MODEL DSM VERSION" with the next step, and no sign-in is attempted.
+- `nas setup` and `nas doctor` look at `/webman/get_state.cgi` on an `http://` origin before signing in, and on `http://HOST:5000` when the origin does not answer or its API cannot be read. Only plain-HTTP answers count: an `https://` origin is pinned, so it goes through the pinned sign-in (a different certificate stays a FAIL) instead of being trusted unchecked; a Web Assistant answer is reported as "DSM is not running on HOST: Web Assistant status ... — disks from MODEL DSM VERSION" with the next step, and no sign-in is attempted.
 
 ## Beep (`SYNO.Core.Hardware.BeepControl`)
 

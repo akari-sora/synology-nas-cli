@@ -49,7 +49,7 @@ STATE = {"success": True, "data": {"has_disk": True, "dsinfo": {
 SEEN = []
 
 
-def server(kind):
+def server(kind, tls=None):
     class H(BaseHTTPRequestHandler):
         def _reply(self, code, body, ctype="text/html", extra=None):
             data = body.encode()
@@ -89,6 +89,9 @@ def server(kind):
             pass
 
     srv = HTTPServer(("127.0.0.1", 0), H)
+    if tls:
+        srv.socket = tls.wrap_socket(srv.socket, server_side=True)
+        srv.handle_error = lambda request, client_address: None  # the client drops a certificate it does not trust
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_port
 
@@ -247,8 +250,12 @@ cfgfile = os.path.join(T, "config.json")
 os.environ["NAS_PASSWORD"] = "pw"
 
 
+PINS = os.path.join(T, "known-certs.json")
+
+
 def doctor_checks(origins):
     _env.use_config({"origins": origins, "credentials": {"username": "ops", "source": "env"}, "connect_timeout": 2,
+                     "tls": {"known_certs_file": PINS},
                      "session": {"cache_file": os.path.join(T, "s.json"), "device_token_file": os.path.join(T, "d.json")}})
     lines, data, rc = onboard.doctor(cli.parse_args(["doctor"]))
     return rc, {c["name"]: c for c in data["checks"]}, lines
@@ -266,6 +273,32 @@ for origin in (f"http://127.0.0.1:{WA}", f"https://127.0.0.1:{DEAD}"):  # the or
 # a running DSM: doctor's extra look at get_state.cgi finds nothing and the login goes ahead as before
 rc, ch, _ = doctor_checks([f"http://127.0.0.1:{DSM}"])
 assert ch["origin"]["status"] == "ok" and ch["login"]["status"] == "fail" and "code 400" in ch["login"]["detail"], ch
+
+# Web Assistant JSON from the pinned HTTPS origin is not trusted (no certificate check there): the pinned sign-in
+# runs and a certificate that differs from the pin is a FAIL, not "DSM is not running"
+import shutil as _sh  # noqa: E402
+import ssl as _ssl  # noqa: E402
+import subprocess as _sp  # noqa: E402
+if _sh.which("openssl"):
+    crt, key = os.path.join(T, "c.crt"), os.path.join(T, "c.key")
+    _sp.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=wa-test",
+             "-keyout", key, "-out", crt], check=True, capture_output=True)
+    ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(crt, key)
+    tls_srv, TLS_WA = server("wa", ctx)
+    json.dump({f"https://127.0.0.1:{TLS_WA}": {"sha256": "0" * 64, "first_seen": "2026-12-01 00:00:00"}}, open(PINS, "w"))
+    discover.WEB_ASSISTANT_PORT = DEAD  # nothing on the "port 5000" of this host
+    rc, ch, lines = doctor_checks([f"https://127.0.0.1:{TLS_WA}"])
+    assert ch["origin"]["status"] == "ok" and "Web Assistant" not in ch["origin"]["detail"], ch["origin"]
+    assert ch["login"]["status"] == "fail" and "certificate" in ch["login"]["detail"], ch["login"]
+    a = cli.parse_args(["setup", "--origin", f"https://127.0.0.1:{TLS_WA}", "--user", "ops", "--password-source", "env",
+                        "--config", cfgfile])
+    a.origin = a.setup_origin
+    json.dump({"tls": {"known_certs_file": PINS}}, open(cfgfile, "w"))  # the pins of this test, not ~/.config
+    lines, data, rc = onboard.setup(a)
+    assert rc == 7 and "web_assistant" not in data, (rc, data)
+    tls_srv.shutdown()
+    discover.WEB_ASSISTANT_PORT = WA
 
 for origin in (f"http://127.0.0.1:{WA}", f"https://127.0.0.1:{DEAD}"):
     a = cli.parse_args(["setup", "--origin", origin, "--user", "ops", "--password-source", "env", "--config", cfgfile])

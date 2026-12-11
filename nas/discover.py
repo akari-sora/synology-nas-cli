@@ -251,12 +251,16 @@ def web_assistant_info(host: str, base: str, data: dict) -> dict:
 def web_assistant_at(origins: list, include_default_port: bool = True, include_origin: bool = True,
                      timeout: float = HTTP_TIMEOUT) -> dict | None:
     """First origin whose host answers as Web Assistant: on the origin itself (include_origin) and on
-    http://HOST:5000 (include_default_port). {"origin", "ip", ...web_assistant_info} or None."""
+    http://HOST:5000 (include_default_port). {"origin", "ip", ...web_assistant_info} or None.
+
+    Only plain-HTTP answers count: an https origin is pinned, and an answer read here without checking its
+    certificate must not stand in for DSM (a man in the middle could otherwise turn a pin mismatch into "DSM is
+    not running"). An https origin is left to the pinned sign-in, and its host's http://HOST:5000 is asked."""
     for origin in origins:
         u = urllib.parse.urlsplit(origin)
         if not u.hostname:
             continue
-        bases = [origin.rstrip("/")] if include_origin else []
+        bases = [origin.rstrip("/")] if include_origin and u.scheme == "http" else []
         if include_default_port:
             bases.append(_url("http", u.hostname, WEB_ASSISTANT_PORT))
         for base in dict.fromkeys(bases):
