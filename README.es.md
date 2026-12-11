@@ -228,7 +228,7 @@ Orden: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### Servidor MCP (`nas mcp`)
 
-`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 15 herramientas: `setup`, `doctor`, `whoami`, `status`, `health`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status` y `api_read`.
+`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 18 herramientas: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status` y `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -290,7 +290,7 @@ Para la tabla completa de claves de `config.json` y variables de entorno, la cad
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Códigos de alerta, carga útil del webhook, receptores y despliegue (`alert-deploy`, tarea manual de DSM, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — Particularidades de la API web de DSM 7 y reglas de codificación de parámetros en las que se basa `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — Definiciones de códigos de salida de la CLI y `_meta.exit_code` de MCP (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — Esquemas JSON para `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health` y `whoami`.
+- [`schemas/`](schemas/) — Esquemas JSON para `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover` y `whoami`.
 - [`llms.txt`](llms.txt) — Índice de punto de entrada para agentes LLM.
 
 ## Licencia

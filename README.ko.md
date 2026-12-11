@@ -236,7 +236,7 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 
 ### MCP 서버 (`nas mcp`)
 
-`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 다음 15개의 도구를 노출합니다: `setup`, `doctor`, `whoami`, `status`, `health`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `api_read`.
+`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 다음 18개의 도구를 노출합니다: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -298,7 +298,7 @@ JSON 설정 파일 키와 환경 변수([Configuration](README.md#configuration)
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 알림 코드, 웹훅 페이로드, 수신기 및 배포 방법 (`alert-deploy`, 수동 DSM 작업, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas`가 의존하는 DSM 7 Web API 특이 사항 및 파라미터 인코딩 규칙.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 및 MCP `_meta.exit_code` 정의 (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `whoami`에 대한 JSON 스키마.
+- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`에 대한 JSON 스키마.
 - [`llms.txt`](llms.txt) — LLM 에이전트용 진입점 색인.
 
 ## License

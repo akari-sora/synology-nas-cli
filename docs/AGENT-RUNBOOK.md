@@ -39,7 +39,7 @@ Additional `nas setup` options: `--otp-source {op,none}|command:CMD`, `--otp-cod
 | 3 | `{"missing": [{"field", "why", "ask_user"}], "config"}` | Relay every `ask_user`, run Step 2 again with the answers as flags. `field: otp`: run again with `--otp-code CODE --trust-device` |
 | 4 | `{"login": "failed: DSM login failed: code 400 ..."}` | One attempt was made. Ask the human to correct the password source, then Step 2 again |
 | 5 | AutoBlock (407) | Ask the human to remove this computer's address in Control Panel > Security > Protection > Allow/Block List (from another device, or via Mode 1 reset: [TROUBLESHOOTING.md](TROUBLESHOOTING.md)), then Step 2 again |
-| 6 | NAS unreachable / not ready | Ask the human whether the NAS is on and this computer is on its LAN or VPN |
+| 6 | NAS unreachable / not ready; with `web_assistant` in the JSON: DSM is not running (Synology Web Assistant, e.g. `sys_migrat`, `sys_crash`) | Without `web_assistant`: ask the human whether the NAS is on and this computer is on its LAN or VPN (`nas discover --subnet CIDR` finds the box). With it: relay `web_assistant.detail` and `next_step` (open `http://IP:5000` to migrate / reinstall); nothing to sign in to until DSM runs |
 | 7 | certificate changed | Ask the human whether the DSM certificate was replaced; if yes `nas trust --reset ORIGIN`, then Step 2 again |
 
 The password is never written to the config; the config file is mode 600 and holds only the source.
@@ -50,7 +50,7 @@ The password is never written to the config; the config file is mode 600 and hol
 nas doctor --json
 ```
 
-`{"checks": [{"name", "status": "ok|warn|fail|skip", "detail", "next_step"}], "ok"}`; exit 0 when no check is `fail`. Checks: `config`, `credentials`, `origin`, `tls`, `login`, `dsm_version`, `two_factor`, `capabilities`, `clock`. `dsm_version` fails when SA-26:13, SA-26:18 or SA-26:19 is unpatched (a build past SA-26:13 can still miss SA-26:18/19). For each `fail`, run its `next_step` (a command) or relay it (a question), then run Step 3 again.
+`{"checks": [{"name", "status": "ok|warn|fail|skip", "detail", "next_step"}], "ok"}`; exit 0 when no check is `fail`. Checks: `config`, `credentials`, `origin`, `tls`, `login`, `dsm_version`, `beep`, `two_factor`, `capabilities`, `clock`. `origin` fails with "DSM is not running on X: Web Assistant status ..." when Synology Web Assistant answers instead of DSM. `beep` fails when the NAS beeps for a crashed volume or cache: run `nas storage --json` (which pool, which RAID members and slots are missing) before anything else. `dsm_version` fails when SA-26:13, SA-26:18 or SA-26:19 is unpatched (a build past SA-26:13 can still miss SA-26:18/19). For each `fail`, run its `next_step` (a command) or relay it (a question), then run Step 3 again.
 
 ## Step 4: audit
 

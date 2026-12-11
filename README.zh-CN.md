@@ -228,7 +228,7 @@ JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.sc
 
 ### MCP 服务器（`nas mcp`）
 
-`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 15 个工具：`setup`、`doctor`、`whoami`、`status`、`health`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status` 与 `api_read`。
+`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 18 个工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status` 与 `api_read`。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -268,7 +268,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 ## 哪些命令会修改 NAS
 
-- 会修改 NAS 或本地状态的命令包括：`incident fix`（会询问确认，或加 `--yes`）、`incident contain`（加 `--yes` 时发送 `SIGSTOP`；`--stop-sync` 会停止套件；`--release` 恢复运行）、`incident rescue`（会询问确认，或加 `--yes`：冻结进程、创建临时 root 任务、写入内存转储目录）、`upgrade`（不加 `--yes` 时仍会上传 `.pat` 并运行 PreCheck，随后删除上传文件；加 `--yes` 则执行安装）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`login --save` / `logout --forget`（仅修改本地钥匙串）、`trust --reset`（仅修改本地文件），以及带 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 与 `incident fix --ransom-scan` 会在 NAS 上创建临时 File Station 搜索任务（结束后停止并清理）。`nas api` 只有在指定 `--allow-write`、`--yes` 或 `NAS_YES=1` 时才会发送非只读方法。
+- 会修改 NAS 或本地状态的命令包括：`incident fix`（会询问确认，或加 `--yes`）、`incident contain`（加 `--yes` 时发送 `SIGSTOP`；`--stop-sync` 会停止套件；`--release` 恢复运行）、`incident rescue`（会询问确认，或加 `--yes`：冻结进程、创建临时 root 任务、写入内存转储目录）、`upgrade`（不加 `--yes` 时仍会上传 `.pat` 并运行 PreCheck，随后删除上传文件；加 `--yes` 则执行安装）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（仅停止当前蜂鸣）、`tailscale login-url`、`alert-deploy`、`login --save` / `logout --forget`（仅修改本地钥匙串）、`trust --reset`（仅修改本地文件），以及带 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 与 `incident fix --ransom-scan` 会在 NAS 上创建临时 File Station 搜索任务（结束后停止并清理）。`nas api` 只有在指定 `--allow-write`、`--yes` 或 `NAS_YES=1` 时才会发送非只读方法。
 - `--yes`、`NAS_YES=1` 与配置项 `assume_yes: true` 会自动确认 CLI 的所有提示：`incident fix` 会直接应用计划（若加了 `--upgrade` 会安装 DSM 并重启 NAS，即使 PreCheck 带有提示信息；若加了 `--rotate-password` 会修改密码）；`upgrade` 会在 PreCheck 后安装并重启 NAS；`incident contain` 会冻结候选进程（若加了 `--stop-sync` 还会停止套件）；`incident rescue` 会执行各救援步骤；`api` 会像指定了 `--allow-write` 一样发送写入方法。`nas mcp` 仅根据每次调用的 `confirm` 参数与启动时的 `--auto-confirm` 决定是否执行写入，不受上述设置影响。
 - `incident fix --dry-run` 会打印它将发送的每一个写入调用，且计划始终展示“当前值 -> 新值”。
 - 密码、SID 与 SynoToken 绝不会打印到终端。`nas api` 会原样输出 DSM 的原始响应（可能包含序列号与账户名）；其他命令则会对这些敏感信息进行过滤。
@@ -279,18 +279,20 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 关于配置文件（`$NAS_CONFIG` 或 `~/.config/synology-nas-cli/config.json`）的全部配置项与环境变量、凭据读取优先级链（1Password `op` → 外部命令 `command` → 操作系统钥匙串 `keychain` → 环境变量 `env` → 终端交互输入 `prompt`）、两步验证与会话缓存、首次连接信任（TOFU）的 TLS 证书 SHA-256 指纹固定与 AutoBlock 机制、`password` / `chrome` / `local` 三种后端的对比，以及完整的命令行参考摘要，请参阅英文主文档对应章节：[Configuration](README.md#configuration)、[Credentials 与 TLS](README.md#credentials)、[Backends](README.md#backends) 以及 [Command reference summary](README.md#command-reference-summary)。
 
+存储与硬件相关命令：`nas storage`（每个存储池的 RAID 成员：应有几块、实有几块、缺少哪个槽位，说明存储池为何降级或损毁；多个存储池各只含不同旧阵列的一块成员时会单独标出；硬盘同时列出 `sataN` 与 DSM 界面上的“硬盘 N”）、`nas beep` / `nas beep off`（蜂鸣原因，例如存储卷或缓存损毁、风扇故障；`off` 仅停止当前蜂鸣，告警设置不变）、`nas discover [--subnet CIDR] [--host IP]`（无需登录即可找出局域网内的 Synology：DSM、Web Assistant（DSM 未运行：可迁移 `sys_migrat`、已重置需重装 `sys_crash`）或其他设备）。`nas health` 与 `nas doctor` 会把损毁/降级的存储空间与蜂鸣原因标为 FAIL；`nas setup` 未指定 `--user` 时会在终端中询问 DSM 账户。通过 SSH 在 macOS 上读写钥匙串时，CLI 会改由一次性的 LaunchAgent 运行 `security`。
+
 ### 文档索引
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — 面向 AI Agent 的分步执行手册（`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`）。
 - [`docs/INCIDENT-C3RB3R.md`](docs/INCIDENT-C3RB3R.md) — 2026 年 C3RB3R / `.L0CK3D` 勒索软件攻击活动的公开事件专页，涵盖安全公告、时间线、失陷指标（IOC）、处置决策步骤、恢复方法与防范措施。
 - [`docs/HARDENING.md`](docs/HARDENING.md) — Synology DSM 安全加固核对清单，附带出处说明、英文 / 繁體中文 DSM 界面路径以及对应的 `nas` 命令。
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — 防火墙/AutoBlock/2FA 自锁救援、Mode 1 重置、反向代理与 Tailscale `127.0.0.1`、不支持 WORM 的机型、Google Drive 每日 750 GB 配额、SMB1 老旧设备、DSM API 错误码、“已是最新版本”分支陷阱及重置 TLS 证书指纹的排障指南。
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — 防火墙/AutoBlock/2FA 自锁救援、Mode 1 重置、反向代理与 Tailscale `127.0.0.1`、不支持 WORM 的机型、Google Drive 每日 750 GB 配额、SMB1 老旧设备、DSM API 错误码、“已是最新版本”分支陷阱、重置 TLS 证书指纹、存储池/存储卷损毁或降级（重装后的 `reuse_N`）、DSM 未运行（Synology Web Assistant）以及通过 SSH 使用 macOS 钥匙串（`-25308`）的排障指南。
 - [`docs/MCP.md`](docs/MCP.md) — MCP 服务器工具列表、参数、Schema 与客户端配置方法。
 - [`docs/GROK-BOT.md`](docs/GROK-BOT.md) — Grok Bot 指南：在 Bot 的云端电脑（通过 Tailscale）或装有 Grok Bot 应用的电脑上运行 `nas`、配置技能、接入告警例行任务 Webhook 及 Bot 描述模板。
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 告警代码、Webhook 请求体格式、接收端示例与部署方式（`alert-deploy`、手动配置 DSM 任务、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` 所依赖的 DSM 7 Web API 细节特性与参数编码规则。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 退出码与 MCP `_meta.exit_code` 定义（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health` 与 `whoami` 的 JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover` 与 `whoami` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 面向 LLM Agent 的入口索引文件。
 
 ## License
