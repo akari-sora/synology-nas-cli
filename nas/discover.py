@@ -197,8 +197,10 @@ def web_assistant_info(host: str, base: str, data: dict) -> dict:
     ds = data.get("dsinfo") or {}
     disk = ds.get("disk_sysinfo") if isinstance(ds.get("disk_sysinfo"), dict) else {}
     status = ds.get("status")
+    if status is not None and not isinstance(status, str):  # not a status this code knows: shown as text
+        status = clean(json.dumps(status) if isinstance(status, (dict, list)) else status, 40)
     url = base
-    info = {"status": status, "status_text": STATUS_TEXT.get(status), "model": ds.get("model"),
+    info = {"status": status, "status_text": STATUS_TEXT.get(status) if status else None, "model": ds.get("model"),
             "hostname": ds.get("hostname"), "build_ver": ds.get("build_ver"), "mac": norm_mac(ds.get("mac_addr")),
             "disk_count": ds.get("disk_count"), "has_disk": data.get("has_disk"),
             "is_installing": ds.get("is_installing"), "internet_install_version": ds.get("internet_install_version"),
@@ -270,6 +272,13 @@ def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) 
     return {"ip": host, "kind": "no_answer", "url": None}
 
 
+def _classify_safe(ip: str, timeout: float) -> dict:
+    try:
+        return classify(ip, timeout=timeout)
+    except Exception as e:  # one device that answers something odd does not end the run
+        return {"ip": ip, "kind": "other", "url": None, "error": clean(f"{type(e).__name__}: {e}", 200)}
+
+
 def _subnet_hosts(cidr: str) -> list:
     try:
         net = ipaddress.ip_network(cidr, strict=False)
@@ -285,6 +294,8 @@ def _summary(h: dict) -> str:
         return f"{clean(h.get('model') or '?', 30)}  {h['detail']}"
     if h["kind"] == "dsm":
         return f"DSM at {h['url']}" + (f"  title \"{h['title']}\"" if h.get("title") else "")
+    if h["kind"] == "other" and h.get("error"):
+        return f"could not classify: {h['error']}"
     if h["kind"] == "other":
         return (f"HTTP {h['http_status']} at {h['url']}" + (f"  Server: {h['server']}" if h.get("server") else "")
                 + (f"  redirect to {h['redirect']}" if h.get("redirect") else ""))
@@ -309,7 +320,7 @@ def discover(args):
         arp.update(parse_arp(read_arp()))  # the probe filled the ARP table
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=16) as ex:
-        found = list(ex.map(lambda ip: classify(ip, timeout=args.timeout), sorted(candidates, key=_ip_key)))
+        found = list(ex.map(lambda ip: _classify_safe(ip, args.timeout), sorted(candidates, key=_ip_key)))
     for h in found:
         h["source"] = candidates[h["ip"]]
         h["mac"] = arp.get(h["ip"]) or h.get("mac")  # Web Assistant may report one port's MAC on both addresses

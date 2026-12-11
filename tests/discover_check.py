@@ -153,6 +153,13 @@ assert c["kind"] == "dsm" and c["url"].endswith(str(DSM)), c
 c = discover.classify("127.0.0.1", [("http", RD)])
 assert c["kind"] == "other" and c["redirect"] == "https://127.0.0.1:5001/", c
 assert discover.classify("127.0.0.1", [("http", DEAD)])["kind"] == "no_answer"
+# a status that is not a string (list, object, number) is an unknown status, not a crash
+for odd in (["sys_migrat"], {"a": 1}, 7):
+    STATE["data"]["dsinfo"]["status"] = odd
+    c = discover.classify("127.0.0.1", [("http", WA)])
+    assert c["kind"] == "web_assistant" and isinstance(c["status"], str) and c["status_text"] is None, (odd, c)
+    assert c["next_step"] == f"open http://127.0.0.1:{WA} (Synology Web Assistant)", c
+STATE["data"]["dsinfo"]["status"] = "sys_migrat"
 # other Web Assistant states: reset (Mode 2), installing, no disk, unknown
 for st, extra, want in (("sys_crash", {}, "to reinstall DSM"), ("x_new", {"is_installing": True}, "being installed"),
                         ("x_new", {}, "(Synology Web Assistant)")):
@@ -192,14 +199,22 @@ canned = {"192.0.2.20": {"kind": "web_assistant", "detail": "x", "next_step": "o
                          "model": "DS920+"},
           "192.0.2.30": {"kind": "dsm", "url": "https://192.0.2.30:5001", "title": "backup-nas"},
           "192.0.2.40": {"kind": "other", "url": "http://192.0.2.40:5000", "http_status": 403, "server": "AirTunes"}}
-discover.classify = lambda ip, endpoints=None, timeout=4, op=None: dict(canned[ip], ip=ip)
+def canned_classify(ip, endpoints=None, timeout=4, op=None):
+    if ip == "192.0.2.30":
+        raise TypeError("unhashable type: 'list'")  # one odd device: the run goes on
+    return dict(canned[ip], ip=ip)
+
+
+discover.classify = canned_classify
 discover.read_arp = lambda: MAC_ARP + "? (192.0.2.40) at 3c:22:fb:1:2:3 on en0 ifscope [ethernet]\n"
 lines, data = discover.discover(cli.parse_args(["discover", "--host", "192.0.2.40"]))
 grouped = data
 discover.classify = real_classify
 devs = {d["key"]: d for d in data["devices"]}
 assert devs["00:11:32:0a:0b"]["ips"] == ["192.0.2.20", "192.0.2.21"], devs  # 192.0.2.30 (90:09:d0) is its own
-assert devs["90:09:d0:01:02"]["kind"] == "dsm" and devs["192.0.2.40"]["kind"] == "other", devs
+assert devs["90:09:d0:01:02"]["kind"] == "other" and devs["192.0.2.40"]["kind"] == "other", devs
+odd = next(h for h in data["hosts"] if h["ip"] == "192.0.2.30")
+assert "TypeError" in odd["error"] and any("192.0.2.30: could not classify: TypeError" in line for line in lines), odd
 assert lines[0].startswith("192.0.2.20, 192.0.2.21  [00:11:32:0a:0b:4f/50]  web_assistant"), lines
 
 # --- Web Assistant at the configured origin: setup and doctor say so and do not sign in ------------------------

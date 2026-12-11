@@ -159,6 +159,10 @@
           },
           "next_step": {
             "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "description": "the device answered something this code could not classify"
           }
         }
       }
