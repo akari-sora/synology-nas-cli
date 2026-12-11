@@ -144,6 +144,8 @@ n_sessions = len(sessions)
 dis = call("discover", host="127.0.0.1")
 got = json.loads(dis["content"][0]["text"])
 assert not dis["isError"] and got["hosts"][0]["kind"] == "no_answer" and len(sessions) == n_sessions, dis
+bad = call("discover", host="evil.example/admin?x=")
+assert bad["isError"] and bad["_meta"]["exit_code"] == 1 and "IP address or a host name" in bad["content"][0]["text"]
 assert tools["discover"]["annotations"]["openWorldHint"] and tools["discover"]["annotations"]["readOnlyHint"]
 sto = call("storage")  # the fake has no load_info: an error result with the CLI exit code
 assert sto["isError"] and sto["_meta"]["exit_code"] == 1 and "SYNO.Storage.CGI.Storage" in sto["content"][0]["text"]

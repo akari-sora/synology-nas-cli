@@ -295,6 +295,19 @@ def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) 
     return {"ip": host, "kind": "no_answer", "url": None}
 
 
+_HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                       r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?")
+
+
+def valid_host(h: str) -> bool:
+    """An IP address or a DNS host name: nothing that adds a scheme, port, path or query to the URLs built from it."""
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        return bool(_HOSTNAME.fullmatch(h or ""))
+
+
 def _classify_safe(ip: str, timeout: float) -> dict:
     try:
         return classify(ip, timeout=timeout)
@@ -327,6 +340,9 @@ def _summary(h: dict) -> str:
 
 def discover(args):
     from .commands import probe_ports
+    for h in getattr(args, "host", None) or []:
+        if not valid_host(h):
+            raise NasError(f"--host {clean(h, 80)!r}: an IP address or a host name (no scheme, port or path)")
     arp = parse_arp(read_arp())
     candidates = {ip: "arp" for ip, mac in arp.items() if is_synology(mac)}
     for h in getattr(args, "host", None) or []:

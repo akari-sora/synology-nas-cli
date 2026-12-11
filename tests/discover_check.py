@@ -198,6 +198,18 @@ assert data["hosts"][0]["source"] == "subnet" and data["sources"]["subnets"] == 
 discover.ENDPOINTS = [("http", DEAD)]
 lines, data = discover.discover(cli.parse_args(["discover"]))
 assert data["hosts"] == [] and "--subnet" in lines[0], lines
+# --host takes an IP address or a host name only (no scheme, port, path or query to slip into the URLs)
+for good in ("192.0.2.1", "::1", "nas-office.local", "NAS1", "nas.example.com."):
+    assert discover.valid_host(good), good
+for bad in ("evil.example/admin?x=", "http://192.0.2.1", "192.0.2.1:5000", "a b", "", "-x", "x" * 300, "x_y.local"):
+    assert not discover.valid_host(bad), bad
+    try:
+        a = cli.parse_args(["discover"])
+        a.host = [bad]
+        discover.discover(a)
+        raise AssertionError(f"--host {bad!r} accepted")
+    except NasError as e:
+        assert "IP address or a host name" in str(e), e
 try:
     discover.discover(cli.parse_args(["discover", "--subnet", "10.0.0.0/16"]))
     raise AssertionError("a /16 accepted")
