@@ -9,9 +9,10 @@ classified by what it answers, not by the open port (AirPlay receivers listen on
 - dsm: GET /webapi/query.cgi?api=SYNO.API.Info returns {"success": true, ...}; the login page <title> is shown;
 - other: anything else.
 
-No credentials are sent. These requests go through `opener()`: no proxies, no redirects followed, and no
-certificate check or trust-on-first-use pin, because nothing secret is sent and a pin for a box that may be
-a different device (or Web Assistant) must not be recorded. Text the devices send (titles, hostnames,
+No credentials are sent. These requests go through `_get()`: a plain HTTP/1.0 GET on a socket (no proxies, no
+redirects followed), no certificate check or trust-on-first-use pin, because nothing secret is sent and a pin for
+a box that may be a different device (or Web Assistant) must not be recorded; each request ends within its timeout
+however slowly the peer sends, and reads at most MAX_BODY bytes. Text the devices send (titles, hostnames,
 Server headers) is data: it is passed through `clean()` before it is printed.
 """
 
@@ -22,11 +23,12 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import ssl
 import subprocess
-import urllib.error
+import threading
+import time
 import urllib.parse
-import urllib.request
 
 from .errors import NasError
 from .ioc import clean
@@ -35,7 +37,8 @@ SYNOLOGY_OUIS = ("00:11:32", "90:09:d0")
 WEB_ASSISTANT_PORT = 5000
 ENDPOINTS = [("http", 5000), ("https", 5001)]  # (scheme, port) tried on every candidate
 MAX_SUBNET = 4096
-HTTP_TIMEOUT = 4.0
+HTTP_TIMEOUT = 4.0  # seconds for one whole request: connect, TLS, send, last byte
+MAX_BODY = 65536  # the pages read here (get_state.cgi, SYNO.API.Info, the login page head) are small
 
 # Web Assistant statuses seen on real boxes; any other value is reported as it is.
 STATUS_TEXT = {
@@ -90,33 +93,81 @@ def read_arp() -> str:
         return ""
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **kw):
-        return None
-
-
-def opener():
+def _ssl_context():
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # discovery sends nothing secret; see the module docstring
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
-                                       urllib.request.HTTPSHandler(context=ctx))
+    return ctx
 
 
 def _get(url: str, timeout: float, op=None) -> tuple:
-    """(HTTP status, headers, body text up to 256 KB) or (None, {}, error text)."""
+    """GET url: (HTTP status, headers with lower-case names, body text of at most MAX_BODY bytes), or
+    (None, {}, error text). The whole request ends within `timeout`, also when the peer sends one byte at a time
+    (every recv waits only for the time left, and a timer shuts the socket at the deadline as a backstop for the TLS
+    handshake). `op` is not used (kept for callers of the urllib version)."""
+    u = urllib.parse.urlsplit(url)
+    host, port = u.hostname or "", u.port or (443 if u.scheme == "https" else 80)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    deadline = time.monotonic() + timeout
+    socks, fired = [], []
+
+    def cut():
+        fired.append(True)
+        for sk in socks:
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    timer = threading.Timer(timeout, cut)
+    timer.daemon = True
+    timer.start()
+    data, head_len, length = b"", None, None
     try:
-        with (op or opener()).open(urllib.request.Request(url, headers={"User-Agent": "synology-nas-cli"}),
-                                   timeout=timeout) as r:
-            return r.status, dict(r.headers), r.read(262144).decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
+        sk = socket.create_connection((host, port), timeout=timeout)
+        socks.append(sk)
         try:
-            body = e.read(65536).decode("utf-8", "replace")
-        except Exception:
-            body = ""
-        return e.code, dict(e.headers or {}), body
-    except Exception as e:  # refused, timeout, TLS on a plain port, ...
-        return None, {}, f"{type(e).__name__}: {getattr(e, 'reason', e)}"
+            if u.scheme == "https":
+                sk = _ssl_context().wrap_socket(sk, server_hostname=host)
+                socks.append(sk)
+            name = (f"[{host}]" if ":" in host else host) + (f":{u.port}" if u.port else "")
+            sk.sendall(f"GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: synology-nas-cli\r\nAccept: */*\r\n"
+                       "Connection: close\r\n\r\n".encode("ascii", "replace"))
+            while head_len is None or len(data) - head_len < min(MAX_BODY, length if length is not None else MAX_BODY):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout(f"no complete answer within {timeout:g} s")
+                sk.settimeout(left)
+                chunk = sk.recv(16384)
+                if fired:
+                    raise socket.timeout(f"no complete answer within {timeout:g} s")
+                if not chunk:
+                    break
+                data += chunk
+                if head_len is None and b"\r\n\r\n" in data:
+                    head_len = data.index(b"\r\n\r\n") + 4
+                    m = re.search(rb"\r\ncontent-length:\s*(\d+)", data[:head_len], re.I)
+                    length = int(m.group(1)) if m else None
+                if head_len is None and len(data) > 65536:
+                    raise ValueError("headers too long")
+        finally:
+            sk.close()
+    except Exception as e:  # refused, timeout, TLS on a plain port, the deadline ...
+        return None, {}, f"{type(e).__name__}: {e}"
+    finally:
+        timer.cancel()
+    if head_len is None:
+        return None, {}, "not an HTTP answer"
+    lines = data[:head_len].decode("iso-8859-1").split("\r\n")
+    m = re.match(r"HTTP/\d(?:\.\d)?\s+(\d{3})", lines[0])
+    if not m:
+        return None, {}, "not an HTTP answer"
+    headers = {}
+    for line in lines[1:]:
+        k, _, v = line.partition(":")
+        if k.strip():
+            headers.setdefault(k.strip().lower(), v.strip())
+    return int(m.group(1)), headers, data[head_len:head_len + MAX_BODY].decode("utf-8", "replace")
 
 
 def _json(body: str):
@@ -176,7 +227,6 @@ def web_assistant_at(origins: list, include_default_port: bool = True, include_o
                      timeout: float = HTTP_TIMEOUT) -> dict | None:
     """First origin whose host answers as Web Assistant: on the origin itself (include_origin) and on
     http://HOST:5000 (include_default_port). {"origin", "ip", ...web_assistant_info} or None."""
-    op = opener()
     for origin in origins:
         u = urllib.parse.urlsplit(origin)
         if not u.hostname:
@@ -185,7 +235,7 @@ def web_assistant_at(origins: list, include_default_port: bool = True, include_o
         if include_default_port:
             bases.append(_url("http", u.hostname, WEB_ASSISTANT_PORT))
         for base in dict.fromkeys(bases):
-            data = get_state(base, timeout, op)
+            data = get_state(base, timeout)
             if data is not None:
                 return dict(web_assistant_info(u.hostname, base, data), origin=origin, ip=u.hostname)
     return None
@@ -199,7 +249,6 @@ def _title(body: str) -> str | None:
 
 def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) -> dict:
     """{ip, kind: dsm | web_assistant | other | no_answer, url, ...} from what host answers on the endpoints."""
-    op = op or opener()
     seen = []
     for scheme, port in endpoints or ENDPOINTS:
         base = _url(scheme, host, port)
@@ -213,9 +262,9 @@ def classify(host: str, endpoints=None, timeout: float = HTTP_TIMEOUT, op=None) 
             st2, _, page = _get(base + "/", timeout, op)
             return {"ip": host, "kind": "dsm", "url": base, "title": _title(page) if st2 == 200 else None}
         if st is not None:
-            server = hdr.get("Server") or hdr.get("server")
+            server = hdr.get("server")
             seen.append({"url": base, "http_status": st, "server": clean(server, 80) if server else None,
-                         "redirect": clean(hdr.get("Location"), 120) if hdr.get("Location") else None})
+                         "redirect": clean(hdr.get("location"), 120) if hdr.get("location") else None})
     if seen:
         return dict(seen[0], ip=host, kind="other")
     return {"ip": host, "kind": "no_answer", "url": None}

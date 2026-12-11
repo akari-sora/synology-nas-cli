@@ -99,6 +99,46 @@ dead.bind(("127.0.0.1", 0))
 DEAD = dead.getsockname()[1]
 dead.close()
 
+# a peer that drips bytes cannot hold a request past its timeout (headers or body); bodies are capped
+import socketserver  # noqa: E402
+import time  # noqa: E402
+
+
+class Drip(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.recv(4096)
+        mode = self.server.mode
+        try:
+            if mode == "big":
+                body = b"x" * 200000
+                self.request.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+                return
+            self.request.sendall(b"HTTP/1.0 200 OK\r\n" + (b"\r\n" if mode == "body" else b""))
+            for _ in range(200):
+                time.sleep(0.05)
+                self.request.sendall(b"x" if mode == "body" else b"X-A: b\r\n")
+        except OSError:
+            pass
+
+
+drips = {}
+for mode in ("body", "headers", "big"):
+    srv_ = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Drip)
+    srv_.daemon_threads, srv_.mode = True, mode
+    threading.Thread(target=srv_.serve_forever, daemon=True).start()
+    drips[mode] = srv_
+for mode in ("body", "headers"):
+    t0 = time.monotonic()
+    st, _, err = discover._get(f"http://127.0.0.1:{drips[mode].server_address[1]}/webman/get_state.cgi", 0.5)
+    assert st is None and "timeout" in err and time.monotonic() - t0 < 1.5, (mode, st, err, time.monotonic() - t0)
+st, hdr, body = discover._get(f"http://127.0.0.1:{drips['big'].server_address[1]}/", 2)
+assert st == 200 and len(body) == discover.MAX_BODY and hdr["content-length"] == "200000", (st, len(body))
+t0 = time.monotonic()
+assert discover.web_assistant_at([f"http://127.0.0.1:{drips['body'].server_address[1]}"], include_default_port=False,
+                                 timeout=0.5) is None and time.monotonic() - t0 < 1.5
+for srv_ in drips.values():
+    srv_.shutdown()
+
 c = discover.classify("127.0.0.1", [("http", WA)])
 assert c["kind"] == "web_assistant" and c["status"] == "sys_migrat" and c["model"] == "DS920+", c
 assert (c["disk_model"], c["disk_version"], c["mac"]) == ("DS918+", "6.2.3", "00:11:32:0a:0b:4f"), c
