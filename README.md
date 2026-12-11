@@ -385,7 +385,7 @@ nas status        # model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19, ov
 nas net           # interfaces, PPPoE (public address), firewall, gateway
 nas services      # SSH / FTP / SMB / AFP / NFS / rsync / QuickConnect / AutoBlock / DSM ports
 nas inventory     # shares, packages (SA-26:14 flags), containers, users (2FA), scheduled tasks
-nas health        # disks (SMART, temperature), pools, volumes, UPS, CPU, memory
+nas health        # disks (SMART, temperature), pools, volumes (crashed / degraded = FAIL), UPS, CPU, memory
 nas logs --since "2026-10-30 00:00" --top 5   # failed sign-ins by user/IP, external successes
 nas ransom-scan   # File Station search for *.L0CK3D, *.LOCK3D, read-me3.txt (one task per pattern)
 nas exposure      # TCP probe of LAN and public addresses from this machine

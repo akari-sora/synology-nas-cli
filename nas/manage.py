@@ -11,7 +11,7 @@ import time
 import urllib.parse
 
 from .backends import NasError
-from .commands import need, part
+from .commands import _t, need, part
 
 # --- pkg ------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ def pkg(s, args):
         pk = _packages(s)
         lines = [f"{'id':<20} {'version':<18} {'status':<8} {'volume':<9} startable"]
         for p in sorted(pk.values(), key=lambda p: p["id"].lower()):
-            lines.append(f"{p['id']:<20} {p['version']:<18} {p['status']:<8} {p['volume']:<9} "
+            lines.append(f"{_t(p['id']):<20} {_t(p['version']):<18} {_t(p['status']):<8} {_t(p['volume']):<9} "
                          f"{'yes' if p['startable'] else 'no'}")
         try:
             dv = _default_volume(s)
@@ -165,7 +165,9 @@ def _volumes(s) -> list[dict]:
     return out
 
 
-def _capacity_warn(s, vol_path: str):
+def _capacity_warn(s, vol_path: str | None):
+    if not vol_path:  # a crashed volume has no mount path to ask about
+        return None
     d, _ = part("SYNO.Core.Storage.Volume", s.call("SYNO.Core.Storage.Volume", "conf_get", version=1,
                                                    params={"volume_path": vol_path}))
     return (d or {}).get("capacity_warn_percent")
@@ -177,8 +179,9 @@ def volume(s, args):
         lines = []
         for v in vols:
             v["capacity_warn_percent"] = _capacity_warn(s, v["path"])
-            lines.append(f"{v['id']:<10} {v['path']:<9} {v['status']:<10} {v['fs']:<6} atime {v['atime']:<9} "
-                         f"capacity warning {v['capacity_warn_percent']}%")
+            lines.append(f"{_t(v['id']):<10} {_t(v['path']):<9} {_t(v['status']):<10} {_t(v['fs']):<6} "
+                         f"atime {_t(v['atime']):<9} capacity warning "
+                         + (f"{v['capacity_warn_percent']}%" if v["capacity_warn_percent"] is not None else "-"))
         return lines, {"volumes": vols}
 
     if args.action == "atime":

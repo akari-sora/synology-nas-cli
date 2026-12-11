@@ -44,6 +44,12 @@ def part(api: str, r: dict):
     return None, describe_error(api, r)
 
 
+def _t(v) -> str:
+    """A field as column text. DSM leaves fields null (a crashed volume has fs_type null), and a width format
+    spec on None raises TypeError."""
+    return "-" if v is None else str(v)
+
+
 def _onoff(v) -> str:
     if v is None:
         return "?"
@@ -136,7 +142,7 @@ def net(s, args):
     for i in ifaces or []:
         row = {k: i.get(k) for k in ("ifname", "type", "status", "ip", "mask", "use_dhcp")}
         if_rows.append(row)
-        lines.append(f"  {row['ifname']:<7} {row['type']:<6} {row['status']:<13} "
+        lines.append(f"  {_t(row['ifname']):<7} {_t(row['type']):<6} {_t(row['status']):<13} "
                      f"{row['ip']}/{row['mask']}  {'dhcp' if row['use_dhcp'] else 'static'}")
     if e_if:
         lines.append(f"  (unavailable: {e_if})")
@@ -287,7 +293,7 @@ def inventory(s, args):
         data["packages"].append(row)
         flag = (f"  {v['advisory']} {v['status']}" + (f" (fixed {v['fixed_in']})" if v.get("fixed_in") else "")
                 if v else "")
-        lines.append(f"  {row['id']:<22} {row['version']:<16} {row['status']}{flag}")
+        lines.append(f"  {_t(row['id']):<22} {_t(row['version']):<16} {row['status']}{flag}")
     named = [f"{r['id']} ({r['advisory']['advisory']})" for r in data["packages"] if r["advisory"]]
     lines.append("  SA-26:14 / SA-26:17 packages installed: " + (", ".join(named) if named else "none"))
 
@@ -296,7 +302,7 @@ def inventory(s, args):
                           for c in (ct or {}).get("containers", [])]
     lines.append("Containers" + (f"   (unavailable: {e})" if e else ""))
     for c in data["containers"]:
-        lines.append(f"  {c['name']:<40} {c['status']:<9} {c['image']}")
+        lines.append(f"  {_t(c['name']):<40} {_t(c['status']):<9} {c['image']}")
 
     us, e = part("SYNO.Core.User", r_usr)
     data["users"] = [{"name": u.get("name"), "expired": u.get("expired"), "2fa": u.get("2fa_status")}
@@ -304,7 +310,7 @@ def inventory(s, args):
     lines.append("Users" + (f"        (unavailable: {e})" if e else ""))
     for u in data["users"]:
         state = "disabled" if u["expired"] == "now" else u["expired"]
-        lines.append(f"  {u['name']:<20} {state:<9} 2FA {_onoff(u['2fa'])}")
+        lines.append(f"  {_t(u['name']):<20} {_t(state):<9} 2FA {_onoff(u['2fa'])}")
 
     tk, e = part("SYNO.Core.TaskScheduler", r_task)
     data["tasks"] = [{"name": t.get("name"), "owner": t.get("owner"), "enabled": t.get("enable"),
@@ -523,6 +529,22 @@ def _tb(v) -> str:
         return "?"
 
 
+_SPACE_TEXT = {
+    "crashed": "crashed: its data cannot be read",
+    "degrade": "degraded: running without redundancy (a member is missing or failed)",
+    "degraded": "degraded: running without redundancy (a member is missing or failed)",
+}
+
+
+def _space_problem(kind: str, x: dict) -> dict | None:
+    """A pool or volume whose status is not normal: crashed and degraded are FAIL, anything else WARN."""
+    st = x.get("status")
+    if st in (None, "normal"):
+        return None
+    return {"level": "fail" if st in _SPACE_TEXT else "warn", "kind": kind, "id": x.get("id"), "status": st,
+            "message": _SPACE_TEXT.get(st, f"status {st}")}
+
+
 def health(s, args):
     r_st, r_ups, r_util, r_sys = s.call_many([
         {"api": "SYNO.Storage.CGI.Storage", "method": "load_info", "version": 1},
@@ -546,16 +568,27 @@ def health(s, args):
         "id": v.get("id"), "status": v.get("status"), "fs": v.get("fs_type"), "atime": v.get("atime_opt"),
         "used": _tb((v.get("size") or {}).get("used")), "total": _tb((v.get("size") or {}).get("total")),
     } for v in (st or {}).get("volumes", [])]
+    data["problems"] = [problem for kind, rows in (("pool", data["pools"]), ("volume", data["volumes"]))
+                        for problem in [_space_problem(kind, x) for x in rows] if problem]
+    flagged = {(p["kind"], p["id"]): p for p in data["problems"]}
     lines.append("Disks" + (f"        (unavailable: {e})" if e else ""))
     for d in data["disks"]:
-        lines.append(f"  {d['id']:<4} {d['name']:<8} {d['model']:<20} {d['size']:<9} status {d['status']:<15} "
-                     f"SMART {d['smart']:<7} {d['temp_c']}°C  bad sectors {d['bad_sectors']}")
+        lines.append(f"  {_t(d['id']):<4} {_t(d['name']):<8} {d['model']:<20} {d['size']:<9} status {_t(d['status']):<15} "
+                     f"SMART {_t(d['smart']):<7} {d['temp_c']}°C  bad sectors {d['bad_sectors']}")
     lines.append("Pools")
     for p in data["pools"]:
-        lines.append(f"  {p['id']:<8} {p['status']:<10} {p['raid']:<26} {p['used']} / {p['total']}")
+        bad = flagged.get(("pool", p["id"]))
+        lines.append(f"  {_t(p['id']):<8} {_t(p['status']):<10} {_t(p['raid']):<26} {p['used']} / {p['total']}"
+                     + (f"  {bad['level'].upper()}: {bad['message']}" if bad else ""))
     lines.append("Volumes")
     for v in data["volumes"]:
-        lines.append(f"  {v['id']:<9} {v['status']:<10} {v['fs']:<6} {v['used']} / {v['total']}  atime {v['atime']}")
+        bad = flagged.get(("volume", v["id"]))
+        lines.append(f"  {_t(v['id']):<9} {_t(v['status']):<10} {_t(v['fs']):<6} {v['used']} / {v['total']}  "
+                     f"atime {_t(v['atime'])}" + (f"  {bad['level'].upper()}: {bad['message']}" if bad else ""))
+    if data["problems"]:
+        lines.append("Storage      " + ("FAIL" if any(p["level"] == "fail" for p in data["problems"]) else "WARN")
+                     + ": " + ", ".join(f"{p['kind']} {p['id']} {p['status']}" for p in data["problems"])
+                     + " (members, missing slots, disks: nas storage)")
 
     ups, e = part("SYNO.Core.ExternalDevice.UPS", r_ups)
     if ups is not None:
@@ -576,8 +609,8 @@ def health(s, args):
         load = [round((c.get(k) or 0) / 100, 2) for k in ("1min_load", "5min_load", "15min_load")]
         data["cpu"] = {"user_pct": c.get("user_load"), "system_pct": c.get("system_load"),
                        "other_pct": c.get("other_load"), "load": load}
-        data["memory"] = {"total_mb": int(m.get("total_real", 0)) // 1024,
-                          "avail_mb": int(m.get("avail_real", 0)) // 1024,
+        data["memory"] = {"total_mb": int(m.get("total_real") or 0) // 1024,
+                          "avail_mb": int(m.get("avail_real") or 0) // 1024,
                           "used_pct": m.get("real_usage"), "swap_used_pct": m.get("swap_usage")}
         lines.append(f"CPU          user {c.get('user_load')}%  system {c.get('system_load')}%  "
                      f"load {load[0]} {load[1]} {load[2]}")

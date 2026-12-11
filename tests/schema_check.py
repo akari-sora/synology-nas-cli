@@ -9,7 +9,7 @@ import types
 import _env
 
 from nas import alert, cli, commands, incident
-from fakenas import FakeNas, FakeSession, args, ok
+from fakenas import LOAD_INFO_FIELD, FakeNas, FakeSession, args, ok
 
 SCHEMAS = os.path.join(_env.ROOT, "schemas")
 from jsonschema_min import validate  # noqa: E402
@@ -73,6 +73,18 @@ m = Minimal()
 check("status", commands.status(m, cli.parse_args(["status"]))[1])
 check("whoami", commands.whoami(m, cli.parse_args(["whoami"]))[1])
 check("health", commands.health(m, cli.parse_args(["health"]))[1])
+
+
+class Field(Minimal):  # crashed and degraded pools and volumes, null fields
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if (api, method) == ("SYNO.Storage.CGI.Storage", "load_info"):
+            return {"ok": True, "data": LOAD_INFO_FIELD}
+        return super().call(api, method, params, version, timeout)
+
+
+field = commands.health(Field(), cli.parse_args(["health"]))[1]
+assert len(field["problems"]) == 5, field["problems"]
+check("health", field)
 findings = alert.alert(m, cli.parse_args(["alert", "--no-update"]))[1]
 assert any(f["code"] == "firewall_off" for f in findings), findings
 check("alert", findings)

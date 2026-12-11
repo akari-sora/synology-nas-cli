@@ -7,7 +7,8 @@
     "disks",
     "pools",
     "volumes",
-    "ups"
+    "ups",
+    "problems"
   ],
   "properties": {
     "disks": {
@@ -109,6 +110,46 @@
     },
     "system": {
       "type": "object"
+    },
+    "problems": {
+      "type": "array",
+      "description": "pools and volumes whose status is not normal: crashed and degrade(d) are fail, anything else warn",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "kind",
+          "id",
+          "status",
+          "message"
+        ],
+        "properties": {
+          "level": {
+            "enum": [
+              "fail",
+              "warn"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "pool",
+              "volume"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }
