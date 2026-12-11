@@ -146,6 +146,10 @@ assert c["detail"] == "DSM is not running on 127.0.0.1: Web Assistant status sys
 assert c["next_step"] == f"open http://127.0.0.1:{WA} to migrate", c
 c = discover.classify("127.0.0.1", [("http", DSM)])
 assert c == {"ip": "127.0.0.1", "kind": "dsm", "url": f"http://127.0.0.1:{DSM}", "title": "nas-office & co\\x1b[31m"}, c
+# the title is looked for in the first 16 KB only (a pathological page stays fast)
+t0 = time.monotonic()
+assert discover._title("<title>" * 60000) is None and time.monotonic() - t0 < 1.0, time.monotonic() - t0
+assert discover._title("x" * 17000 + "<title>late</title>") is None and discover._title("<title>a</title>") == "a"
 c = discover.classify("127.0.0.1", [("http", AIR)])  # open port 5000, not a Synology: classified by the answer
 assert c["kind"] == "other" and c["server"] == "AirTunes/770.8.1" and c["http_status"] == 403, c
 c = discover.classify("127.0.0.1", [("http", RD), ("http", DSM)])  # DSM's HTTP port redirects to HTTPS

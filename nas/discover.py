@@ -244,7 +244,8 @@ def web_assistant_at(origins: list, include_default_port: bool = True, include_o
 
 
 def _title(body: str) -> str | None:
-    m = re.search(r"<title[^>]*>(.*?)</title>", body or "", re.I | re.S)
+    # only the head of the page: a lazy match over a large page with many "<title" and no "</title>" is quadratic
+    m = re.search(r"<title[^>]*>(.*?)</title>", (body or "")[:16384], re.I | re.S)
     # DSM titles use &nbsp; between words; any Unicode space becomes one plain space before clean()
     return (clean(re.sub(r"\s+", " ", html.unescape(m.group(1))).strip(), 120) or None) if m else None
 
