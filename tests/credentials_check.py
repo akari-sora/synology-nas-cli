@@ -241,6 +241,13 @@ assert job["folder_mode"] == 0o700 and job["fifo_modes"] == [0o600], job
 assert b"kc-pw" not in job["raw"] and "kc-pw" not in argv_text(ld)
 assert ld.booted_out == ["gui/501/" + job["job"]["Label"]] and not os.path.exists(job["folder"])
 assert len(ld.jobs) == 1, "source() and password() share one LaunchAgent read"
+# real macOS 27 over SSH: `security find-generic-password ... -w` exits 36 (-25308 & 0xff) and prints nothing
+ld = Launchd(direct={"security find-generic-password": (36, "", "")})
+c = mac_creds(ld)
+assert c.password("ops") == "kc-pw" and len(ld.jobs) == 1, ld.calls
+# exit 36 with a message that is not the lock marker is not treated as locked
+ld = Launchd(direct={"security find-generic-password": (36, "", "security: some other failure")})
+assert mac_creds(ld).store_read("ops") is None and not ld.jobs
 # the account lookup without -w goes the same way when it is locked too
 ld = Launchd(password='    "acct"<blob>="ops"')
 c = mac_creds(ld, username="")

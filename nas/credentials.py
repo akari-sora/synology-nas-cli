@@ -68,10 +68,16 @@ def parse_op_item(ref: str) -> tuple:
 
 # `security` in a session that cannot use the login keychain (SSH): errSecInteractionNotAllowed
 _KEYCHAIN_LOCKED = ("-25308", "User interaction is not allowed")
+# `security` exits with the low byte of the OSStatus (-25308 & 0xff == 36). `find-generic-password -w` over SSH
+# prints nothing at all (seen on macOS 27), so the exit status is the only sign.
+_KEYCHAIN_LOCKED_RC = 36
 
 
 def _keychain_locked(p) -> bool:
-    """The marker on stderr (`security -i` may exit 0 after a failed command), or anywhere after a failure."""
+    """The marker on stderr (`security -i` may exit 0 after a failed command), or anywhere after a failure, or
+    exit status 36 with no output."""
+    if p.returncode == _KEYCHAIN_LOCKED_RC and not (p.stdout or "").strip() and not (p.stderr or "").strip():
+        return True
     text = (p.stderr or "") + ("\n" + (p.stdout or "") if p.returncode != 0 else "")
     return any(m in text for m in _KEYCHAIN_LOCKED)
 
