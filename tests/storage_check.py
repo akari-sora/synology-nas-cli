@@ -1,6 +1,6 @@
 """Offline checks of the storage views against the load_info DSM returned on a DS920+ with crashed and degraded
 pools (fakenas.LOAD_INFO_FIELD): `health` and `volume list` with null fields, `storage` (RAID members, missing
-slots, pools holding single members of different arrays)."""
+slots, pools holding single members of different arrays), `beep` and the beep line of `health`."""
 import copy
 import sys
 import types
@@ -134,5 +134,58 @@ assert rc == 0 and data["findings"] == [] and lines[-1] == "Findings     none" a
 s = Storage(LOAD_INFO_FIELD)
 storage.storage(s, cli.parse_args(["storage"]))
 assert [(a, m) for a, m, _, _ in s.sent] == [("SYNO.Storage.CGI.Storage", "load_info")]
+
+# 5. beep: reason codes in plain text; a crash is FAIL and points at `nas storage`; `beep off` sends stop_beep v1
+from nas.commands import beep_state, is_read_method  # noqa: E402
+
+BEEPING = {"beep_reason": "reason_volume_or_cache_crash", "fan_fail": True, "volume_or_cache_crash": True,
+           "poweron_beep": True, "poweroff_beep": False, "support_fan_fail": True, "support_poweron_beep": True}
+QUIET = {k: v for k, v in BEEPING.items() if k != "beep_reason"}
+b = beep_state(BEEPING)
+assert (b["beeping"], b["level"], b["storage"], b["text"]) == (True, "fail", True, "a volume or SSD cache crashed"), b
+assert b["alarms_on"] == ["fan_fail", "poweron_beep", "volume_or_cache_crash"], b
+assert beep_state(QUIET) == {"beeping": False, "reason": None, "text": None, "level": "ok", "storage": False,
+                             "alarms_on": ["fan_fail", "poweron_beep", "volume_or_cache_crash"]}
+assert beep_state({"beep_reason": "reason_fan_fail"})["level"] == "warn"
+assert beep_state({"beep_reason": "reason_reset_btn"})["text"] == "the RESET button was pressed"
+assert beep_state({"beep_reason": "reason_redundant_power_fail"})["text"] == "redundant power fail"  # unknown: generic
+assert beep_state({"beep_reason": "reason_volume_crash"})["storage"] and beep_state(None)["level"] == "ok"
+BEEP = "SYNO.Core.Hardware.BeepControl"
+
+
+class Beeper(Storage):
+    def __init__(self, state):
+        super().__init__(LOAD_INFO_FIELD)
+        self.state = dict(state)
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if (api, method) == (BEEP, "get"):
+            self.sent.append((api, method, params, version))
+            return {"ok": True, "data": dict(self.state)}
+        if (api, method) == (BEEP, "stop_beep"):
+            self.sent.append((api, method, params, version))
+            self.state.pop("beep_reason", None)
+            return {"ok": True, "data": None}
+        return super().call(api, method, params, version, timeout)
+
+
+lines, data = commands.health(Beeper(BEEPING), cli.parse_args(["health"]))
+beep_line = next(line for line in lines if line.startswith("Beep"))
+assert "FAIL beeping: a volume or SSD cache crashed" in beep_line and "nas storage" in beep_line, beep_line
+assert data["beep"]["reason"] == "reason_volume_or_cache_crash"
+lines, data = commands.health(Storage(LOAD_INFO_FIELD), cli.parse_args(["health"]))  # no BeepControl on this DSM
+assert data["beep"] is None and any(line.startswith("Beep         (unavailable") for line in lines)
+nas_b = Beeper(BEEPING)
+lines, data = manage.beep(nas_b, cli.parse_args(["beep"]))
+assert data["beeping"] and "nas beep off" in lines[0] and lines[1].startswith("Alarms on    fan_fail")
+assert [(m, p, v) for a, m, p, v in nas_b.sent] == [("get", None, 1)], "status only reads"
+lines, data = manage.beep(nas_b, cli.parse_args(["beep", "off"]))
+assert [(m, p, v) for a, m, p, v in nas_b.sent][1:] == [("get", None, 1), ("stop_beep", None, 1), ("get", None, 1)]
+assert data["stopped"] and data["before"]["beeping"] and not data["beeping"], data
+assert "volume or SSD cache crashed" in lines[0] and "Alarm settings unchanged" in lines[0] and "nas storage" in lines[-1]
+assert nas_b.state["volume_or_cache_crash"] is True, "alarm settings untouched"
+assert not is_read_method("stop_beep"), "api / api_read keep refusing it; only `nas beep off` sends it"
+lines, data = manage.beep(Beeper(QUIET), cli.parse_args(["beep", "off"]))
+assert "no beep reason was reported" in lines[0] and len(lines) == 1, lines
 
 print(f"storage checks ok (python {sys.version.split()[0]})")

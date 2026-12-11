@@ -33,6 +33,7 @@ COMMANDS = {
     "pkg": (manage.pkg, "packages: list | start ID | stop ID | install ID | uninstall ID | default-volume [VOL]"),
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
+    "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
@@ -143,6 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("action", choices=["list", "atime"])
             sp.add_argument("volume_id", nargs="?", metavar="VOLUME_ID", help="e.g. volume_1")
             sp.add_argument("mode", nargs="?", choices=["noatime", "relatime"])
+        if name == "beep":
+            sp.add_argument("action", nargs="?", choices=["status", "off"], default="status")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")

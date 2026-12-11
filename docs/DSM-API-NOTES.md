@@ -112,6 +112,12 @@ Error codes (common / `SYNO.API.Auth`):
 - `disks[]`: `id` (`sataN`), `name` / `longName` (`Drive N`, the bay number DSM's UI shows, 硬碟 N in Chinese; it need not match N in `sataN`), `model` (trailing spaces), `status`, `smart_status`, `temp`, `size_total` (bytes, string), `used_by` (pool id, empty when unused), `unc` (bad sectors), `serial` (not printed by `nas`).
 - `raidStatus` and `raidCrashedReason` are reported as numbers; their meanings are not documented (`nas storage --json` passes them through as `raid_status` / `crashed_reason`).
 
+## Beep (`SYNO.Core.Hardware.BeepControl`)
+
+- `get` v1: the alarm settings as booleans (`fan_fail`, `volume_or_cache_crash`, `poweron_beep`, `poweroff_beep`, ...), `support_*` flags for what the model has, and `beep_reason` only while the NAS beeps, e.g. `{"beep_reason": "reason_volume_or_cache_crash", "fan_fail": true, "volume_or_cache_crash": true, "poweron_beep": true, ...}`.
+- Reasons `nas` names: `reason_volume_crash`, `reason_volume_or_cache_crash` (FAIL in `health` / `doctor`, pointing at `nas storage`), `reason_fan_fail`, `reason_power_on`, `reason_power_off`, `reason_reset_btn`; any other `reason_x_y` is printed as "x y".
+- `stop_beep` v1 without parameters is what Control Panel > Hardware & Power > General > "Beep off" sends (`onBeepOff` in `admin_center.js`): it silences the current beep and leaves the settings as they are. It is a write (`is_read_method` is false, so `nas api` wants `--allow-write` and MCP `api_read` refuses it); `nas beep off` sends it on purpose.
+
 ## Other quirks
 
 - `SYNO.Core.System.Utilization`: load averages are multiplied by 100 (13 means 0.13).

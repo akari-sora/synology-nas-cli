@@ -88,6 +88,24 @@ check("health", field)
 from nas import storage  # noqa: E402
 check("storage", storage.storage(Field(), cli.parse_args(["storage"]))[1])
 check("storage", storage.storage(m, cli.parse_args(["storage"]))[1])
+from nas import manage  # noqa: E402
+
+
+class Beeping(Field):
+    state = {"beep_reason": "reason_volume_or_cache_crash", "fan_fail": True, "support_fan_fail": True}
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.Hardware.BeepControl":
+            if method == "stop_beep":
+                self.state = {"fan_fail": True, "support_fan_fail": True}
+            return {"ok": True, "data": dict(self.state) if method == "get" else None}
+        return super().call(api, method, params, version, timeout)
+
+
+assert commands.health(Beeping(), cli.parse_args(["health"]))[1]["beep"]["level"] == "fail"
+check("health", commands.health(Beeping(), cli.parse_args(["health"]))[1])
+check("beep", manage.beep(Beeping(), cli.parse_args(["beep"]))[1])
+check("beep", manage.beep(Beeping(), cli.parse_args(["beep", "off"]))[1])
 findings = alert.alert(m, cli.parse_args(["alert", "--no-update"]))[1]
 assert any(f["code"] == "firewall_off" for f in findings), findings
 check("alert", findings)

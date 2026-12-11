@@ -18,6 +18,7 @@ Per command:
 |---|---|
 | `alert` | 0 clear, 1 warning/critical present or failure, 3-7 as above. With `--push`, a run skipped because another is still going exits 0. |
 | `incident` | 0 no FAIL, 1 any FAIL or failure, 3-7 |
+| `beep` | 0 (also while beeping: `status` reports, `off` stops the beep), 1 failure (no BeepControl API on the model), 3-7 |
 | `storage` | 0 no fail-level finding, 1 a pool or volume is crashed, degraded or incomplete (`findings[].level` `fail`) or failure, 3-7 |
 | `incident fix` | 0 dry run / nothing to do / all applied with no FAIL left, 1 a change failed, a change waits for an override flag (with nothing else to apply) or FAIL remains, 3 not confirmed and no input possible, 4-7 |
 | `incident contain` | 0 scan with nothing to freeze; every listed process frozen (all threads `T`) and every `--stop-sync` package stopped; `--release` with every PID running again and every recorded package started. 1 a candidate exited, was skipped as a reused PID, or still has threads not stopped (`D` = waiting on I/O), a package did not stop/start, the root task failed, or not confirmed at the prompt. 3 candidates listed, not confirmed and no input possible (JSON has `candidates`). 4-7 |

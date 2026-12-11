@@ -273,7 +273,7 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
 ### Symptoms
 
 - `nas health` prints `FAIL: crashed` or `FAIL: degraded` on a pool or volume (older versions of `nas` stopped with `TypeError: unsupported format string passed to NoneType.__format__` on a crashed volume).
-- Storage Manager shows pools named `reuse_1`, `reuse_2`, ... after DSM was reinstalled or the disks were moved into this NAS, some of them crashed; the NAS beeps.
+- Storage Manager shows pools named `reuse_1`, `reuse_2`, ... after DSM was reinstalled or the disks were moved into this NAS, some of them crashed; the NAS beeps (`nas beep`: `reason_volume_or_cache_crash`).
 
 ### Cause
 
@@ -290,4 +290,5 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
    `sataN` is the kernel's disk name and `Drive N` (硬碟 N) the bay number DSM's UI shows; they need not match, so match disks by both before pulling one.
 2. **Degraded (readable):** back up what matters first, then repair with a replacement disk in Storage Manager (`Storage Manager > Storage Pool > Repair`).
 3. **Several pools with one member each (`pool_fragments`):** find the disks that belonged to the same old arrays (the other members) and put them in together. Repair, Delete or creating a new pool on these disks writes to them; leave them as they are while the data is still wanted.
+4. **Silence the beep** while you work: `nas beep off` (what Control Panel's "Beep off" button sends; it stops the current beep and leaves the alarm settings on, so the next event beeps again).
 

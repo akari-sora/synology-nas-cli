@@ -545,12 +545,44 @@ def _space_problem(kind: str, x: dict) -> dict | None:
             "message": _SPACE_TEXT.get(st, f"status {st}")}
 
 
+# SYNO.Core.Hardware.BeepControl get: beep_reason is present only while the NAS beeps.
+BEEP_API = "SYNO.Core.Hardware.BeepControl"
+BEEP_REASONS = {
+    "reason_volume_crash": "a volume crashed",
+    "reason_volume_or_cache_crash": "a volume or SSD cache crashed",
+    "reason_fan_fail": "a fan failed",
+    "reason_power_on": "power-on beep",
+    "reason_power_off": "power-off beep",
+    "reason_reset_btn": "the RESET button was pressed",
+}
+
+
+def beep_state(d: dict | None) -> dict:
+    """BeepControl get -> {beeping, reason, text, level (ok | warn | fail), storage, alarms_on}.
+    A crashed volume or cache is fail and points at `nas storage`; any other reason is warn."""
+    d = d or {}
+    reason = d.get("beep_reason") or None
+    storage = bool(reason and "crash" in reason)
+    text = (BEEP_REASONS.get(reason) or reason.replace("reason_", "", 1).replace("_", " ")) if reason else None
+    return {"beeping": bool(reason), "reason": reason, "text": text,
+            "level": "fail" if storage else "warn" if reason else "ok", "storage": storage,
+            "alarms_on": sorted(k for k, v in d.items() if v is True and not k.startswith("support"))}
+
+
+def beep_line(b: dict) -> str:
+    if not b["beeping"]:
+        return "not beeping"
+    return (f"{b['level'].upper()} beeping: {b['text']} ({b['reason']})"
+            + ("; nas storage shows which pool and why" if b["storage"] else "") + "; nas beep off silences it")
+
+
 def health(s, args):
-    r_st, r_ups, r_util, r_sys = s.call_many([
+    r_st, r_ups, r_util, r_sys, r_beep = s.call_many([
         {"api": "SYNO.Storage.CGI.Storage", "method": "load_info", "version": 1},
         {"api": "SYNO.Core.ExternalDevice.UPS", "method": "get"},
         {"api": "SYNO.Core.System.Utilization", "method": "get"},
         {"api": "SYNO.Core.System", "method": "info", "version": 1},
+        {"api": BEEP_API, "method": "get", "version": 1},
     ])
     lines, data = [], {}
 
@@ -625,6 +657,10 @@ def health(s, args):
         data["system"] = {"temp_c": si.get("sys_temp"), "uptime": _uptime(si.get("up_time", "")),
                           "temp_warning": si.get("temperature_warning")}
         lines.append(f"System       {si.get('sys_temp')}°C  up {data['system']['uptime']}")
+
+    bp, e = part(BEEP_API, r_beep)
+    data["beep"] = beep_state(bp) if bp is not None else None
+    lines.append("Beep         " + (beep_line(data["beep"]) if bp is not None else f"(unavailable: {e})"))
     return lines, data
 
 

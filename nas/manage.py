@@ -1,5 +1,5 @@
-"""`pkg`, `volume` and `tailscale`: thin wrappers over the DSM calls the
-Package Center, Storage Manager and the Tailscale package UI make.
+"""`pkg`, `volume`, `beep` and `tailscale`: thin wrappers over the DSM calls the
+Package Center, Storage Manager, Control Panel and the Tailscale package UI make.
 
 Each returns (lines, data) like the commands in commands.py."""
 
@@ -11,7 +11,7 @@ import time
 import urllib.parse
 
 from .backends import NasError
-from .commands import _t, need, part
+from .commands import BEEP_API, _t, beep_line, beep_state, need, part
 
 # --- pkg ------------------------------------------------------------------
 
@@ -200,6 +200,28 @@ def volume(s, args):
                 {"id": v["id"], "before": v["atime"], "after": now["atime"], "capacity_warn_percent": warn})
 
     raise NasError(f"unknown volume action {args.action!r}")
+
+
+# --- beep -----------------------------------------------------------------
+
+def beep(s, args):
+    """status: why the NAS beeps. off: what Control Panel's "Beep off" button sends (admin_center.js onBeepOff):
+    stop_beep v1 without parameters. It silences the current beep; the alarm settings stay as they are.
+    stop_beep is not a read method (`api` / MCP `api_read` refuse it); this command sends it on purpose."""
+    before = beep_state(need(BEEP_API, s.call(BEEP_API, "get", version=1)))
+    if args.action == "status":
+        lines = [f"Beep         {beep_line(before)}",
+                 "Alarms on    " + (", ".join(before["alarms_on"]) or "none")]
+        return lines, before
+    need(BEEP_API, s.call(BEEP_API, "stop_beep", version=1))
+    after = beep_state(need(BEEP_API, s.call(BEEP_API, "get", version=1)))
+    was = f"{before['text']} ({before['reason']})" if before["beeping"] else "no beep reason was reported"
+    lines = [f"Beep stopped; it was: {was}. Alarm settings unchanged."]
+    if after["beeping"]:
+        lines.append(f"DSM still reports a beep reason: {after['reason']} (it beeps again on the next event)")
+    if before["storage"]:
+        lines.append("The cause is still there: nas storage")
+    return lines, dict(after, stopped=True, before=before)
 
 
 # --- tailscale ------------------------------------------------------------

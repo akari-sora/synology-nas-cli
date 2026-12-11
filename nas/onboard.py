@@ -19,7 +19,7 @@ import shutil
 import socket
 import sys
 
-from . import advisories, config
+from . import advisories, commands, config
 from .backends import (PasswordBackend, _host_port, describe_error, load_pins, open_session, origin_key)
 from .credentials import Credentials, parse_op_ref
 from .errors import (AuthFailed, Blocked, CertificateChanged, InputRequired, NasError, Unreachable, can_prompt)
@@ -342,6 +342,21 @@ def doctor(args, config_error: str | None = None):
             else "warn", advisories.dsm_detail(sysinfo.get("firmware_ver", ""), v), hint)
     else:
         add("dsm_version", "skip", "needs a login")
+
+    if session is not None and sysinfo is not None:
+        try:
+            r = session.call(commands.BEEP_API, "get", version=1)
+        except NasError as e:
+            r = {"ok": False, "error": {"code": None}, "message": str(e)}
+        if r.get("ok"):
+            b = commands.beep_state(r.get("data"))
+            add("beep", b["level"], f"beeping: {b['text']} ({b['reason']})" if b["beeping"] else "not beeping",
+                ("nas storage (which pool or volume crashed, and why); " if b["storage"] else "")
+                + "nas beep off silences the current beep")
+        else:
+            add("beep", "skip", r.get("message") or f"{commands.BEEP_API}: {describe_error(commands.BEEP_API, r)}")
+    else:
+        add("beep", "skip", "needs a login")
 
     if needs_otp:
         add("two_factor", "fail", "the account requires a 2-step verification code at every login and no code source "

@@ -106,8 +106,9 @@ rpc("notifications/initialized", notify=True)  # no reply expected
 assert rpc("ping")["result"] == {}
 
 tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
-assert set(tools) == {"setup", "doctor", "whoami", "status", "health", "storage", "net", "services", "logs", "alert",
-                      "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status", "api_read"}, set(tools)
+assert set(tools) == {"setup", "doctor", "whoami", "status", "health", "storage", "beep_status", "net", "services",
+                      "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
+                      "api_read"}, set(tools)
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -127,6 +128,10 @@ logs = json.loads(call("logs", since="2026-10-30 00:00", limit=100)["content"][0
 assert logs["since"] == "2026/10/30 00:00" and logs["fetched"] == 0
 al = call("alert")
 assert isinstance(json.loads(al["content"][0]["text"]), list) and al["_meta"]["exit_code"] in (0, 1)
+assert mcp.TOOLS["beep_status"][3]({"x": "off"}) == ["beep", "status"], "the tool cannot reach `beep off`"
+bp = call("beep_status")
+assert bp["isError"] and "SYNO.Core.Hardware.BeepControl" in bp["content"][0]["text"], bp
+assert not any(m == "stop_beep" for s_ in sessions for _, m in s_.sent)
 sto = call("storage")  # the fake has no load_info: an error result with the CLI exit code
 assert sto["isError"] and sto["_meta"]["exit_code"] == 1 and "SYNO.Storage.CGI.Storage" in sto["content"][0]["text"]
 aud = call("incident_audit")

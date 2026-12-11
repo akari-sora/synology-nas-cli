@@ -337,7 +337,7 @@ Order: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### MCP server (`nas mcp`)
 
-`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 16 tools: `setup`, `doctor`, `whoami`, `status`, `health`, `storage`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, and `api_read`.
+`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 17 tools: `setup`, `doctor`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, and `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -379,7 +379,7 @@ Receivers: any HTTPS endpoint that takes a JSON POST with one header (generic JS
 
 ```bash
 nas setup --origin URL --user USER --password-source SOURCE   # write the config, sign in once, pin the certificate
-nas doctor        # config, credentials, origin, TLS, login, DSM version, 2FA, capabilities, clock
+nas doctor        # config, credentials, origin, TLS, login, DSM version, beep, 2FA, capabilities, clock
 nas whoami        # backend, origin, credential source, session, account, admin flag, DSM version
 nas status        # model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19, overall DSM-patch verdict
 nas net           # interfaces, PPPoE (public address), firewall, gateway
@@ -398,6 +398,7 @@ nas upgrade --pat FILE [--yes]      # a file you picked; an Update pack is heade
 nas pkg list | start ID | stop ID | install ID [--volume /volume1] | uninstall ID [--remove-data] | default-volume [/volumeN]
 nas volume list | volume atime volume_1 noatime
 nas tailscale status | tailscale login-url [--force]
+nas beep [status] | nas beep off  # why the NAS beeps (crashed volume, fan, ...); off silences the current beep, alarm settings stay
 nas alert [--no-update] [--push webhook.json]
 nas alert-deploy [--test] [--interval 10] [--webhook-item op://VAULT/ITEM] [--no-dsm-webhook]
 nas login [--save] [--trust-device] [--no-cache] | nas logout [--forget]
@@ -422,12 +423,12 @@ nas mcp [--auto-confirm]                                      # MCP server on st
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Alert codes, webhook payload, receivers, and deployment (`alert-deploy`, manual DSM task, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — DSM 7 Web API quirks and parameter encoding rules relied on by `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI and MCP `_meta.exit_code` definitions (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, and `whoami`.
+- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, and `whoami`.
 - [`llms.txt`](llms.txt) — Entry-point index for LLM agents.
 
 ## What changes the NAS
 
-- Commands that change the NAS: `incident fix` (asks, or `--yes`), `incident contain` (`SIGSTOP` with `--yes`; `--stop-sync` stops packages; `--release`), `incident rescue` (asks, or `--yes`: freeze, temporary root tasks, the capture folder), `upgrade` (without `--yes` it still uploads a full `.pat` and runs PreCheck, then deletes the upload; `--yes` installs; an Update pack is only downloaded and verified unless `--install-update --yes`), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `tailscale login-url`, `alert-deploy`, `login --save` / `logout --forget` (local keychain only), `trust --reset` (local file), and `api` with `--allow-write`. `ransom-scan`, `incident --scan` and `incident fix --ransom-scan` create temporary File Station search tasks on the NAS (stopped and cleaned afterwards). `nas api` sends methods that are not reads with `--allow-write`, `--yes` or `NAS_YES=1`.
+- Commands that change the NAS: `incident fix` (asks, or `--yes`), `incident contain` (`SIGSTOP` with `--yes`; `--stop-sync` stops packages; `--release`), `incident rescue` (asks, or `--yes`: freeze, temporary root tasks, the capture folder), `upgrade` (without `--yes` it still uploads a full `.pat` and runs PreCheck, then deletes the upload; `--yes` installs; an Update pack is only downloaded and verified unless `--install-update --yes`), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `beep off` (silences the current beep), `tailscale login-url`, `alert-deploy`, `login --save` / `logout --forget` (local keychain only), `trust --reset` (local file), and `api` with `--allow-write`. `ransom-scan`, `incident --scan` and `incident fix --ransom-scan` create temporary File Station search tasks on the NAS (stopped and cleaned afterwards). `nas api` sends methods that are not reads with `--allow-write`, `--yes` or `NAS_YES=1`.
 - `--yes`, `NAS_YES=1` and config `assume_yes: true` answer every confirmation of the CLI: `incident fix` applies its plan (with `--upgrade` it installs DSM and the NAS reboots, a PreCheck with notes included; with `--rotate-password` it changes the password); `upgrade` installs after PreCheck and the NAS reboots; `incident contain` freezes the candidates (and with `--stop-sync` stops the packages); `incident rescue` runs its steps; `api` sends write methods as with `--allow-write`. `nas mcp` takes its answer from each call's `confirm` and from `--auto-confirm`, not from these.
 - `incident fix --dry-run` prints every write call it would send. The plan always shows current -> new values.
 - Passwords, SIDs and SynoTokens are never printed. `nas api` prints raw DSM output, which can include serial numbers and account names; the other commands filter those.

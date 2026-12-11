@@ -14,11 +14,12 @@
 | Tool | Arguments | Same as | Writes |
 |---|---|---|---|
 | `setup` | `origin` (string or string array), `user`, `password_source` (`op:op://VAULT/ITEM/FIELD`, `keychain`, `env`), `otp_source` (`op`, `none`), `otp_code`, `trust_device` (bool), `tls` (`pin`/`verify`), `allowed_network` (string or string array), `stage_dir` (string), `webhook_file` (string) | `nas --json setup ...` | writes the config; one sign-in |
-| `doctor` | - | `nas --json doctor` | no (one sign-in) |
+| `doctor` | - | `nas --json doctor` (includes a `beep` check) | no (one sign-in) |
 | `whoami` | - | `nas --json whoami` | no |
 | `status` | - | `nas --json status` | no |
 | `health` | - | `nas --json health` | no |
 | `storage` | - | `nas --json storage` | no |
+| `beep_status` | - | `nas --json beep status` | no (`nas beep off` silences the beep: command line) |
 | `net` | - | `nas --json net` | no |
 | `services` | - | `nas --json services` | no |
 | `logs` | `since` (string), `limit` (int), `top` (int) | `nas --json logs` | no |

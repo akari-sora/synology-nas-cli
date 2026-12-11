@@ -150,6 +150,59 @@
           }
         }
       }
+    },
+    "beep": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "beeping",
+        "reason",
+        "text",
+        "level",
+        "storage",
+        "alarms_on"
+      ],
+      "properties": {
+        "beeping": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "beep_reason, e.g. reason_volume_or_cache_crash; null when not beeping"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the reason in plain words"
+        },
+        "level": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail"
+          ],
+          "description": "fail: a volume or cache crashed (nas storage shows which)"
+        },
+        "storage": {
+          "type": "boolean",
+          "description": "the reason is a volume / cache crash"
+        },
+        "alarms_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "BeepControl settings that are true (the events that beep)"
+        }
+      },
+      "description": "SYNO.Core.Hardware.BeepControl state, as nas --json beep; null when the API is not available"
     }
   }
 }
