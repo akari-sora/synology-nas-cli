@@ -106,6 +106,7 @@ class Credentials:
         self.uid = getattr(os, "getuid", lambda: 0)
         self.gui_timeout = 20.0  # seconds a LaunchAgent keychain access may take
         self._gui_reads = {}  # keychain reads that went through a LaunchAgent, kept for this process
+        self.via_launchd = False  # the last `security` call went through a LaunchAgent
 
     # --- 1Password ----------------------------------------------------------
 
@@ -190,9 +191,11 @@ class Credentials:
     def _security(self, args: list, input_text: str | None = None):
         """`security ARGS` (input on stdin). When this session cannot use the login keychain (an SSH session:
         -25308 "User interaction is not allowed"), the same command once more in the GUI session."""
+        self.via_launchd = False
         p = self.run(["security"] + args, input=input_text, capture_output=True, text=True)
         if self.platform != "darwin" or not _keychain_locked(p):
             return p
+        self.via_launchd = True
         key = tuple(args) if input_text is None else None
         if key in self._gui_reads:
             return self._gui_reads[key]
@@ -292,9 +295,16 @@ class Credentials:
                     pass
             shutil.rmtree(d, ignore_errors=True)
         text = out.decode("utf-8", "replace")
-        if rc is None:
-            rc = 0 if (text if input_text is None else not err.strip()) else 1
-        elif input_text is None and not text and rc == 0:
+        if input_text is not None:
+            if rc is None:  # it read its input but no exit was reported: it was booted out mid-way
+                rc = 1
+                err = (err.strip() + "\n" if err.strip() else "") + \
+                    f"the LaunchAgent reported no exit status within {self.gui_timeout:g} s"
+            elif err.strip() and rc == 0:  # `security -i` exits 0 after a failed command; the message is on stderr
+                rc = 1
+        elif rc is None:
+            rc = 0 if text else 1
+        elif not text and rc == 0:
             rc = 1
         if rc != 0 and not err.strip() and not text:
             err = f"no answer from the LaunchAgent within {self.gui_timeout:g} s"
@@ -353,6 +363,13 @@ class Credentials:
             cmd = (f"add-generic-password -U -s {_quote_security(svc)} -a {_quote_security(user)} "
                    f"-l {_quote_security(svc)} -w {_quote_security(password)}\n")
             p = self._security(["-i"], input_text=cmd)
+            if p.returncode == 0 and self.via_launchd and not _keychain_locked(p):
+                # nothing reports the result of a write made by a LaunchAgent: read it back the same way
+                back = self._security(["find-generic-password", "-s", svc, "-a", user, "-w"])
+                if back.returncode != 0 or back.stdout.rstrip("\r\n") != password:
+                    self._gui_reads.clear()
+                    raise NasError("keychain: the password written through a LaunchAgent did not read back "
+                                   f"({(back.stderr or '').strip()[:200] or 'a different value'})")
         else:
             p = self.run(["secret-tool", "store", f"--label={svc}", "service", svc, "account", user],
                          input=password, capture_output=True, text=True)

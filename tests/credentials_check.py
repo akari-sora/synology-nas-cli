@@ -167,8 +167,9 @@ LOCKED = "security: SecKeychainSearchCopyNext: User interaction is not allowed. 
 class Launchd:
     """Fake `security` (locked keychain) and `launchctl` (bootstrap starts a thread that plays the job)."""
 
-    def __init__(self, mode="ok", password="kc-pw", exit_code=0, locked_rc=36, direct=None):
+    def __init__(self, mode="ok", password="kc-pw", exit_code=0, locked_rc=36, direct=None, stderr=None):
         self.mode, self.password, self.exit_code, self.locked_rc = mode, password, exit_code, locked_rc
+        self.stderr = stderr
         self.direct = direct or {}
         self.calls, self.jobs, self.stdin, self.booted_out, self.threads = [], [], [], [], []
 
@@ -197,7 +198,7 @@ class Launchd:
                 self.threads.append(t)
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[1] == "print":  # launchd reports an exit code once the job has exited
-            if self.mode == "silent" or any(t.is_alive() for t in self.threads):
+            if self.mode in ("silent", "no-exit") or any(t.is_alive() for t in self.threads):
                 return subprocess.CompletedProcess(argv, 0, "state = running\n\tlast exit code = (never exited)\n", "")
             return subprocess.CompletedProcess(argv, 0, f"state = not running\n\tlast exit code = {self.exit_code}\n", "")
         if argv[1] == "bootout":
@@ -213,9 +214,10 @@ class Launchd:
         if out != "/dev/null":
             with open(out, "w") as f:
                 f.write(self.password + "\n")
-        if self.exit_code:
+        if self.exit_code or self.stderr:
             with open(job["StandardErrorPath"], "w") as f:
-                f.write("security: SecKeychainItemCreateFromContent: The user name or passphrase you entered is not correct.\n")
+                f.write(self.stderr or "security: SecKeychainItemCreateFromContent: The user name or passphrase you "
+                        "entered is not correct.\n")
 
 
 def mac_creds(run, **kw):
@@ -275,10 +277,11 @@ lin = creds({"store": "keychain", "username": "ops"}, ld, platform="linux", whic
 assert lin.store_read("ops") is None and not ld.jobs
 
 # write: `security -i` gets its command (with the password) through a FIFO on stdin, never argv / plist
-ld = Launchd(direct={"security -i": (0, "", "security: SecKeychainItemCreateFromContent (<default>): User interaction "
-                                           "is not allowed.")})
+ld = Launchd(password='n3w "pw"', direct={"security -i": (0, "", "security: SecKeychainItemCreateFromContent "
+                                                                  "(<default>): User interaction is not allowed.")})
 c = mac_creds(ld)
 assert c.store_write("ops", 'n3w "pw"') == "keychain"
+assert len(ld.jobs) == 2 and ld.jobs[1]["job"]["ProgramArguments"][-1] == "-w", "the write is read back"
 job = ld.jobs[0]
 assert job["job"]["ProgramArguments"] == ["/usr/bin/security", "-i"] and job["job"]["StandardOutPath"] == "/dev/null"
 assert ld.stdin == ['add-generic-password -U -s "synology-nas-cli" -a "ops" -l "synology-nas-cli" -w "n3w \\"pw\\""\n'], ld.stdin
@@ -288,6 +291,17 @@ assert ld.booted_out and not os.path.exists(job["folder"])
 ld = Launchd(exit_code=1, direct={"security -i": (0, "", LOCKED)})
 expect_error(lambda: mac_creds(ld).store_write("ops", "pw"), "could not store the password", "not correct")
 assert not os.path.exists(ld.jobs[0]["folder"])
+# a write is not reported as stored when: no exit status comes back (the job is booted out mid-way), `security -i`
+# exits 0 with an error on stderr, or the value read back differs
+for kw in ({"mode": "no-exit"}, {"stderr": "security: SecKeychainItemCreateFromContent: write failed\n"},
+           {"password": "something else"}):
+    ld = Launchd(direct={"security -i": (0, "", LOCKED)}, **kw)
+    c = mac_creds(ld)
+    c.gui_timeout = 0.5
+    msg = expect_error(lambda: c.store_write("ops", "pw"), "keychain:")
+    assert ld.booted_out and not os.path.exists(ld.jobs[0]["folder"]), (kw, msg)
+    for t in ld.threads:
+        t.join(5)
 # a password read after a write is read again (not the copy from before the write)
 ld = Launchd()
 c = mac_creds(ld)
