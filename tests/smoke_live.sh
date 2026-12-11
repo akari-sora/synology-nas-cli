@@ -32,7 +32,9 @@ run status 0 status
 run net 0 net
 run services 0 services
 run inventory 0 inventory
-run health 0 health
+run health 1 health
+run storage 1 storage
+run beep 0 beep status
 run logs 0 logs --limit 2000
 run api 0 api SYNO.Core.System info --version 1
 run upgrade 0 upgrade --dry-run

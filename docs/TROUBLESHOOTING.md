@@ -11,6 +11,9 @@ Common issues encountered when hardening or operating a Synology NAS with `nas`,
 - [7. DSM Web API errors 105 / 106 / 107 / 119 / 400 / 403 / 404 / 407 (and 498 / 499)](#7-dsm-web-api-errors-105--106--107--119--400--403--404--407-and-498--499)
 - [8. The "DSM says up to date but is not" case](#8-the-dsm-says-up-to-date-but-is-not-case)
 - [9. TLS certificate pin changes (`nas trust`)](#9-tls-certificate-pin-changes-nas-trust)
+- [10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)](#10-crashed-or-degraded-pools-and-volumes-reuse_n-after-a-reinstall)
+- [11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)](#11-dsm-not-running-synology-web-assistant-answers-sys_migrat-sys_crash)
+- [12. macOS keychain over SSH (`-25308`, "User interaction is not allowed")](#12-macos-keychain-over-ssh--25308-user-interaction-is-not-allowed)
 
 ---
 
@@ -264,3 +267,79 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
    The next connection (`nas doctor` or `nas whoami`) will pin the new certificate's SHA-256 fingerprint.
 3. **If the NAS uses a valid CA-signed certificate (such as Let's Encrypt on a domain or Tailscale HTTPS cert):**
    - Set `"tls": {"verify": true}` in `config.json` (or run `nas setup --tls verify`) so certificates are validated against the system CA store instead of pinned by SHA-256 fingerprint, avoiding pin resets on routine renewals.
+
+---
+
+## 10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)
+
+### Symptoms
+
+- `nas health` prints `FAIL: crashed` or `FAIL: degraded` on a pool or volume (older versions of `nas` stopped with `TypeError: unsupported format string passed to NoneType.__format__` on a crashed volume).
+- Storage Manager shows pools named `reuse_1`, `reuse_2`, ... after DSM was reinstalled or the disks were moved into this NAS, some of them crashed; the NAS beeps (`nas beep`: `reason_volume_or_cache_crash`).
+
+### Cause
+
+- A pool is one or more md arrays. Each array has a designed member count (`designedDiskCount`) and can lose as many members as its RAID type allows (RAID 5 / SHR-1: one, RAID 6 / SHR-2: two, RAID 0 / basic: none). With one member too many missing it crashes and its volume cannot be read; with fewer missing it is degraded and readable.
+- After a reinstall DSM names each array it finds on the disks `reuse_N`. When the disks come from different old arrays, every array is incomplete: several pools that each hold a single member of a 3-disk array are three different arrays, and none can be read from the disks present.
+
+### Fix
+
+1. **See which members each pool has and which slots are missing:**
+   ```bash
+   nas storage            # per array: "2 of 3 members: slot 0 sata4 (Drive 3), slot 1 sata2 (Drive 2); slot 2 missing"
+   nas --json storage     # schemas/storage.schema.json; findings pool_fragments / pool_incomplete / pool_degraded
+   ```
+   `sataN` is the kernel's disk name and `Drive N` (硬碟 N) the bay number DSM's UI shows; they need not match, so match disks by both before pulling one.
+2. **Degraded (readable):** back up what matters first, then repair with a replacement disk in Storage Manager (`Storage Manager > Storage Pool > Repair`).
+3. **Several pools with one member each (`pool_fragments`):** find the disks that belonged to the same old arrays (the other members) and put them in together. Repair, Delete or creating a new pool on these disks writes to them; leave them as they are while the data is still wanted.
+4. **Silence the beep** while you work: `nas beep off` (what Control Panel's "Beep off" button sends; it stops the current beep and leaves the alarm settings on, so the next event beeps again).
+
+---
+
+## 11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)
+
+### Symptoms
+
+- `nas doctor` / `nas setup` print `DSM is not running on 192.0.2.10: Web Assistant status sys_migrat — disks from DS918+ DSM 6.2.3` with `-> open http://192.0.2.10:5000 to migrate` (older versions: a generic origin or login failure, e.g. `SYNO.API.Info query failed`, or the HTTPS origin refusing connections).
+- A browser on `http://IP:5000` shows "Synology Web Assistant" instead of the DSM login page.
+
+### Cause
+
+- DSM is not installed or not booted on the disks. `sys_migrat`: the disks were moved from another model or carry an older DSM (`disk_sysinfo` names it), so DSM waits for Migrate (or a reinstall). `sys_crash`: DSM was reset with the RESET button (Mode 2) and has to be reinstalled. While Web Assistant runs there is no DSM API to sign in to (and the HTTPS port 5001 may not answer at all).
+
+### Fix
+
+1. **Find the box and its state** (no sign-in, nothing is sent but HTTP GETs):
+   ```bash
+   nas discover                          # Synology MAC addresses in this computer's ARP table
+   nas discover --subnet 192.168.1.0/24  # plus a TCP probe of 5000/5001 on every address of the LAN
+   ```
+   Each address is `dsm`, `web_assistant` (status, model, the model/DSM found on the disks, next step) or `other` (e.g. an AirPlay receiver on port 5000). Two addresses with MACs that differ only in the last byte are the two LAN ports of one NAS.
+2. **Open `http://IP:5000`** and follow Web Assistant: Migrate for `sys_migrat`, install DSM for `sys_crash`. Read what each option keeps before choosing; if the data on the disks matters, check the pools with `nas storage` once DSM runs, before creating or repairing anything.
+3. **Then** `nas setup` / `nas doctor` again.
+
+---
+
+## 12. macOS keychain over SSH (`-25308`, "User interaction is not allowed")
+
+### Symptoms
+
+- In an SSH session to a Mac, `security find-generic-password ... -w` and `security -i` (`add-generic-password`) fail with `User interaction is not allowed` / `-25308`, so a password stored with `nas login --save` (or `nas setup --save-to-keychain`) cannot be read or written there, while the same command works in Terminal on the Mac's screen.
+
+### Cause
+
+- The login keychain belongs to the GUI login session. An SSH session is a different security session in which the keychain stays locked and cannot ask to be unlocked (`errSecInteractionNotAllowed`, `-25308`).
+- A process started as a LaunchAgent in the user's GUI domain (`gui/<uid>`) does have the keychain. On macOS 15 and later such a process cannot reach the LAN, though: Local Network privacy blocks it (`connect()` fails with `EHOSTUNREACH`, errno 65), so running the whole CLI as a LaunchAgent cannot talk to the NAS.
+
+### What `nas` does
+
+- The CLI stays in the SSH session (it has the network). When `security` answers `-25308`, only that one `security` command runs again as a one-shot LaunchAgent in `gui/<uid>` (`launchctl bootstrap`): `/usr/bin/security find-generic-password -s SERVICE -a ACCOUNT -w` with its stdout on a FIFO that the CLI reads; for a write, `security -i` with the command (and the password) fed through a FIFO on its stdin. The password is never on a command line, in the job's plist or in a file.
+- The FIFOs (mode 600) live in a fresh `mkdtemp` folder (mode 700). The CLI holds them open itself, so nothing waits on the other side, and every wait ends after 20 s. Afterwards the job is removed (`launchctl bootout`) and the folder deleted.
+- The user must be logged in on the Mac's screen (the GUI domain exists); otherwise `launchctl bootstrap` fails and `nas` says so (`the LaunchAgent route failed: ...`), and the next source in the chain applies.
+
+### Fix (if the automatic route fails)
+
+1. Log in on the Mac's screen once (Screen Sharing is enough), then run the command over SSH again.
+2. Or use another source over SSH: `credentials.op_password` (1Password with a service-account token), or `NAS_PASSWORD_COMMAND` with a store that works without the GUI. A `password_command` that calls `security find-generic-password` itself fails over SSH the same way; use the `keychain` source (`nas login --save`) for the automatic route.
+3. Do not run `nas` itself as a LaunchAgent on macOS 15+: it cannot reach the NAS (Local Network privacy).
+

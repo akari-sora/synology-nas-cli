@@ -6,7 +6,7 @@
 
 - `bin/nas`: launcher (adds the repo to `sys.path`, calls `nas.cli.main`). `pyproject.toml` installs the same as the `nas` console script.
 - `nas/config.py`: JSON config (defaults <- `$NAS_CONFIG` or `~/.config/synology-nas-cli/config.json` <- env). `DEFAULTS` documents every key; `EXAMPLE` is what `nas config init` writes and must equal `config.example.json` (tested).
-- `nas/credentials.py`: password chain (op -> command -> keychain -> env -> prompt), 2FA codes, keychain read/write, `op item edit` on stdin.
+- `nas/credentials.py`: password chain (op -> command -> keychain -> env -> prompt), 2FA codes, keychain read/write, `op item edit` on stdin. macOS over SSH (`-25308`): `_security_via_launchd` runs the one `security` command as a one-shot LaunchAgent in `gui/<uid>` with stdout/stdin on a FIFO (`tests/credentials_check.py` fakes `launchctl`).
 - `nas/backends.py`: transports. `password` (HTTPS through `make_opener`: no proxies, certificate verified or trusted on first use via `tls.known_certs_file`; session cache, `NAS_SID`, trusted-device token, renewal on 106/107/119), `chrome` (macOS AppleScript into a DSM tab), `local` (`synowebapi` as root on the NAS). `call_many(calls)` -> `[{ok, data | error, version}]`.
 - `nas/commands.py`: read-only commands (`whoami`, `status`, `net`, `services`, `inventory`, `ransom-scan`, `exposure`, `health`, `logs`), raw `api`, shared helpers (`snapshot_state`, `public_addresses`, `probe_ports`, `fetch_connection_log`).
 - `nas/incident.py`: `gather` (reads) -> `evaluate` (items) -> `plan` (changes, `FIX_ORDER`) -> `fix` (confirm, apply, verify, audit again). `UI` holds the DSM menu paths printed with each change.
@@ -15,7 +15,9 @@
 - `nas/onboard.py`: `nas setup` (collects missing fields as `{missing: [{field, why, ask_user}]}` before writing anything; merges into the config file; one sign-in) and `nas doctor` (`{checks: [{name, status, detail, next_step}]}`). `tests/onboard_check.py` drives both against a fake DSM over HTTPS.
 - `nas/mcp.py`: `nas mcp` (stdio MCP server; tools build CLI argv and call the same command functions). `nas/errors.py`: `NasError` subclasses with `exit_code` ([docs/EXIT-CODES.md](docs/EXIT-CODES.md)) and the `--no-input` switch (`can_prompt`).
 - `schemas/`: JSON Schemas of `--json` outputs, checked by `tests/schema_check.py`; update them when an output changes.
-- `nas/alert.py` (`alert`, `--push`), `nas/selfmon.py` (`alert-deploy`), `nas/upgrade.py`, `nas/manage.py` (`pkg`, `volume`, `tailscale`), `nas/advisories.py` (SA-26:13 / SA-26:14 tables).
+- `nas/discover.py`: `discover` (ARP Synology OUIs, `--host`, `--subnet` TCP probe -> classify by answer: `dsm`, `web_assistant` via `/webman/get_state.cgi`, `other`; grouped by MAC prefix) and `web_assistant_at` (used by `setup` / `doctor` when the origin answers as Web Assistant).
+- `nas/storage.py`: `storage` (load_info -> pools with per-array members present vs designed, missing slots, readability by RAID type; findings such as `pool_fragments`).
+- `nas/alert.py` (`alert`, `--push`), `nas/selfmon.py` (`alert-deploy`), `nas/upgrade.py`, `nas/manage.py` (`pkg`, `volume`, `beep`, `tailscale`; `beep off` sends `stop_beep`, which `api` / `api_read` refuse as a write), `nas/advisories.py` (SA-26:13 / SA-26:14 tables).
 - `docs/`: `AGENT-RUNBOOK.md`, `INCIDENT-C3RB3R.md`, `HARDENING.md`, `TROUBLESHOOTING.md`, `ALERTS.md`, `DSM-API-NOTES.md`, `MCP.md`, `EXIT-CODES.md`, `GROK-BOT.md`.
 - `README.<lang>.md` (zh-TW, zh-CN, ja, ko, de, es, fr) and `docs/INCIDENT-C3RB3R.<lang>.md` (zh-TW, zh-CN): translations of the user-facing pages; update them with README.md / the incident page.
 - `docs/assets/`: `demo.gif` / `demo.mp4` (re-record: `cd docs/assets && vhs demo/demo.tape`; `demo/nas` runs the CLI against `tests/fakenas.py`), `social-preview.png`; `agent-demo.gif` / `.mp4` and `agent-demo.zh-TW.*`: Claude Code given one prompt in a throwaway copy of the repo whose `bin/nas` and `nas` are `demo/nas`, recorded with vhs and cut to the active parts.
@@ -33,7 +35,7 @@
 - Secrets (passwords, SIDs, SynoTokens, webhook headers) are never printed, logged or put on a command line. Commands with a secret go through stdin (`security -i`, `secret-tool store`, `op item edit`).
 - DSM parameters are passed as Python values; `backends._encode_params` JSON-encodes them. Fields that need "a string containing JSON" are `json.dumps`ed once more by the caller.
 - A failed DSM login is never retried with the same password (AutoBlock).
-- Every DSM HTTP request goes through `PasswordBackend._open` (the proxy-free, pinned opener); other `urllib` calls (Synology download API, webhooks) use normal certificate verification.
+- Every DSM HTTP request goes through `PasswordBackend._open` (the proxy-free, pinned opener); other `urllib` calls (Synology download API, webhooks) use normal certificate verification. Exception: `discover._get()` (discovery and the Web Assistant check in `setup` / `doctor`) sends nothing secret: a plain HTTP/1.0 GET on a socket with a whole-request deadline and a 64 KB cap, no certificate checks or pins, no proxies, no redirects; so only plain-HTTP Web Assistant answers count (`web_assistant_at` never reads the pinned https origin).
 
 ## Adding an incident item or fix
 

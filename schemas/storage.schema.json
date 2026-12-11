@@ -1,0 +1,418 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:storage",
+  "title": "nas --json storage",
+  "type": "object",
+  "required": [
+    "pools",
+    "volumes",
+    "disks",
+    "findings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "raid_type",
+          "lvm",
+          "space_path",
+          "reused",
+          "volumes",
+          "verdict",
+          "arrays"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raid_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "DSM device_type, e.g. shr_with_1_disk_protect, raid_5"
+          },
+          "lvm": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "space_path /dev/vgN = LVM, /dev/mdN = no LVM"
+          },
+          "space_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "id reuse_N: DSM found this pool on the disks after a reinstall"
+          },
+          "repair_action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_do": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "used": {
+            "type": "string"
+          },
+          "total": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "complete",
+              "degraded",
+              "incomplete",
+              "unknown"
+            ],
+            "description": "worst verdict of its arrays"
+          },
+          "arrays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/array"
+            }
+          }
+        }
+      }
+    },
+    "volumes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "fs",
+          "pool"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pool": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "writable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "used": {
+            "type": "string"
+          },
+          "total": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "disks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "smart",
+          "pool"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sataN"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "DSM's bay name, e.g. Drive 3 (need not match sataN)"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "smart": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "temp_c": {
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": "string"
+          },
+          "pool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "used_by: the pool id"
+          },
+          "bad_sectors": {
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "code",
+          "ids",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "enum": [
+              "fail",
+              "warn",
+              "info"
+            ]
+          },
+          "code": {
+            "enum": [
+              "pool_fragments",
+              "pool_incomplete",
+              "pool_degraded",
+              "pool_status",
+              "volume_status",
+              "disk_status",
+              "disk_smart",
+              "disk_unused"
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "array": {
+      "type": "object",
+      "required": [
+        "path",
+        "designed",
+        "present",
+        "working",
+        "missing_slots",
+        "members",
+        "readable",
+        "verdict",
+        "summary"
+      ],
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "raidPath, e.g. /dev/md3"
+        },
+        "designed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "designedDiskCount"
+        },
+        "present": {
+          "type": "integer"
+        },
+        "working": {
+          "type": "integer",
+          "description": "normalDevCount"
+        },
+        "missing_slots": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "disk",
+              "name",
+              "slot",
+              "status"
+            ],
+            "properties": {
+              "disk": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "slot": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "has_parity": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "members it can lose and still be read"
+        },
+        "readable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "complete",
+            "degraded",
+            "incomplete",
+            "unknown"
+          ]
+        },
+        "raid_status": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "crashed_reason": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

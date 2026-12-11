@@ -18,10 +18,14 @@ Per command:
 |---|---|
 | `alert` | 0 clear, 1 warning/critical present or failure, 3-7 as above. With `--push`, a run skipped because another is still going exits 0. |
 | `incident` | 0 no FAIL, 1 any FAIL or failure, 3-7 |
+| `health` | 0 no FAIL, 1 a pool or volume is crashed or degraded (`problems[].level` `fail`), the NAS beeps for a volume / cache crash (`beep.level` `fail`), or failure; WARN-only states (e.g. `background_optimizing`) exit 0. 3-7 |
+| `beep` | 0 (also while beeping: `status` reports, `off` stops the beep), 1 failure (no BeepControl API on the model), 3-7 |
+| `storage` | 0 no fail-level finding, 1 a pool or volume is crashed, degraded or incomplete (`findings[].level` `fail`) or failure, 3-7 |
 | `incident fix` | 0 dry run / nothing to do / all applied with no FAIL left, 1 a change failed, a change waits for an override flag (with nothing else to apply) or FAIL remains, 3 not confirmed and no input possible, 4-7 |
 | `incident contain` | 0 scan with nothing to freeze; every listed process frozen (all threads `T`) and every `--stop-sync` package stopped; `--release` with every PID running again and every recorded package started. 1 a candidate exited, was skipped as a reused PID, or still has threads not stopped (`D` = waiting on I/O), a package did not stop/start, the root task failed, or not confirmed at the prompt. 3 candidates listed, not confirmed and no input possible (JSON has `candidates`). 4-7 |
 | `incident rescue` | 0 every requested step done (or already done in `state.json`). 1 a step failed (`failed_step` names it, `steps.<name>.message` says why, `next_steps` what to do; the same command continues from there) or not confirmed at the prompt. 3 `--capture-dir` / `--decrypt-to` missing, or not confirmed and no input possible (JSON has `plan`). 4-7 |
-| `setup` | 0 config written and one sign-in succeeded, 3 missing fields or a 2-step code needed (JSON `missing`), 4 sign-in rejected (reported once), 5, 6, 7 |
+| `setup` | 0 config written and one sign-in succeeded, 3 missing fields or a 2-step code needed (JSON `missing`), 4 sign-in rejected (reported once), 5, 6 (also: the origin answers as Synology Web Assistant, JSON `web_assistant`; no sign-in), 7 |
+| `discover` | 0 (also when nothing is found), 1 invalid `--subnet` (or more than 4096 addresses) |
 | `doctor` | 0 no check failed, 1 at least one check failed (JSON `checks[].next_step` says what to do) |
 | `upgrade` | 0 including "already newest" and "PreCheck notes not confirmed" (`--json` field `action`), 1 failure |
 | `login` / `logout` / `trust` / `config` | 0, 1, 2, 3-7 |

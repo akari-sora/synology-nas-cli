@@ -9,7 +9,7 @@ import types
 import _env
 
 from nas import alert, cli, commands, incident
-from fakenas import FakeNas, FakeSession, args, ok
+from fakenas import LOAD_INFO_FIELD, FakeNas, FakeSession, args, ok
 
 SCHEMAS = os.path.join(_env.ROOT, "schemas")
 from jsonschema_min import validate  # noqa: E402
@@ -73,6 +73,39 @@ m = Minimal()
 check("status", commands.status(m, cli.parse_args(["status"]))[1])
 check("whoami", commands.whoami(m, cli.parse_args(["whoami"]))[1])
 check("health", commands.health(m, cli.parse_args(["health"]))[1])
+
+
+class Field(Minimal):  # crashed and degraded pools and volumes, null fields
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if (api, method) == ("SYNO.Storage.CGI.Storage", "load_info"):
+            return {"ok": True, "data": LOAD_INFO_FIELD}
+        return super().call(api, method, params, version, timeout)
+
+
+field = commands.health(Field(), cli.parse_args(["health"]))[1]
+assert len(field["problems"]) == 5, field["problems"]
+check("health", field)
+from nas import storage  # noqa: E402
+check("storage", storage.storage(Field(), cli.parse_args(["storage"]))[1])
+check("storage", storage.storage(m, cli.parse_args(["storage"]))[1])
+from nas import manage  # noqa: E402
+
+
+class Beeping(Field):
+    state = {"beep_reason": "reason_volume_or_cache_crash", "fan_fail": True, "support_fan_fail": True}
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.Hardware.BeepControl":
+            if method == "stop_beep":
+                self.state = {"fan_fail": True, "support_fan_fail": True}
+            return {"ok": True, "data": dict(self.state) if method == "get" else None}
+        return super().call(api, method, params, version, timeout)
+
+
+assert commands.health(Beeping(), cli.parse_args(["health"]))[1]["beep"]["level"] == "fail"
+check("health", commands.health(Beeping(), cli.parse_args(["health"]))[1])
+check("beep", manage.beep(Beeping(), cli.parse_args(["beep"]))[1])
+check("beep", manage.beep(Beeping(), cli.parse_args(["beep", "off"]))[1])
 findings = alert.alert(m, cli.parse_args(["alert", "--no-update"]))[1]
 assert any(f["code"] == "firewall_off" for f in findings), findings
 check("alert", findings)

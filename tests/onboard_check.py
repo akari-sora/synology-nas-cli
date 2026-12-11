@@ -53,6 +53,22 @@ rc, d, _, _ = run(["setup", "--json", "--origin", "https://192.0.2.10:5001", "--
 assert rc == 3 and [m["field"] for m in d["missing"]] == ["user", "password"], d  # NAS_PASSWORD not set either
 rc, _, _, err = run(["setup", "--password-source", "magic"])
 assert rc == 1 and "--password-source 'magic'" in err, err
+# in a terminal, a missing account name is asked for (the password is still reported missing: no NAS_PASSWORD)
+if hasattr(os, "openpty"):
+    master, slave = os.openpty()
+    os.write(master, b"ops\n")
+    rc, d, _, err = run(["setup", "--json", "--origin", "https://192.0.2.10:5001", "--password-source", "env"],
+                        stdin=slave)
+    os.close(slave)
+    os.close(master)
+    assert rc == 3 and [m["field"] for m in d["missing"]] == ["password"] and "DSM account" in err, (rc, d, err)
+    # --no-input keeps reporting it, prompt or not
+    master, slave = os.openpty()
+    rc, d, _, err = run(["setup", "--json", "--no-input", "--origin", "https://192.0.2.10:5001", "--password-source",
+                         "env"], stdin=slave)
+    os.close(slave)
+    os.close(master)
+    assert rc == 3 and [m["field"] for m in d["missing"]] == ["user", "password"] and "DSM account" not in err, d
 
 if not shutil.which("openssl"):
     print(f"onboard checks ok, fake-DSM part skipped: no openssl (python {sys.version.split()[0]})")
@@ -62,9 +78,10 @@ if not shutil.which("openssl"):
 crt, key = os.path.join(T, "c.crt"), os.path.join(T, "c.key")
 subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=nas-test",
                 "-keyout", key, "-out", crt], check=True, capture_output=True)
-STATE = {"password": "pw", "otp": False, "logins": [], "logouts": 0, "valid": set(), "2fa": False}
+STATE = {"password": "pw", "otp": False, "logins": [], "logouts": 0, "valid": set(), "2fa": False, "beep": None}
 INFO = {k: {"path": "entry.cgi", "minVersion": 1, "maxVersion": v, "requestFormat": "JSON"}
-        for k, v in (("SYNO.API.Auth", 7), ("SYNO.Core.System", 3), ("SYNO.Core.User", 1))}
+        for k, v in (("SYNO.API.Auth", 7), ("SYNO.Core.System", 3), ("SYNO.Core.User", 1),
+                     ("SYNO.Core.Hardware.BeepControl", 1))}
 
 
 class DSM(BaseHTTPRequestHandler):
@@ -105,6 +122,9 @@ class DSM(BaseHTTPRequestHandler):
             return self._send({"success": False, "error": {"code": 119}})
         if f.get("api") == "SYNO.Core.System":
             return self._send({"success": True, "data": {"model": "DS000", "firmware_ver": "DSM 7.4.1-90080 Update 1"}})
+        if f.get("api") == "SYNO.Core.Hardware.BeepControl" and f.get("method") == "get":
+            return self._send({"success": True, "data": dict({"fan_fail": True, "support_fan_fail": True},
+                                                             **({"beep_reason": STATE["beep"]} if STATE["beep"] else {}))})
         if f.get("api") == "SYNO.Core.User":
             return self._send({"success": True, "data": {"users": [{"name": "ops", "2fa_status": STATE["2fa"]}]}})
         self._send({"success": False, "error": {"code": 102}})
@@ -138,9 +158,22 @@ assert "NAS_PASSWORD" not in open(CFG).read() and "pw" not in json.dumps(written
 rc, d, out, _ = run(["doctor", "--json"], env={"NAS_PASSWORD": "pw"})
 st = {c["name"]: c["status"] for c in d["checks"]}
 assert rc == 0 and d["ok"] and st == {"config": "ok", "credentials": "ok", "origin": "ok", "tls": "ok", "login": "ok",
-                                      "dsm_version": "ok", "two_factor": "ok", "capabilities": "ok", "clock": "ok"}, d
+                                      "dsm_version": "ok", "beep": "ok", "two_factor": "ok", "capabilities": "ok",
+                                      "clock": "ok"}, d
 assert all(set(c) == {"name", "status", "detail", "next_step"} for c in d["checks"])
 assert "pinned" in next(c for c in d["checks"] if c["name"] == "tls")["detail"]
+
+# a beeping NAS: a crashed volume is a FAIL pointing at `nas storage`; another reason is a WARN
+STATE["beep"] = "reason_volume_or_cache_crash"
+rc, d, out, _ = run(["doctor", "--json"], env={"NAS_PASSWORD": "pw"})
+beep = next(c for c in d["checks"] if c["name"] == "beep")
+assert rc == 1 and beep["status"] == "fail" and "volume or SSD cache crashed" in beep["detail"], d
+assert beep["next_step"].startswith("nas storage") and "nas beep off" in beep["next_step"], beep
+STATE["beep"] = "reason_fan_fail"
+rc, d, out, _ = run(["doctor", "--json"], env={"NAS_PASSWORD": "pw"})
+beep = next(c for c in d["checks"] if c["name"] == "beep")
+assert rc == 0 and beep["status"] == "warn" and "fan failed" in beep["detail"] and "nas storage" not in beep["next_step"]
+STATE["beep"] = None
 
 # wrong password: one attempt, exit 4, said so, not retried
 n = len(STATE["logins"])
@@ -177,7 +210,7 @@ st = {c["name"]: c["status"] for c in d["checks"]}
 assert rc == 1 and st["origin"] == "fail" and st["login"] == "skip" and len(STATE["logins"]) == n, d
 # a broken config file: doctor still answers
 open(CFG, "w").write("{broken")
-rc, d, _, _ = run(["doctor", "--json"])
+rc, d, _, _ = run(["doctor", "--json"], env={"NAS_CREDENTIAL_SOURCE": "env"})  # not this computer's keychain
 assert rc == 1 and d["checks"][0]["name"] == "config" and d["checks"][0]["status"] == "fail" and "not valid JSON" in d["checks"][0]["detail"]
 srv.shutdown()
 print(f"onboard checks ok (python {sys.version.split()[0]})")

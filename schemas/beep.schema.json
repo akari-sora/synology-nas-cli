@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:beep",
+  "title": "nas --json beep [status|off]",
+  "description": "beep status: the state. beep off: the state after stop_beep, plus stopped and before",
+  "type": "object",
+  "required": [
+    "beeping",
+    "reason",
+    "text",
+    "level",
+    "storage",
+    "alarms_on"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "beeping": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "beep_reason, e.g. reason_volume_or_cache_crash; null when not beeping"
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the reason in plain words"
+    },
+    "level": {
+      "enum": [
+        "ok",
+        "warn",
+        "fail"
+      ],
+      "description": "fail: a volume or cache crashed (nas storage shows which)"
+    },
+    "storage": {
+      "type": "boolean",
+      "description": "the reason is a volume / cache crash"
+    },
+    "alarms_on": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "BeepControl settings that are true (the events that beep)"
+    },
+    "stopped": {
+      "type": "boolean",
+      "description": "beep off: stop_beep was sent"
+    },
+    "before": {
+      "$ref": "#/$defs/state"
+    }
+  },
+  "$defs": {
+    "state": {
+      "type": "object",
+      "required": [
+        "beeping",
+        "reason",
+        "text",
+        "level",
+        "storage",
+        "alarms_on"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "beeping": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "beep_reason, e.g. reason_volume_or_cache_crash; null when not beeping"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the reason in plain words"
+        },
+        "level": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail"
+          ],
+          "description": "fail: a volume or cache crashed (nas storage shows which)"
+        },
+        "storage": {
+          "type": "boolean",
+          "description": "the reason is a volume / cache crash"
+        },
+        "alarms_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "BeepControl settings that are true (the events that beep)"
+        }
+      }
+    }
+  }
+}

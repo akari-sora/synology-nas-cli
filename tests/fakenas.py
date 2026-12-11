@@ -179,3 +179,48 @@ def args(**kw):
 
 def status(items):
     return {i["id"]: i["status"] for i in items}
+
+
+# SYNO.Storage.CGI.Storage load_info of a DS920+ after a DSM reinstall with disks from different old arrays
+# (2026-12-11): reuse_1 is a 3-disk array with one member missing (degraded, readable); reuse_2 and reuse_3
+# each hold a single member of a different 3-disk array (crashed). volume_2 is the record DSM returned as it was;
+# volume_1 keeps the reported fields (status degrade, fs_type ext4, deploy_path null), the rest is filled in.
+def _disk(sata, drive, pool, temp, model="WD40EFRX-68N32N0 "):
+    return {"id": sata, "name": f"Drive {drive}", "longName": f"Drive {drive}", "model": model, "status": "normal",
+            "smart_status": "normal", "temp": temp, "size_total": "4000787030016", "used_by": pool, "unc": 0,
+            "serial": "WD-SECRET", "device": f"/dev/{sata}"}
+
+
+def _raid(path, designed, members, has_parity=True):
+    return {"designedDiskCount": designed, "devices": [{"id": d, "slot": slot, "status": "normal"} for d, slot in members],
+            "normalDevCount": len(members), "raidPath": path, "raidStatus": 2 if len(members) < designed else 1,
+            "raidCrashedReason": 0, "hasParity": has_parity}
+
+
+LOAD_INFO_FIELD = {
+    "disks": [_disk("sata1", 1, "reuse_2", 33), _disk("sata2", 2, "reuse_1", 35),
+              _disk("sata3", 4, "reuse_3", 34), _disk("sata4", 3, "reuse_1", 36)],
+    "storagePools": [
+        {"id": "reuse_1", "pool_path": "reuse_1", "status": "degrade", "summary_status": "degrade",
+         "device_type": "shr_with_1_disk_protect", "raids": [_raid("/dev/md3", 3, [("sata4", 0), ("sata2", 1)])],
+         "repair_action": "degrade", "pool_child": [{"id": "volume_1"}], "can_do": {"repair": True, "delete": True},
+         "space_path": "/dev/vg1", "uuid": "aaaa-1111", "size": {"used": "7000000000000", "total": "7991698259968"}},
+        {"id": "reuse_2", "pool_path": "reuse_2", "status": "crashed", "summary_status": "crashed",
+         "device_type": "shr_with_1_disk_protect", "raids": [_raid("/dev/md2", 3, [("sata1", 2)])],
+         "repair_action": "rebuild", "pool_child": [{"id": "volume_2"}], "can_do": {"delete": True},
+         "space_path": "/dev/vg2", "uuid": "bbbb-2222", "size": {"used": "0", "total": "0"}},
+        {"id": "reuse_3", "pool_path": "reuse_3", "status": "crashed", "summary_status": "crashed",
+         "raids": [_raid("/dev/md4", 3, [("sata3", 1)])], "repair_action": "rebuild", "pool_child": [],
+         "can_do": {"delete": True}, "space_path": "/dev/md4", "uuid": "cccc-3333", "size": {}},
+    ],
+    "volumes": [
+        {"id": "volume_1", "status": "degrade", "fs_type": "ext4", "size": {"total": "7991698259968",
+                                                                            "used": "6000000000000"},
+         "pool_path": "reuse_1", "vol_path": "/volume1", "atime_opt": "relatime", "summary_status": "degrade",
+         "is_writable": True, "readonly": False, "desc": "", "deploy_path": None},
+        {"id": "volume_2", "status": "crashed", "fs_type": None,
+         "size": {"free_inode": "0", "total": "0", "total_device": "7991698259968", "total_inode": "0", "used": "0"},
+         "pool_path": "reuse_2", "summary_status": "crashed", "is_writable": False, "readonly": None, "desc": "",
+         "deploy_path": "volume_2"},
+    ],
+}

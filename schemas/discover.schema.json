@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:discover",
+  "title": "nas --json discover",
+  "type": "object",
+  "required": [
+    "hosts",
+    "devices",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "ip",
+          "kind",
+          "source",
+          "mac"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dsm",
+              "web_assistant",
+              "other",
+              "no_answer"
+            ]
+          },
+          "source": {
+            "enum": [
+              "arp",
+              "host",
+              "subnet"
+            ],
+            "description": "how the address was found"
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "where it answered"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "dsm: the login page <title> (text from the device)"
+          },
+          "http_status": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "other: the Server header, e.g. AirTunes/... (an AirPlay receiver)"
+          },
+          "redirect": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "web_assistant: dsinfo.status, e.g. sys_migrat, sys_crash"
+          },
+          "status_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build_ver": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disk_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_disk": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_installing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "internet_install_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disk_model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "model the disks come from (dsinfo.disk_sysinfo.model)"
+          },
+          "disk_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disk_build": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "description": "the device answered something this code could not classify"
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "description": "hosts grouped by MAC prefix (a NAS with two LAN ports is one device)",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "ips",
+          "macs",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "first five MAC bytes, or the address"
+          },
+          "ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "macs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "enum": [
+              "dsm",
+              "web_assistant",
+              "other",
+              "no_answer"
+            ]
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "required": [
+        "arp_synology",
+        "subnets",
+        "hosts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "arp_synology": {
+          "type": "integer"
+        },
+        "subnets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

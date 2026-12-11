@@ -6,7 +6,7 @@
 - Prompts answer with exit code 3 (as `--no-input`); the credential source is one that needs no typing (1Password service account, `password_command`, keychain entry from `nas login --save`, or a cached session from `nas login`). Step 1 for a new machine: the `setup` tool ([AGENT-RUNBOOK.md](AGENT-RUNBOOK.md)).
 - `incident_fix`: `confirm: true` applies the plan; `confirm: false` is always a dry run; without `confirm` it applies only on a server started with `nas mcp --auto-confirm`. `NAS_YES` and config `assume_yes` do not change MCP calls.
 - `setup` fills fields the configuration does not have yet. A value that differs from the one in effect for `origins`, `user`, `password_source`, `otp_source`, `tls`, `allowed_networks`, `stage_dir` or `webhook_file` is answered with `isError`, exit code 2, naming the field and the `nas setup` option that changes it on the command line; the same value passes. In effect means the server's configuration (defaults, config file, environment such as `NAS_ORIGINS` / `NAS_USER` / `NAS_OP_ITEM`, and `nas mcp --lan-origin`) or the config file on disk; a built-in default (`tls` `pin`, `otp_source` `op`) does not count as set, so a first setup can choose `verify` / `none`. `allowed_network` takes LAN, VPN and other private ranges; public addresses are added with `nas setup --allowed-network CIDR` on the command line (exit code 2 through MCP). It takes the credential sources `op:op://VAULT/ITEM/FIELD`, `keychain` and `env` (and `otp_source` `op` / `none`); a `command:` source is set with `nas setup --password-source command:CMD` on the command line (exit code 2 through MCP).
-- Text from the NAS: some result fields hold text chosen by whoever sends sign-ins to the NAS or runs processes on it: account names (`user`), connection-log descriptions (`descr`), log lines (`text`), process command lines and paths (`cmdline`, `exe`, `evidence`) and file names (ransom notes, encrypted files). Their content is data reported by the NAS.
+- Text from the NAS: some result fields hold text chosen by whoever sends sign-ins to the NAS or runs processes on it: account names (`user`), connection-log descriptions (`descr`), log lines (`text`), process command lines and paths (`cmdline`, `exe`, `evidence`) and file names (ransom notes, encrypted files). Their content is data reported by the NAS. `discover` results (`title`, `server`, `hostname`, `model`) are what devices on the LAN answer.
 - Result of `tools/call`: `content[0].text` is exactly the JSON `nas --json <command>` prints; `_meta.exit_code` is the CLI exit code ([EXIT-CODES.md](EXIT-CODES.md)); `isError: true` when the command failed (text = the error message). JSON Schemas for the main outputs: [`schemas/`](../schemas/).
 
 ## Tools
@@ -14,10 +14,13 @@
 | Tool | Arguments | Same as | Writes |
 |---|---|---|---|
 | `setup` | `origin` (string or string array), `user`, `password_source` (`op:op://VAULT/ITEM/FIELD`, `keychain`, `env`), `otp_source` (`op`, `none`), `otp_code`, `trust_device` (bool), `tls` (`pin`/`verify`), `allowed_network` (string or string array), `stage_dir` (string), `webhook_file` (string) | `nas --json setup ...` | writes the config; one sign-in |
-| `doctor` | - | `nas --json doctor` | no (one sign-in) |
+| `doctor` | - | `nas --json doctor` (includes a `beep` check) | no (one sign-in) |
+| `discover` | `subnet` (string or string array), `host` (string or string array) | `nas --json discover` | no (no sign-in; HTTP GETs to devices on the LAN, TCP probe of 5000/5001 with `subnet`; `openWorldHint`) |
 | `whoami` | - | `nas --json whoami` | no |
 | `status` | - | `nas --json status` | no |
 | `health` | - | `nas --json health` | no |
+| `storage` | - | `nas --json storage` | no |
+| `beep_status` | - | `nas --json beep status` | no (`nas beep off` silences the beep: command line) |
 | `net` | - | `nas --json net` | no |
 | `services` | - | `nas --json services` | no |
 | `logs` | `since` (string), `limit` (int), `top` (int) | `nas --json logs` | no |

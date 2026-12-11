@@ -106,8 +106,10 @@ rpc("notifications/initialized", notify=True)  # no reply expected
 assert rpc("ping")["result"] == {}
 
 tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
-assert set(tools) == {"setup", "doctor", "whoami", "status", "health", "net", "services", "logs", "alert",
-                      "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status", "api_read"}, set(tools)
+assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health", "storage", "beep_status", "net",
+                      "services",
+                      "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
+                      "api_read"}, set(tools)
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -127,6 +129,26 @@ logs = json.loads(call("logs", since="2026-10-30 00:00", limit=100)["content"][0
 assert logs["since"] == "2026/10/30 00:00" and logs["fetched"] == 0
 al = call("alert")
 assert isinstance(json.loads(al["content"][0]["text"]), list) and al["_meta"]["exit_code"] in (0, 1)
+assert mcp.TOOLS["beep_status"][3]({"x": "off"}) == ["beep", "status"], "the tool cannot reach `beep off`"
+bp = call("beep_status")
+assert bp["isError"] and "SYNO.Core.Hardware.BeepControl" in bp["content"][0]["text"], bp
+assert not any(m == "stop_beep" for s_ in sessions for _, m in s_.sent)
+# discover runs without a DSM session (fake ARP table, nothing listening on the probed port)
+from nas import discover as _disc  # noqa: E402
+import socket as _socket  # noqa: E402
+_d = _socket.socket()
+_d.bind(("127.0.0.1", 0))
+_disc.ENDPOINTS, _disc.read_arp = [("http", _d.getsockname()[1])], lambda: ""
+_d.close()
+n_sessions = len(sessions)
+dis = call("discover", host="127.0.0.1")
+got = json.loads(dis["content"][0]["text"])
+assert not dis["isError"] and got["hosts"][0]["kind"] == "no_answer" and len(sessions) == n_sessions, dis
+bad = call("discover", host="evil.example/admin?x=")
+assert bad["isError"] and bad["_meta"]["exit_code"] == 1 and "IP address or a host name" in bad["content"][0]["text"]
+assert tools["discover"]["annotations"]["openWorldHint"] and tools["discover"]["annotations"]["readOnlyHint"]
+sto = call("storage")  # the fake has no load_info: an error result with the CLI exit code
+assert sto["isError"] and sto["_meta"]["exit_code"] == 1 and "SYNO.Storage.CGI.Storage" in sto["content"][0]["text"]
 aud = call("incident_audit")
 assert "summary" in json.loads(aud["content"][0]["text"])
 
@@ -241,6 +263,7 @@ eff["origins"] = []
 r = mcp.Server(factory, lan_origins=["https://192.0.2.30:5001"]).call_tool("setup", {"origin": "https://192.0.2.31:5001"})
 assert r["isError"] and "origin" in r["content"][0]["text"], r
 eff["origins"], eff["deploy"], eff["webhook"], eff["tls"], eff["credentials"] = saved
+nas_config.get()["credentials"]["store"] = ""  # no lookups in this computer's keychain (security, launchctl)
 dr = mcp.Server(factory).call_tool("doctor", {})
 assert dr["_meta"]["exit_code"] == 1 and "checks" in json.loads(dr["content"][0]["text"])
 _env.use_config({})

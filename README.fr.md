@@ -96,7 +96,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### Avec `pip` depuis une version GitLab ou un clone local
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.3.1/synology-nas-cli-v1.3.1.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.4.0/synology-nas-cli-v1.4.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -228,7 +228,7 @@ Ordre : `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `q
 
 ### Serveur MCP (`nas mcp`)
 
-`nas mcp` exécute un serveur Model Context Protocol sur stdio (JSON-RPC 2.0 ; versions du protocole `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposant 15 outils : `setup`, `doctor`, `whoami`, `status`, `health`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status` et `api_read`.
+`nas mcp` exécute un serveur Model Context Protocol sur stdio (JSON-RPC 2.0 ; versions du protocole `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposant 18 outils : `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status` et `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -290,7 +290,7 @@ Pour le détail des clés du fichier `~/.config/synology-nas-cli/config.json` et
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Codes d'alerte, format de la charge utile webhook, récepteurs et déploiement (`alert-deploy`, tâche DSM manuelle, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — Particularités de l'API Web de DSM 7 et règles d'encodage des paramètres sur lesquelles s'appuie `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — Définitions des codes de sortie du CLI et de `_meta.exit_code` pour MCP (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — Schémas JSON pour `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health` et `whoami`.
+- [`schemas/`](schemas/) — Schémas JSON pour `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover` et `whoami`.
 - [`llms.txt`](llms.txt) — Index de point d'entrée pour les agents LLM.
 
 ## Licence

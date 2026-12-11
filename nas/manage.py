@@ -1,5 +1,5 @@
-"""`pkg`, `volume` and `tailscale`: thin wrappers over the DSM calls the
-Package Center, Storage Manager and the Tailscale package UI make.
+"""`pkg`, `volume`, `beep` and `tailscale`: thin wrappers over the DSM calls the
+Package Center, Storage Manager, Control Panel and the Tailscale package UI make.
 
 Each returns (lines, data) like the commands in commands.py."""
 
@@ -11,7 +11,7 @@ import time
 import urllib.parse
 
 from .backends import NasError
-from .commands import need, part
+from .commands import BEEP_API, _t, beep_line, beep_state, need, part
 
 # --- pkg ------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ def pkg(s, args):
         pk = _packages(s)
         lines = [f"{'id':<20} {'version':<18} {'status':<8} {'volume':<9} startable"]
         for p in sorted(pk.values(), key=lambda p: p["id"].lower()):
-            lines.append(f"{p['id']:<20} {p['version']:<18} {p['status']:<8} {p['volume']:<9} "
+            lines.append(f"{_t(p['id']):<20} {_t(p['version']):<18} {_t(p['status']):<8} {_t(p['volume']):<9} "
                          f"{'yes' if p['startable'] else 'no'}")
         try:
             dv = _default_volume(s)
@@ -165,7 +165,9 @@ def _volumes(s) -> list[dict]:
     return out
 
 
-def _capacity_warn(s, vol_path: str):
+def _capacity_warn(s, vol_path: str | None):
+    if not vol_path:  # a crashed volume has no mount path to ask about
+        return None
     d, _ = part("SYNO.Core.Storage.Volume", s.call("SYNO.Core.Storage.Volume", "conf_get", version=1,
                                                    params={"volume_path": vol_path}))
     return (d or {}).get("capacity_warn_percent")
@@ -177,8 +179,9 @@ def volume(s, args):
         lines = []
         for v in vols:
             v["capacity_warn_percent"] = _capacity_warn(s, v["path"])
-            lines.append(f"{v['id']:<10} {v['path']:<9} {v['status']:<10} {v['fs']:<6} atime {v['atime']:<9} "
-                         f"capacity warning {v['capacity_warn_percent']}%")
+            lines.append(f"{_t(v['id']):<10} {_t(v['path']):<9} {_t(v['status']):<10} {_t(v['fs']):<6} "
+                         f"atime {_t(v['atime']):<9} capacity warning "
+                         + (f"{v['capacity_warn_percent']}%" if v["capacity_warn_percent"] is not None else "-"))
         return lines, {"volumes": vols}
 
     if args.action == "atime":
@@ -197,6 +200,28 @@ def volume(s, args):
                 {"id": v["id"], "before": v["atime"], "after": now["atime"], "capacity_warn_percent": warn})
 
     raise NasError(f"unknown volume action {args.action!r}")
+
+
+# --- beep -----------------------------------------------------------------
+
+def beep(s, args):
+    """status: why the NAS beeps. off: what Control Panel's "Beep off" button sends (admin_center.js onBeepOff):
+    stop_beep v1 without parameters. It silences the current beep; the alarm settings stay as they are.
+    stop_beep is not a read method (`api` / MCP `api_read` refuse it); this command sends it on purpose."""
+    before = beep_state(need(BEEP_API, s.call(BEEP_API, "get", version=1)))
+    if args.action == "status":
+        lines = [f"Beep         {beep_line(before)}",
+                 "Alarms on    " + (", ".join(before["alarms_on"]) or "none")]
+        return lines, before
+    need(BEEP_API, s.call(BEEP_API, "stop_beep", version=1))
+    after = beep_state(need(BEEP_API, s.call(BEEP_API, "get", version=1)))
+    was = f"{before['text']} ({before['reason']})" if before["beeping"] else "no beep reason was reported"
+    lines = [f"Beep stopped; it was: {was}. Alarm settings unchanged."]
+    if after["beeping"]:
+        lines.append(f"DSM still reports a beep reason: {after['reason']} (it beeps again on the next event)")
+    if before["storage"]:
+        lines.append("The cause is still there: nas storage")
+    return lines, dict(after, stopped=True, before=before)
 
 
 # --- tailscale ------------------------------------------------------------

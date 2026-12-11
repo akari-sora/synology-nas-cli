@@ -7,8 +7,8 @@
 1. [docs/AGENT-RUNBOOK.md](docs/AGENT-RUNBOOK.md): the step-by-step sequence an agent executes (`install` -> `nas setup` -> `nas doctor` -> `nas incident` -> `nas incident fix --dry-run` -> `nas incident fix --yes` -> optional `--deep` and `alert-deploy`), exit codes, JSON payloads, and the exact fields to ask a person once
 2. [README.md](README.md): full user and agent guide (English and 繁體中文), what `nas incident` checks and what `nas incident fix` changes, installation, environment setup table, configuration keys, credential chain, TLS pinning, and command summary
 3. [docs/EXIT-CODES.md](docs/EXIT-CODES.md): exit codes (`0` ok, `1` attention/failure, `2` usage/config, `3` input required, `4` login rejected, `5` AutoBlock 407, `6` unreachable/upgrading, `7` TLS certificate changed)
-4. [docs/MCP.md](docs/MCP.md): `nas mcp` stdio MCP server tools (`setup`, `doctor`, `whoami`, `status`, `health`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `api_read`), `confirm` / `--auto-confirm` semantics (`NAS_YES` does not apply), and client config
-5. [schemas/](schemas/): JSON Schemas for `--json` outputs (`incident.schema.json`, `incident-fix.schema.json`, `incident-contain.schema.json`, `incident-rescue.schema.json`, `alert.schema.json`, `status.schema.json`, `health.schema.json`, `whoami.schema.json`)
+4. [docs/MCP.md](docs/MCP.md): `nas mcp` stdio MCP server tools (`setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `api_read`), `confirm` / `--auto-confirm` semantics (`NAS_YES` does not apply), and client config
+5. [schemas/](schemas/): JSON Schemas for `--json` outputs (`incident.schema.json`, `incident-fix.schema.json`, `incident-contain.schema.json`, `incident-rescue.schema.json`, `alert.schema.json`, `status.schema.json`, `health.schema.json`, `storage.schema.json`, `beep.schema.json`, `discover.schema.json`, `whoami.schema.json`)
 
 ## Skills
 

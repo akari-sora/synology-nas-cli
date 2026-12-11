@@ -96,7 +96,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### 使用 `pip` 從 GitLab Release 或本機工作目錄安裝
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.3.1/synology-nas-cli-v1.3.1.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.4.0/synology-nas-cli-v1.4.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -228,7 +228,7 @@ JSON 結構定義：[`schemas/incident-rescue.schema.json`](schemas/incident-res
 
 ### MCP 伺服器（`nas mcp`）
 
-`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 15 項工具：`setup`、`doctor`、`whoami`、`status`、`health`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status` 與 `api_read`。
+`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 18 項工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status` 與 `api_read`。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -268,7 +268,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 ## 會修改 NAS 狀態的操作
 
-- 會修改 NAS 的指令：`incident fix`（會先詢問，或加 `--yes`）、`incident contain`（加 `--yes` 時發送 `SIGSTOP`；`--stop-sync` 會停止套件；`--release`）、`incident rescue`（會先詢問，或加 `--yes`：凍結程序、暫時性 root 任務、擷取資料夾）、`upgrade`（未加 `--yes` 時仍會上傳 `.pat` 並執行 PreCheck，隨後刪除上傳檔案；加 `--yes` 才會安裝）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`login --save`／`logout --forget`（僅修改本機鑰匙圈）、`trust --reset`（僅修改本機檔案），以及搭配 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 與 `incident fix --ransom-scan` 會在 NAS 上建立暫時性的 File Station 搜尋任務（完成後會停止並清除）。`nas api` 需搭配 `--allow-write`、`--yes` 或 `NAS_YES=1` 才會發送非唯讀的方法。
+- 會修改 NAS 的指令：`incident fix`（會先詢問，或加 `--yes`）、`incident contain`（加 `--yes` 時發送 `SIGSTOP`；`--stop-sync` 會停止套件；`--release`）、`incident rescue`（會先詢問，或加 `--yes`：凍結程序、暫時性 root 任務、擷取資料夾）、`upgrade`（未加 `--yes` 時仍會上傳 `.pat` 並執行 PreCheck，隨後刪除上傳檔案；加 `--yes` 才會安裝）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（只停止目前的嗶聲）、`tailscale login-url`、`alert-deploy`、`login --save`／`logout --forget`（僅修改本機鑰匙圈）、`trust --reset`（僅修改本機檔案），以及搭配 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 與 `incident fix --ransom-scan` 會在 NAS 上建立暫時性的 File Station 搜尋任務（完成後會停止並清除）。`nas api` 需搭配 `--allow-write`、`--yes` 或 `NAS_YES=1` 才會發送非唯讀的方法。
 - `--yes`、`NAS_YES=1` 與設定檔中的 `assume_yes: true` 會自動同意 CLI 的所有確認提示：`incident fix` 會套用修復計畫（搭配 `--upgrade` 時會安裝 DSM 並將 NAS 重新開機，即使 PreCheck 帶有提示訊息亦同；搭配 `--rotate-password` 時會變更密碼）；`upgrade` 會在 PreCheck 後安裝並將 NAS 重新開機；`incident contain` 會凍結候選程序（搭配 `--stop-sync` 時會停止套件）；`incident rescue` 會執行各救援步驟；`api` 會發送寫入方法（如同加上 `--allow-write`）。`nas mcp` 則是依每次呼叫的 `confirm` 參數與啟動時的 `--auto-confirm` 決定，不受上述設定影響。
 - `incident fix --dry-run` 會印出將會發送的每一個寫入呼叫。修復計畫一定會顯示 current -> new（修改前 -> 修改後）的數值。
 - 密碼、SID 與 SynoToken 絕不會印出。`nas api` 會印出原始 DSM 輸出內容（可能包含序號與帳號名稱）；其他指令則會過濾這些資訊。
@@ -279,18 +279,20 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 關於 `~/.config/synology-nas-cli/config.json` 的所有設定鍵值與環境變數、密碼與 2FA 驗證碼來源鏈（1Password `op`、外部指令、作業系統鑰匙圈、環境變數、終端機互動輸入）與首次連線 TLS 憑證指紋釘選（TOFU）、三種連線後端（`password`、`chrome`、`local`），以及完整的 CLI 指令與參數速查表，請參閱英文版 README 的對應章節：[Configuration](README.md#configuration)、[Credentials](README.md#credentials)、[Backends](README.md#backends) 與 [Command reference summary](README.md#command-reference-summary)。
 
+儲存與硬體相關指令：`nas storage`（各儲存集區的 RAID 成員：應有幾顆、實有幾顆、缺少哪個槽位，說明集區為何降級或損毀；多個集區各只含不同舊陣列的一顆成員時會特別標示；磁碟同時列出 `sataN` 與 DSM 介面上的「硬碟 N」）、`nas beep`／`nas beep off`（嗶聲原因，例如磁碟區或快取損毀、風扇故障；`off` 只停止目前的嗶聲，警示設定不變）、`nas discover [--subnet CIDR] [--host IP]`（不登入即可找出區網內的 Synology：DSM、Web Assistant（DSM 未執行：可移轉 `sys_migrat`、已重置需重新安裝 `sys_crash`）或其他裝置）。`nas health` 與 `nas doctor` 會把損毀／降級的儲存空間與嗶聲原因列為 FAIL；`nas setup` 未指定 `--user` 時，在終端機中會詢問 DSM 帳號。透過 SSH 在 macOS 上讀寫鑰匙圈時，CLI 會改由一次性的 LaunchAgent 執行 `security`。
+
 ### 文件索引
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — 供 AI Agent 依序執行的步驟規範（`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`）。
 - [`docs/INCIDENT-C3RB3R.md`](docs/INCIDENT-C3RB3R.md) — 2026 年 C3RB3R / `.L0CK3D` 勒索軟體攻擊活動公開事件說明、資安通報、時間軸、入侵指標（IOC）、判斷步驟、復原與防範措施。
 - [`docs/HARDENING.md`](docs/HARDENING.md) — Synology DSM 資安強化檢查表，附出處說明、英文／繁體中文 DSM 網頁介面路徑，以及對應的 `nas` 指令。
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — 防火牆／AutoBlock／2FA 封鎖救援、Mode 1 重置、反向代理與 Tailscale `127.0.0.1`、不支援 WORM 的機型、Google Drive 每日 750 GB 配額限制、SMB1 裝置、DSM API 錯誤碼、「已是最新版本」分支陷阱，以及重設 TLS 憑證釘選的解決方法。
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — 防火牆／AutoBlock／2FA 封鎖救援、Mode 1 重置、反向代理與 Tailscale `127.0.0.1`、不支援 WORM 的機型、Google Drive 每日 750 GB 配額限制、SMB1 裝置、DSM API 錯誤碼、「已是最新版本」分支陷阱、重設 TLS 憑證釘選、儲存集區／磁碟區損毀或降級（重新安裝後的 `reuse_N`）、DSM 未執行（Synology Web Assistant），以及透過 SSH 使用 macOS 鑰匙圈（`-25308`）的解決方法。
 - [`docs/MCP.md`](docs/MCP.md) — MCP 伺服器工具清單、參數、JSON Schema 與用戶端設定方式。
 - [`docs/GROK-BOT.md`](docs/GROK-BOT.md) — Grok Bot：在 Bot 的雲端電腦（透過 Tailscale）或安裝了 Grok Bot App 的電腦上執行 `nas`、技能設定、警報例行任務 Webhook 與 Bot 角色設定說明。
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 警報代碼、Webhook 內容格式、接收端與部署方式（`alert-deploy`、手動設定 DSM 任務、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` 所依賴的 DSM 7 Web API 細節行為與參數編碼規則。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 與 MCP `_meta.exit_code` 結束碼定義（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health` 與 `whoami` 的 JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover` 與 `whoami` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 供 LLM Agent 讀取的入口索引檔。
 
 ## License

@@ -9,14 +9,16 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, incident, manage, onboard, selfmon, upgrade
+from . import __version__, alert, commands, config, discover, incident, manage, onboard, selfmon, storage, upgrade
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
 
 COMMANDS = {
     "setup": (None, "write the config and sign in once; reports missing information as JSON (exit 3)"),
-    "doctor": (None, "check config, credentials, origin, TLS, login, DSM version, 2FA, capabilities, clock"),
+    "doctor": (None, "check config, credentials, origin, TLS, login, DSM version, beep, 2FA, capabilities, clock"),
+    "discover": (None, "find Synology boxes on the LAN (ARP, --subnet, --host) and tell DSM from Web Assistant "
+                       "(DSM not installed / migratable / reset) from other devices; sends no credentials"),
     "whoami": (commands.whoami, "log in and show backend, origin, credential source, account, admin flag, DSM version"),
     "status": (commands.status, "model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19 and overall DSM-patch verdict"),
     "net": (commands.net, "interfaces, PPPoE, firewall"),
@@ -25,12 +27,15 @@ COMMANDS = {
     "ransom-scan": (commands.ransom_scan, "search all shares for .L0CK3D / read-me3.txt"),
     "exposure": (commands.exposure, "TCP probe of the LAN and public addresses from this machine"),
     "health": (commands.health, "disks/SMART/temps, pools, volumes, UPS, CPU and memory"),
+    "storage": (storage.storage, "pools with their RAID members (present vs designed, missing slots), volumes, "
+                                 "disks (sataN and Drive N); why a pool is degraded or crashed"),
     "logs": (commands.logs, "connection-log summary: failed sign-ins, external successful sign-ins"),
     "incident": (incident.incident, "C3RB3R/.L0CK3D audit (read-only); `incident fix` applies the hardening"),
     "upgrade": (upgrade.upgrade, "DSM manual update: download .pat, upload, PreCheck, install with --yes"),
     "pkg": (manage.pkg, "packages: list | start ID | stop ID | install ID | uninstall ID | default-volume [VOL]"),
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
+    "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
@@ -76,7 +81,7 @@ incident.rescue_commit):
   the capture. JSON: schemas/incident-rescue.schema.json.""",
 }
 
-NO_SESSION = ("config", "login", "logout", "trust", "mcp", "setup", "doctor")
+NO_SESSION = ("config", "login", "logout", "trust", "mcp", "setup", "doctor", "discover")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,6 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--timeout", type=int, default=3600, help="give up polling after N seconds")
             sp.add_argument("--pattern", help="override the glob list (comma-separated, one search task each), "
                                               "e.g. '*.html' as a positive control")
+        if name == "discover":
+            sp.add_argument("--subnet", action="append", metavar="CIDR",
+                            help="also TCP-probe ports 5000/5001 on every address of this network (repeatable; at most "
+                                 f"{discover.MAX_SUBNET} addresses each), e.g. 192.168.1.0/24")
+            sp.add_argument("--host", action="append", metavar="IP", help="also classify this address (repeatable)")
+            sp.add_argument("--probe-timeout", type=float, default=0.5, help="seconds per TCP connect (--subnet)")
+            sp.add_argument("--timeout", type=float, default=discover.HTTP_TIMEOUT, help="seconds per HTTP request")
         if name == "exposure":
             sp.add_argument("--probe-timeout", type=float, default=1.5, help="seconds per TCP connect")
         if name == "logs":
@@ -141,6 +153,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("action", choices=["list", "atime"])
             sp.add_argument("volume_id", nargs="?", metavar="VOLUME_ID", help="e.g. volume_1")
             sp.add_argument("mode", nargs="?", choices=["noatime", "relatime"])
+        if name == "beep":
+            sp.add_argument("action", nargs="?", choices=["status", "off"], default="status")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -454,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
                     lines, data, rc = onboard.doctor(args, config_error)
                 print(json.dumps(data, ensure_ascii=False, indent=2, default=str) if args.json else _paint("\n".join(lines)))
                 return rc
+            elif args.cmd == "discover":
+                lines, data = discover.discover(args)
             elif args.cmd == "login":
                 lines, data = login_cmd(args, lan)
             else:
