@@ -6,7 +6,7 @@
 
 - `bin/nas`: launcher (adds the repo to `sys.path`, calls `nas.cli.main`). `pyproject.toml` installs the same as the `nas` console script.
 - `nas/config.py`: JSON config (defaults <- `$NAS_CONFIG` or `~/.config/synology-nas-cli/config.json` <- env). `DEFAULTS` documents every key; `EXAMPLE` is what `nas config init` writes and must equal `config.example.json` (tested).
-- `nas/credentials.py`: password chain (op -> command -> keychain -> env -> prompt), 2FA codes, keychain read/write, `op item edit` on stdin.
+- `nas/credentials.py`: password chain (op -> command -> keychain -> env -> prompt), 2FA codes, keychain read/write, `op item edit` on stdin. macOS over SSH (`-25308`): `_security_via_launchd` runs the one `security` command as a one-shot LaunchAgent in `gui/<uid>` with stdout/stdin on a FIFO (`tests/credentials_check.py` fakes `launchctl`).
 - `nas/backends.py`: transports. `password` (HTTPS through `make_opener`: no proxies, certificate verified or trusted on first use via `tls.known_certs_file`; session cache, `NAS_SID`, trusted-device token, renewal on 106/107/119), `chrome` (macOS AppleScript into a DSM tab), `local` (`synowebapi` as root on the NAS). `call_many(calls)` -> `[{ok, data | error, version}]`.
 - `nas/commands.py`: read-only commands (`whoami`, `status`, `net`, `services`, `inventory`, `ransom-scan`, `exposure`, `health`, `logs`), raw `api`, shared helpers (`snapshot_state`, `public_addresses`, `probe_ports`, `fetch_connection_log`).
 - `nas/incident.py`: `gather` (reads) -> `evaluate` (items) -> `plan` (changes, `FIX_ORDER`) -> `fix` (confirm, apply, verify, audit again). `UI` holds the DSM menu paths printed with each change.

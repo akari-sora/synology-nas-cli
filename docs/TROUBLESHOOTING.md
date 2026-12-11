@@ -13,6 +13,7 @@ Common issues encountered when hardening or operating a Synology NAS with `nas`,
 - [9. TLS certificate pin changes (`nas trust`)](#9-tls-certificate-pin-changes-nas-trust)
 - [10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)](#10-crashed-or-degraded-pools-and-volumes-reuse_n-after-a-reinstall)
 - [11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)](#11-dsm-not-running-synology-web-assistant-answers-sys_migrat-sys_crash)
+- [12. macOS keychain over SSH (`-25308`, "User interaction is not allowed")](#12-macos-keychain-over-ssh--25308-user-interaction-is-not-allowed)
 
 ---
 
@@ -316,4 +317,29 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
    Each address is `dsm`, `web_assistant` (status, model, the model/DSM found on the disks, next step) or `other` (e.g. an AirPlay receiver on port 5000). Two addresses with MACs that differ only in the last byte are the two LAN ports of one NAS.
 2. **Open `http://IP:5000`** and follow Web Assistant: Migrate for `sys_migrat`, install DSM for `sys_crash`. Read what each option keeps before choosing; if the data on the disks matters, check the pools with `nas storage` once DSM runs, before creating or repairing anything.
 3. **Then** `nas setup` / `nas doctor` again.
+
+---
+
+## 12. macOS keychain over SSH (`-25308`, "User interaction is not allowed")
+
+### Symptoms
+
+- In an SSH session to a Mac, `security find-generic-password ... -w` and `security -i` (`add-generic-password`) fail with `User interaction is not allowed` / `-25308`, so a password stored with `nas login --save` (or `nas setup --save-to-keychain`) cannot be read or written there, while the same command works in Terminal on the Mac's screen.
+
+### Cause
+
+- The login keychain belongs to the GUI login session. An SSH session is a different security session in which the keychain stays locked and cannot ask to be unlocked (`errSecInteractionNotAllowed`, `-25308`).
+- A process started as a LaunchAgent in the user's GUI domain (`gui/<uid>`) does have the keychain. On macOS 15 and later such a process cannot reach the LAN, though: Local Network privacy blocks it (`connect()` fails with `EHOSTUNREACH`, errno 65), so running the whole CLI as a LaunchAgent cannot talk to the NAS.
+
+### What `nas` does
+
+- The CLI stays in the SSH session (it has the network). When `security` answers `-25308`, only that one `security` command runs again as a one-shot LaunchAgent in `gui/<uid>` (`launchctl bootstrap`): `/usr/bin/security find-generic-password -s SERVICE -a ACCOUNT -w` with its stdout on a FIFO that the CLI reads; for a write, `security -i` with the command (and the password) fed through a FIFO on its stdin. The password is never on a command line, in the job's plist or in a file.
+- The FIFOs (mode 600) live in a fresh `mkdtemp` folder (mode 700). The CLI holds them open itself, so nothing waits on the other side, and every wait ends after 20 s. Afterwards the job is removed (`launchctl bootout`) and the folder deleted.
+- The user must be logged in on the Mac's screen (the GUI domain exists); otherwise `launchctl bootstrap` fails and `nas` says so (`the LaunchAgent route failed: ...`), and the next source in the chain applies.
+
+### Fix (if the automatic route fails)
+
+1. Log in on the Mac's screen once (Screen Sharing is enough), then run the command over SSH again.
+2. Or use another source over SSH: `credentials.op_password` (1Password with a service-account token), or `NAS_PASSWORD_COMMAND` with a store that works without the GUI. A `password_command` that calls `security find-generic-password` itself fails over SSH the same way; use the `keychain` source (`nas login --save`) for the automatic route.
+3. Do not run `nas` itself as a LaunchAgent on macOS 15+: it cannot reach the NAS (Local Network privacy).
 

@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 
 import _env
 
@@ -152,6 +153,144 @@ c.write_password("ops", "N3w-Secret")
 edit = run.calls[-1]
 assert edit["argv"] == ["op", "item", "edit", "I", "--vault", "V"] and "N3w-Secret" not in " ".join(edit["argv"])
 assert json.loads(edit["input"])["fields"][0]["value"] == "N3w-Secret"
+
+# keychain over SSH (macOS): `security` answers -25308; the same command runs as a one-shot LaunchAgent in
+# gui/<uid> with its stdout (or stdin) on a FIFO. launchctl and security are fakes here.
+import plistlib  # noqa: E402
+import stat  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+LOCKED = "security: SecKeychainSearchCopyNext: User interaction is not allowed. (-25308)"
+
+
+class Launchd:
+    """Fake `security` (locked keychain) and `launchctl` (bootstrap starts a thread that plays the job)."""
+
+    def __init__(self, mode="ok", password="kc-pw", exit_code=0, locked_rc=36, direct=None):
+        self.mode, self.password, self.exit_code, self.locked_rc = mode, password, exit_code, locked_rc
+        self.direct = direct or {}
+        self.calls, self.jobs, self.stdin, self.booted_out, self.threads = [], [], [], [], []
+
+    def __call__(self, argv, input=None, env=None, shell=False, **kw):
+        self.calls.append({"argv": list(argv), "input": input})
+        if argv[0] == "security":
+            for prefix, (rc, out, err) in self.direct.items():
+                if " ".join(argv).startswith(prefix):
+                    return subprocess.CompletedProcess(argv, rc, out, err)
+            return subprocess.CompletedProcess(argv, self.locked_rc, "", LOCKED)
+        assert argv[0] == "launchctl", argv
+        if argv[1] == "bootstrap":
+            if self.mode == "no-bootstrap":
+                return subprocess.CompletedProcess(argv, 5, "", "Bootstrap failed: 125: Domain does not support specified action")
+            with open(argv[3], "rb") as f:
+                raw = f.read()
+            job = plistlib.loads(raw)
+            folder = os.path.dirname(argv[3])
+            self.jobs.append({"job": job, "raw": raw, "domain": argv[2], "folder": folder,
+                              "folder_mode": stat.S_IMODE(os.stat(folder).st_mode),
+                              "fifo_modes": [stat.S_IMODE(os.stat(job[k]).st_mode) for k in ("StandardOutPath", "StandardInPath")
+                                             if job.get(k, "/dev/null") != "/dev/null" and stat.S_ISFIFO(os.stat(job[k]).st_mode)]})
+            if self.mode != "silent":
+                t = threading.Thread(target=self._play, args=(job,), daemon=True)
+                t.start()
+                self.threads.append(t)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1] == "print":  # launchd reports an exit code once the job has exited
+            if self.mode == "silent" or any(t.is_alive() for t in self.threads):
+                return subprocess.CompletedProcess(argv, 0, "state = running\n\tlast exit code = (never exited)\n", "")
+            return subprocess.CompletedProcess(argv, 0, f"state = not running\n\tlast exit code = {self.exit_code}\n", "")
+        if argv[1] == "bootout":
+            self.booted_out.append(argv[2])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(argv)
+
+    def _play(self, job):
+        if job.get("StandardInPath"):
+            with open(job["StandardInPath"]) as f:
+                self.stdin.append(f.read())
+        out = job["StandardOutPath"]
+        if out != "/dev/null":
+            with open(out, "w") as f:
+                f.write(self.password + "\n")
+        if self.exit_code:
+            with open(job["StandardErrorPath"], "w") as f:
+                f.write("security: SecKeychainItemCreateFromContent: The user name or passphrase you entered is not correct.\n")
+
+
+def mac_creds(run, **kw):
+    c = creds(dict({"store": "auto", "username": "ops"}, **kw), run, platform="darwin", which=lambda n: "/usr/bin/" + n)
+    c.uid = lambda: 501
+    c.gui_timeout = 2.0
+    return c
+
+
+def argv_text(run):
+    return " ".join(" ".join(x["argv"]) for x in run.calls)
+
+
+# read: the password comes back through the FIFO; nothing secret on argv or in the plist; cleaned up
+ld = Launchd()
+c = mac_creds(ld)
+assert c.source() == "keychain" and c.password("ops") == "kc-pw", ld.calls
+job = ld.jobs[0]
+assert job["domain"] == "gui/501" and job["job"]["ProgramArguments"] == [
+    "/usr/bin/security", "find-generic-password", "-s", "synology-nas-cli", "-a", "ops", "-w"], job
+assert job["job"]["RunAtLoad"] is True and "StandardInPath" not in job["job"]
+assert job["folder_mode"] == 0o700 and job["fifo_modes"] == [0o600], job
+assert b"kc-pw" not in job["raw"] and "kc-pw" not in argv_text(ld)
+assert ld.booted_out == ["gui/501/" + job["job"]["Label"]] and not os.path.exists(job["folder"])
+assert len(ld.jobs) == 1, "source() and password() share one LaunchAgent read"
+# the account lookup without -w goes the same way when it is locked too
+ld = Launchd(password='    "acct"<blob>="ops"')
+c = mac_creds(ld, username="")
+assert c.store_read()[0] == "ops"
+assert ld.jobs[0]["job"]["ProgramArguments"] == ["/usr/bin/security", "find-generic-password", "-s", "synology-nas-cli"]
+# the job never writes: the watchdog ends the read; no answer, still booted out and removed
+ld = Launchd(mode="silent")
+c = mac_creds(ld)
+c.gui_timeout = 0.3
+t0 = time.time()
+assert c.store_read("ops") is None and time.time() - t0 < 5
+assert ld.booted_out and not os.path.exists(ld.jobs[0]["folder"])
+# bootstrap refused (no GUI session for this user): no answer, folder removed, nothing to boot out
+ld = Launchd(mode="no-bootstrap")
+c = mac_creds(ld)
+before = set(os.listdir(tempfile.gettempdir()))
+assert c.store_read("ops") is None and not ld.booted_out
+assert not {d for d in set(os.listdir(tempfile.gettempdir())) - before if d.startswith("nas-keychain-")}
+# other errors (no such item) and other platforms never start a LaunchAgent
+ld = Launchd(direct={"security find-generic-password": (44, "", "security: SecKeychainSearchCopyNext: The specified "
+                                                                  "item could not be found in the keychain.")})
+assert mac_creds(ld).store_read("ops") is None and not ld.jobs and not any(x["argv"][0] == "launchctl" for x in ld.calls)
+ld = Launchd()
+lin = creds({"store": "keychain", "username": "ops"}, ld, platform="linux", which=lambda n: "/usr/bin/" + n)
+assert lin.store_read("ops") is None and not ld.jobs
+
+# write: `security -i` gets its command (with the password) through a FIFO on stdin, never argv / plist
+ld = Launchd(direct={"security -i": (0, "", "security: SecKeychainItemCreateFromContent (<default>): User interaction "
+                                           "is not allowed.")})
+c = mac_creds(ld)
+assert c.store_write("ops", 'n3w "pw"') == "keychain"
+job = ld.jobs[0]
+assert job["job"]["ProgramArguments"] == ["/usr/bin/security", "-i"] and job["job"]["StandardOutPath"] == "/dev/null"
+assert ld.stdin == ['add-generic-password -U -s "synology-nas-cli" -a "ops" -l "synology-nas-cli" -w "n3w \\"pw\\""\n'], ld.stdin
+assert b"n3w" not in job["raw"] and "n3w" not in argv_text(ld) and job["fifo_modes"] == [0o600]
+assert ld.booted_out and not os.path.exists(job["folder"])
+# the job fails (exit 1, message on stderr): an error, not a silent success
+ld = Launchd(exit_code=1, direct={"security -i": (0, "", LOCKED)})
+expect_error(lambda: mac_creds(ld).store_write("ops", "pw"), "could not store the password", "not correct")
+assert not os.path.exists(ld.jobs[0]["folder"])
+# a password read after a write is read again (not the copy from before the write)
+ld = Launchd()
+c = mac_creds(ld)
+assert c.password("ops") == "kc-pw"
+ld.password = "after-write"
+ld.direct = {"security -i": (0, "", LOCKED)}
+c.store_write("ops", "after-write")
+assert c.read_back("ops") == "after-write" and len(ld.jobs) == 3
+for t in ld.threads:
+    t.join(5)
 
 
 # --- PasswordBackend: login, 2FA retry, trusted device, session cache, renewal ----------------
