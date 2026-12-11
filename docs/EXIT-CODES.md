@@ -18,6 +18,7 @@ Per command:
 |---|---|
 | `alert` | 0 clear, 1 warning/critical present or failure, 3-7 as above. With `--push`, a run skipped because another is still going exits 0. |
 | `incident` | 0 no FAIL, 1 any FAIL or failure, 3-7 |
+| `health` | 0 no FAIL, 1 a pool or volume is crashed or degraded (`problems[].level` `fail`), the NAS beeps for a volume / cache crash (`beep.level` `fail`), or failure; WARN-only states (e.g. `background_optimizing`) exit 0. 3-7 |
 | `beep` | 0 (also while beeping: `status` reports, `off` stops the beep), 1 failure (no BeepControl API on the model), 3-7 |
 | `storage` | 0 no fail-level finding, 1 a pool or volume is crashed, degraded or incomplete (`findings[].level` `fail`) or failure, 3-7 |
 | `incident fix` | 0 dry run / nothing to do / all applied with no FAIL left, 1 a change failed, a change waits for an override flag (with nothing else to apply) or FAIL remains, 3 not confirmed and no input possible, 4-7 |

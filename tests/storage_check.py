@@ -32,30 +32,35 @@ class Storage:
 
 
 # 1. health: no TypeError on null fields; crashed and degraded pools/volumes are FAIL lines
-lines, data = commands.health(Storage(LOAD_INFO_FIELD), cli.parse_args(["health"]))
+lines, data, rc = commands.health(Storage(LOAD_INFO_FIELD), cli.parse_args(["health"]))
 text = "\n".join(lines)
 vol2 = next(line for line in lines if line.strip().startswith("volume_2"))
 assert "crashed" in vol2 and "FAIL" in vol2 and " - " in vol2, vol2  # fs_type null printed as "-"
 vol1 = next(line for line in lines if line.strip().startswith("volume_1"))
 assert "FAIL" in vol1 and "degraded" in vol1, vol1
 assert next(line for line in lines if line.strip().startswith("reuse_3")).split()[2] == "-"  # no device_type
-assert "nas storage" in text and text.count("FAIL") >= 5, text
+assert "nas storage" in text and text.count("FAIL") >= 5 and rc == 1, text
 assert {(p["kind"], p["id"], p["level"]) for p in data["problems"]} == {
     ("pool", "reuse_1", "fail"), ("pool", "reuse_2", "fail"), ("pool", "reuse_3", "fail"),
     ("volume", "volume_1", "fail"), ("volume", "volume_2", "fail")}, data["problems"]
 assert "WD-SECRET" not in text and "WD-SECRET" not in str(data)
 # every field DSM can leave null, all at once
 bare = {"disks": [{"id": None}], "storagePools": [{"id": "reuse_9"}], "volumes": [{"id": "volume_9", "status": "x"}]}
-lines, data = commands.health(Storage(bare, {("SYNO.Core.System.Utilization", "get"): {"ok": True, "data": {
+lines, data, rc = commands.health(Storage(bare, {("SYNO.Core.System.Utilization", "get"): {"ok": True, "data": {
     "cpu": {}, "memory": {"total_real": None, "avail_real": None}}}}), cli.parse_args(["health"]))
 assert data["problems"] == [{"level": "warn", "kind": "volume", "id": "volume_9", "status": "x", "message": "status x"}]
 assert data["memory"]["total_mb"] == 0 and any(line.startswith("Storage      WARN") for line in lines), lines
+assert rc == 0, "WARN only: exit 0"
 # all normal: no problems, no Storage line
 ok = copy.deepcopy(LOAD_INFO_FIELD)
 for x in ok["storagePools"] + ok["volumes"]:
     x["status"] = "normal"
-lines, data = commands.health(Storage(ok), cli.parse_args(["health"]))
+lines, data, rc = commands.health(Storage(ok), cli.parse_args(["health"]))
 assert data["problems"] == [] and not any("FAIL" in line or line.startswith("Storage") for line in lines), lines
+assert rc == 0
+ok_beeping = Storage(ok, {("SYNO.Core.Hardware.BeepControl", "get"): {"ok": True, "data": {
+    "beep_reason": "reason_volume_or_cache_crash"}}})
+assert commands.health(ok_beeping, cli.parse_args(["health"]))[2] == 1, "beeping for a crash: exit 1"
 
 # 2. volume list: a crashed volume has no vol_path / atime_opt; no capacity call is sent for it
 s = Storage(LOAD_INFO_FIELD, {("SYNO.Core.Storage.Volume", "conf_get"): {"ok": True, "data": {"capacity_warn_percent": 80}}})
@@ -169,11 +174,11 @@ class Beeper(Storage):
         return super().call(api, method, params, version, timeout)
 
 
-lines, data = commands.health(Beeper(BEEPING), cli.parse_args(["health"]))
+lines, data, rc = commands.health(Beeper(BEEPING), cli.parse_args(["health"]))
 beep_line = next(line for line in lines if line.startswith("Beep"))
 assert "FAIL beeping: a volume or SSD cache crashed" in beep_line and "nas storage" in beep_line, beep_line
 assert data["beep"]["reason"] == "reason_volume_or_cache_crash"
-lines, data = commands.health(Storage(LOAD_INFO_FIELD), cli.parse_args(["health"]))  # no BeepControl on this DSM
+lines, data, rc = commands.health(Storage(LOAD_INFO_FIELD), cli.parse_args(["health"]))  # no BeepControl on this DSM
 assert data["beep"] is None and any(line.startswith("Beep         (unavailable") for line in lines)
 nas_b = Beeper(BEEPING)
 lines, data = manage.beep(nas_b, cli.parse_args(["beep"]))

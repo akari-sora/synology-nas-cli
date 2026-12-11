@@ -667,7 +667,9 @@ def health(s, args):
     bp, e = part(BEEP_API, r_beep)
     data["beep"] = beep_state(bp) if bp is not None else None
     lines.append("Beep         " + (beep_line(data["beep"]) if bp is not None else f"(unavailable: {e})"))
-    return lines, data
+    # exit 1 with a FAIL (crashed / degraded pool or volume, beeping for a crash), as `storage` and `doctor` do
+    failed = any(p["level"] == "fail" for p in data["problems"]) or (data["beep"] or {}).get("level") == "fail"
+    return lines, data, (1 if failed else 0)
 
 
 # --- logs -----------------------------------------------------------------
