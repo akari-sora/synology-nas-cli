@@ -262,7 +262,7 @@ def discover(args):
         found = list(ex.map(lambda ip: classify(ip, timeout=args.timeout), sorted(candidates, key=_ip_key)))
     for h in found:
         h["source"] = candidates[h["ip"]]
-        h["mac"] = h.get("mac") or arp.get(h["ip"])
+        h["mac"] = arp.get(h["ip"]) or h.get("mac")  # Web Assistant may report one port's MAC on both addresses
     # one device per MAC prefix: a NAS with two LAN ports has two addresses whose MACs differ in the last byte
     groups = {}
     for h in found:
