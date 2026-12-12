@@ -228,7 +228,7 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 
 ### MCP サーバー（`nas mcp`）
 
-`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、18 個のツール（`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`api_read`）を公開します。
+`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、26 個のツール（`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`api_read`）を公開します。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -268,7 +268,7 @@ Windows PowerShell の場合:
 
 ## NAS を変更する操作
 
-- NAS を変更するコマンド: `incident fix`（確認を求める、または `--yes`）、`incident contain`（`--yes` で `SIGSTOP` を送信、`--stop-sync` でパッケージを停止、`--release` で解除）、`incident rescue`（確認を求める、または `--yes`: 凍結、一時的な root タスク、キャプチャフォルダの作成）、`upgrade`（`--yes` なしでも `.pat` をアップロードして PreCheck を実行した後にアップロードを削除します。`--yes` でインストールを実行）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`login --save` / `logout --forget`（ローカルのキーチェーンのみ）、`trust --reset`（ローカルファイルのみ）、および `--allow-write` 付きの `api`。`ransom-scan`、`incident --scan`、`incident fix --ransom-scan` は NAS 上に一時的な File Station 検索タスクを作成します（完了後に停止・クリーンアップされます）。`nas api` は `--allow-write`、`--yes`、または `NAS_YES=1` が指定された場合にのみ読み取り以外のメソッドを送信します。
+- NAS を変更するコマンド: `incident fix`（確認を求める、または `--yes`）、`incident contain`（`--yes` で `SIGSTOP` を送信、`--stop-sync` でパッケージを停止、`--release` で解除）、`incident rescue`（確認を求める、または `--yes`: 凍結、一時的な root タスク、キャプチャフォルダの作成）、`upgrade`（`--yes` なしでも `.pat` をアップロードして PreCheck を実行した後にアップロードを削除します。`--yes` でインストールを実行）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` は確認を求める、または `--yes`）、`root-exec`（root でスクリプトを実行）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` は確認を求める、または `--yes`）、`login --save` / `logout --forget`（ローカルのキーチェーンのみ）、`trust --reset`（ローカルファイルのみ）、および `--allow-write` 付きの `api`。`ransom-scan`、`incident --scan`、`incident fix --ransom-scan` は NAS 上に一時的な File Station 検索タスクを作成します（完了後に停止・クリーンアップされます）。`nas api` は `--allow-write`、`--yes`、または `NAS_YES=1` が指定された場合にのみ読み取り以外のメソッドを送信します。
 - `--yes`、`NAS_YES=1`、および設定の `assume_yes: true` は CLI のすべての確認に対して yes と応答します。これにより、`incident fix` は計画を適用し（`--upgrade` 指定時は注意事項付きの PreCheck を含め DSM をインストールして NAS を再起動、`--rotate-password` 指定時はパスワードを変更）、`upgrade` は PreCheck 後にインストールして NAS を再起動し、`incident contain` は候補プロセスを凍結し（`--stop-sync` 指定時はパッケージも停止）、`incident rescue` は各ステップを実行し、`api` は `--allow-write` 指定時と同様に書き込みメソッドを送信します。`nas mcp` はこれらではなく、各呼び出しの `confirm` と `--auto-confirm` から確認結果を取得します。
 - `incident fix --dry-run` は送信予定のすべての書き込み呼び出しを表示します。計画には常に `current -> new`（変更前 -> 変更後）の値が表示されます。
 - パスワード、SID、SynoToken が画面に出力されることはありません。`nas api` は生の DSM 出力を表示するためシリアル番号やアカウント名が含まれる場合がありますが、その他のコマンドはそれらをフィルタリングします。
@@ -278,6 +278,8 @@ Windows PowerShell の場合:
 ## 設定、認証情報、TLS、バックエンド、コマンドリファレンス
 
 設定ファイルの全キーと環境変数（[Configuration](README.md#configuration)）、認証情報の優先順位・2 段階認証・セッション管理（[Credentials](README.md#credentials)）、初回接続時の TLS 証明書ピン留めと AutoBlock の注意点（[TLS](README.md#tls)）、`password` / `chrome` / `local` の各バックエンド（[Backends](README.md#backends)）、および全コマンドのリファレンス一覧（[Command reference summary](README.md#command-reference-summary)）については、英語版の [`README.md`](README.md) を参照してください。
+
+コンテナ、ファイル、root スクリプト、システム設定: `nas docker ps|images|projects|logs CONTAINER`（コンテナのイメージ、状態とヘルス、CPU、メモリ、ポート。コンテナの環境変数は出力しません）、`nas docker project get|build|start|stop|delete NAME`（`build`／`start`／`stop` は docker compose の出力を表示し、終了コードはストリーム末尾の `Exit Code` です）、`nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`（compose ファイルの bind mount のホスト側フォルダを先に作成します。Container Manager は存在しないフォルダを拒否します。共有フォルダ内に作ったフォルダは ACL を継承し、PostgreSQL のように権限を確認するイメージは拒否するため、`--no-acl` で root により ACL なし・モード 755 で作成します）、`nas fs ls|mkdir|get|put|rm`（File Station のパス。`rm` には `--yes` が必要）、`nas root-exec --script FILE`（root でスクリプトを一度実行し、出力と終了コードを返します。実行中はすべての DSM 管理者がスクリプトを読めるため、パスワード・トークン・鍵を含めないでください。機密に見える行は `--force` なしでは拒否されます）、`nas net static IFACE IP/PREFIX --gateway GW --dns DNS`／`nas net dhcp IFACE`（既定では計画のみ表示。`--yes` で NAS 自身が設定をバックアップして適用し、20 秒後にゲートウェイとデフォルトルートを確認、失敗すれば DHCP に戻します）、`nas time [set --timezone ZONE --ntp SERVER]`、`nas task list|create-root|run|enable|disable|delete`（タスクスケジューラ）。`nas health` の「利用可能メモリ」は回収可能なキャッシュを含み、swap 使用量も表示します。`nas status` は CPU と搭載／利用可能メモリを表示します（DSM API はメモリモジュール情報を提供しません）。`nas pkg default-volume` は DSM の 4502（「スペースの準備ができていません」、例: ボリュームが background_optimizing 中）を説明します。
 
 ### ドキュメント一覧
 
@@ -290,7 +292,7 @@ Windows PowerShell の場合:
 - [`docs/ALERTS.md`](docs/ALERTS.md) — アラートコード、Webhook ペイロード、レシーバー、およびデプロイ方法（`alert-deploy`、手動 DSM タスク、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` が依拠している DSM 7 Web API の仕様上の癖とパラメータエンコーディング規則。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI および MCP `_meta.exit_code` の終了コード定義（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami` の JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time`、`task-list` の JSON Schema。
 - [`llms.txt`](llms.txt) — LLM エージェント向けのエントリーポイントインデックス。
 
 ## License

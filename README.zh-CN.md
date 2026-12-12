@@ -228,7 +228,7 @@ JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.sc
 
 ### MCP 服务器（`nas mcp`）
 
-`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 18 个工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status` 与 `api_read`。
+`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 26 个工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls` 与 `api_read`。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -268,7 +268,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 ## 哪些命令会修改 NAS
 
-- 会修改 NAS 或本地状态的命令包括：`incident fix`（会询问确认，或加 `--yes`）、`incident contain`（加 `--yes` 时发送 `SIGSTOP`；`--stop-sync` 会停止套件；`--release` 恢复运行）、`incident rescue`（会询问确认，或加 `--yes`：冻结进程、创建临时 root 任务、写入内存转储目录）、`upgrade`（不加 `--yes` 时仍会上传 `.pat` 并运行 PreCheck，随后删除上传文件；加 `--yes` 则执行安装）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（仅停止当前蜂鸣）、`tailscale login-url`、`alert-deploy`、`login --save` / `logout --forget`（仅修改本地钥匙串）、`trust --reset`（仅修改本地文件），以及带 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 与 `incident fix --ransom-scan` 会在 NAS 上创建临时 File Station 搜索任务（结束后停止并清理）。`nas api` 只有在指定 `--allow-write`、`--yes` 或 `NAS_YES=1` 时才会发送非只读方法。
+- 会修改 NAS 或本地状态的命令包括：`incident fix`（会询问确认，或加 `--yes`）、`incident contain`（加 `--yes` 时发送 `SIGSTOP`；`--stop-sync` 会停止套件；`--release` 恢复运行）、`incident rescue`（会询问确认，或加 `--yes`：冻结进程、创建临时 root 任务、写入内存转储目录）、`upgrade`（不加 `--yes` 时仍会上传 `.pat` 并运行 PreCheck，随后删除上传文件；加 `--yes` 则执行安装）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（仅停止当前蜂鸣）、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` 会询问确认，或加 `--yes`）、`root-exec`（以 root 运行脚本）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` 会询问确认，或加 `--yes`）、`login --save` / `logout --forget`（仅修改本地钥匙串）、`trust --reset`（仅修改本地文件），以及带 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 与 `incident fix --ransom-scan` 会在 NAS 上创建临时 File Station 搜索任务（结束后停止并清理）。`nas api` 只有在指定 `--allow-write`、`--yes` 或 `NAS_YES=1` 时才会发送非只读方法。
 - `--yes`、`NAS_YES=1` 与配置项 `assume_yes: true` 会自动确认 CLI 的所有提示：`incident fix` 会直接应用计划（若加了 `--upgrade` 会安装 DSM 并重启 NAS，即使 PreCheck 带有提示信息；若加了 `--rotate-password` 会修改密码）；`upgrade` 会在 PreCheck 后安装并重启 NAS；`incident contain` 会冻结候选进程（若加了 `--stop-sync` 还会停止套件）；`incident rescue` 会执行各救援步骤；`api` 会像指定了 `--allow-write` 一样发送写入方法。`nas mcp` 仅根据每次调用的 `confirm` 参数与启动时的 `--auto-confirm` 决定是否执行写入，不受上述设置影响。
 - `incident fix --dry-run` 会打印它将发送的每一个写入调用，且计划始终展示“当前值 -> 新值”。
 - 密码、SID 与 SynoToken 绝不会打印到终端。`nas api` 会原样输出 DSM 的原始响应（可能包含序列号与账户名）；其他命令则会对这些敏感信息进行过滤。
@@ -281,6 +281,8 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 存储与硬件相关命令：`nas storage`（每个存储池的 RAID 成员：应有几块、实有几块、缺少哪个槽位，说明存储池为何降级或损毁；多个存储池各只含不同旧阵列的一块成员时会单独标出；硬盘同时列出 `sataN` 与 DSM 界面上的“硬盘 N”）、`nas beep` / `nas beep off`（蜂鸣原因，例如存储卷或缓存损毁、风扇故障；`off` 仅停止当前蜂鸣，告警设置不变）、`nas discover [--subnet CIDR] [--host IP]`（无需登录即可找出局域网内的 Synology：DSM、Web Assistant（DSM 未运行：可迁移 `sys_migrat`、已重置需重装 `sys_crash`）或其他设备）。`nas health` 与 `nas doctor` 会把损毁/降级的存储空间与蜂鸣原因标为 FAIL；`nas setup` 未指定 `--user` 时会在终端中询问 DSM 账户。通过 SSH 在 macOS 上读写钥匙串时，CLI 会改由一次性的 LaunchAgent 运行 `security`。
 
+容器、文件、root 脚本与系统设置：`nas docker ps|images|projects|logs CONTAINER`（容器的镜像、状态与健康度、CPU、内存、端口；不输出容器环境变量）、`nas docker project get|build|start|stop|delete NAME`（`build`／`start`／`stop` 会打印 docker compose 的输出，退出码即数据流最后的 `Exit Code`）、`nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`（先创建 compose 文件中 bind mount 的主机文件夹：Container Manager 不接受不存在的文件夹；在共享文件夹中创建的文件夹会继承 ACL，PostgreSQL 这类检查权限的镜像会拒绝，`--no-acl` 会以 root 创建不带 ACL 的文件夹，权限 755）、`nas fs ls|mkdir|get|put|rm`（File Station 路径；`rm` 需加 `--yes`）、`nas root-exec --script FILE`（以 root 运行一次脚本并返回输出与退出码；运行期间每位 DSM 管理员都能读到脚本内容，切勿放入密码、令牌或密钥，看起来像机密的行除非加 `--force` 否则拒绝）、`nas net static IFACE IP/PREFIX --gateway GW --dns DNS`／`nas net dhcp IFACE`（默认只显示计划；加 `--yes` 后由 NAS 自行备份配置、应用、20 秒后检查网关与默认路由，失败时自动改回 DHCP）、`nas time [set --timezone ZONE --ntp SERVER]`、`nas task list|create-root|run|enable|disable|delete`（任务计划）。`nas health` 的“可用内存”现在包含可回收的缓存并显示 swap 用量；`nas status` 显示 CPU 与已安装／可用内存（DSM API 不提供内存模块信息）。`nas pkg default-volume` 遇到 DSM 4502（“空间未就绪”，例如存储卷正在 background_optimizing）时会说明原因。
+
 ### 文档索引
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — 面向 AI Agent 的分步执行手册（`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`）。
@@ -292,7 +294,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 告警代码、Webhook 请求体格式、接收端示例与部署方式（`alert-deploy`、手动配置 DSM 任务、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` 所依赖的 DSM 7 Web API 细节特性与参数编码规则。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 退出码与 MCP `_meta.exit_code` 定义（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover` 与 `whoami` 的 JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time` 与 `task-list` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 面向 LLM Agent 的入口索引文件。
 
 ## License
