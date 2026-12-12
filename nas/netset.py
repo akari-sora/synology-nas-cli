@@ -79,7 +79,7 @@ echo "NET_RESULT revert_failed"; exit 4
 """
     q = shlex.quote
     lines = [f"OIP={q(old['ip'])}; OMASK={q(old['mask'])}",
-             f'echo "restoring the previous setup: static $OIP/$OMASK'
+             'echo "restoring the previous setup: static $OIP/$OMASK'
              + (f" gateway {old['gateway']}" if old["gateway"] else "") + (f" DNS {old['dns']}" if old["dns"] else "")
              + '"',
              '$SN --manual "$IF" "$OIP" "$OMASK"; echo "synonet --manual: $?"']
