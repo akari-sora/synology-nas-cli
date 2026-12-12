@@ -106,7 +106,20 @@
       }
     },
     "memory": {
-      "type": "object"
+      "type": "object",
+      "description": "MB from SYNO.Core.System.Utilization: avail_mb = free_mb (MemFree) + cached_mb (page cache and buffers, reclaimable); used_pct (real_usage) leaves the cache out",
+      "required": ["total_mb", "avail_mb", "free_mb", "cached_mb", "used_pct", "swap_total_mb", "swap_used_mb", "swap_used_pct"],
+      "properties": {
+        "total_mb": {"type": "integer"},
+        "installed_mb": {"type": ["integer", "null"]},
+        "avail_mb": {"type": "integer"},
+        "free_mb": {"type": "integer"},
+        "cached_mb": {"type": "integer"},
+        "used_pct": {"type": ["number", "null"]},
+        "swap_total_mb": {"type": "integer"},
+        "swap_used_mb": {"type": "integer"},
+        "swap_used_pct": {"type": ["number", "null"]}
+      }
     },
     "system": {
       "type": "object"

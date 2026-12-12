@@ -193,6 +193,21 @@ assert data["sa_26_19"]["status"] == "vulnerable" and data["dsm_patch"]["status"
 text = "\n".join(lines)
 assert "SA-26:13     patched" in text and "SA-26:19     vulnerable" in text
 assert "DSM patch    vulnerable" in text and "DSM patch    patched" not in text
+assert data["memory"] == {"installed_mb": 4096, "usable_mb": None}, data["memory"]  # no Utilization answer
+# status: CPU and installed vs usable RAM (DS920+); DSM's API has no memory-module details, so none are printed
+class _Sys920(_Sys):
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.System.Utilization":
+            return {"ok": True, "data": {"memory": {"total_real": 3856556, "memory_size": 4194304}}}
+        r = super().call(api, method, params, version, timeout)
+        r["data"].update(cpu_vendor="INTEL", cpu_family="Celeron", cpu_series="J4125", cpu_cores="4",
+                         cpu_clock_speed=1996)
+        return r
+lines, data = commands.status(_Sys920(), cli.parse_args(["status"]))
+assert data["cpu"] == {"vendor": "INTEL", "family": "Celeron", "series": "J4125", "cores": "4", "clock_mhz": 1996}
+assert data["memory"] == {"installed_mb": 4096, "usable_mb": 3766}, data["memory"]
+assert "CPU          INTEL Celeron J4125, 4 cores, 1996 MHz" in lines, lines
+assert "Memory       4096 MB installed, 3766 MB usable by DSM (memory modules: not reported by the DSM API)" in lines
 # alert fires for an SA-26:19 gap and stays quiet when both advisories are patched
 class _Alert:
     def __init__(self, fw):

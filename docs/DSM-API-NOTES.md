@@ -129,7 +129,8 @@ Error codes (common / `SYNO.API.Auth`):
 
 ## Other quirks
 
-- `SYNO.Core.System.Utilization`: load averages are multiplied by 100 (13 means 0.13).
+- `SYNO.Core.System.Utilization`: load averages are multiplied by 100 (13 means 0.13). `memory` is in KB: `total_real` (what the kernel can use, 3856556 on a 4 GB DS920+), `memory_size` (installed, 4194304), `avail_real` (MemFree, without page cache), `cached`, `buffer`, `real_usage` (% used without cache and buffers), `total_swap`, `avail_swap`, `swap_usage` (%). `nas health` prints available = `avail_real + cached + buffer` (Linux `free -m` "available" is a little lower: not every cached page can be dropped) and swap used = `total_swap - avail_swap`.
+- Memory hardware: `SYNO.Core.System info` has `ram_size` (MB installed) and `cpu_vendor`, `cpu_family`, `cpu_series`, `cpu_cores`, `cpu_clock_speed`; no API reports the memory modules (Info Center shows `ram_size` only; `SYNO.Core.Hardware.MemoryLayout` is the DS216play transcoding memory setting and returns `null` elsewhere). Module details need `dmidecode` as root.
 - File Station search (`SYNO.FileStation.Search start`): a comma-separated pattern list returns 0 hits; start one task per pattern. Only shares the signed-in account can see are searched.
 - `SYNO.Storage.CGI.Smart.Scheduler set`: `id` inside `basic`/`app` must be the string `"-1"` (a number makes DSM answer HTTP 502); the schedule uses the old format `{date_type: 0, week_name: "0", hour: 3, min: 0, ...}`.
 - `SYNO.Core.Storage.Disk deactivate_disk` (needs a `PasswordConfirm` token) answered success and did nothing for a disk outside the system RAID.

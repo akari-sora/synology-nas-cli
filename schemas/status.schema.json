@@ -75,6 +75,26 @@
         "null"
       ]
     },
+    "cpu": {
+      "type": "object",
+      "description": "SYNO.Core.System info cpu_* fields",
+      "properties": {
+        "vendor": {"type": ["string", "null"]},
+        "family": {"type": ["string", "null"]},
+        "series": {"type": ["string", "null"]},
+        "cores": {"type": ["string", "number", "null"]},
+        "clock_mhz": {"type": ["number", "string", "null"]}
+      }
+    },
+    "memory": {
+      "type": "object",
+      "description": "installed RAM (ram_size) and what the kernel can use (Utilization total_real); the DSM API reports no memory modules",
+      "required": ["installed_mb", "usable_mb"],
+      "properties": {
+        "installed_mb": {"type": ["number", "string", "null"]},
+        "usable_mb": {"type": ["integer", "null"]}
+      }
+    },
     "sa_26_13": {"$ref": "#/$defs/verdict"},
     "sa_26_18": {"$ref": "#/$defs/verdict"},
     "sa_26_19": {"$ref": "#/$defs/verdict"},
