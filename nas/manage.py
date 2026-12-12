@@ -77,9 +77,22 @@ def pkg(s, args):
 
     if act == "default-volume":
         if args.pkg_id:
-            vol = args.pkg_id
-            need("SYNO.Core.Package.Setting.Volume",
-                 s.call("SYNO.Core.Package.Setting.Volume", "set", version=1, params={"default_vol": vol}))
+            vol = "/" + args.pkg_id.strip("/")
+            vols = {v["path"]: v for v in _volumes(s) if v["path"]}
+            if vol not in vols:
+                raise NasError(f"{vol} is not a volume (have: {', '.join(sorted(vols)) or 'none'})")
+            r = s.call("SYNO.Core.Package.Setting.Volume", "set", version=1, params={"default_vol": vol})
+            if not r.get("ok") and (r.get("error") or {}).get("code") == 4502:
+                # Package Center's "space not ready" (pkgmgr_space_not_ready). Root (synowebapi) gets the same
+                # answer, so it is the volume's state, not a permission; seen while the volume was
+                # background_optimizing. Storage Manager's status is the clue to print.
+                st = vols[vol]["status"]
+                raise NasError(f"DSM refused {vol} as the default install volume: code 4502, Package Center's "
+                               f"\"space not ready\". Storage Manager reports {vol} as {st}"
+                               + ("; DSM answered 4502 while a volume was background_optimizing: run this again "
+                                  "when `nas storage` shows it normal" if st != "normal" else "")
+                               + f". Installs still work with `nas pkg install ID --volume {vol}`.")
+            need("SYNO.Core.Package.Setting.Volume", r)
         cur = _default_volume(s)
         return [f"default install volume: {cur}" if cur else
                 "default install volume: none set (DSM 4501); set one with `nas pkg default-volume /volumeN`"], \
@@ -103,6 +116,11 @@ def pkg(s, args):
         if pid in _packages(s):
             raise NasError(f"{pid} is already installed")
         vol = args.volume or _default_volume(s)
+        if not vol:  # no default (DSM 4501): the only volume, else ask
+            paths = [v["path"] for v in _volumes(s) if v["path"]]
+            if len(paths) != 1:
+                raise NasError("no default install volume is set: pass --volume /volumeN")
+            vol = paths[0]
         need("SYNO.Core.Package.Installation", s.call("SYNO.Core.Package.Installation", "install", version=1, params={
             "name": pid, "blqinst": True, "volume_path": vol, "is_syno": True, "beta": False,
             "installrunpackage": True}))

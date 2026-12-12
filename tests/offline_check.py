@@ -351,4 +351,40 @@ assert _pd["default_volume"] is None and _pd["packages"][0]["id"] == "Tailscale"
 assert "none set" in _pl[-1] and "4501" in _pl[-1], _pl
 _vl, _vd = _manage.pkg(_PkgSession(), types.SimpleNamespace(action="default-volume", pkg_id=None))
 assert _vd == {"default_volume": None} and "none set" in _vl[0], (_vl, _vd)
+
+
+# default-volume VOL: 4502 ("space not ready", also as root) explained with the volume's state; a good set is read back
+class _DefVolSession:
+    def __init__(self, status, set_code=None):
+        self.status, self.set_code, self.default, self.sent = status, set_code, None, []
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        self.sent.append((api, method, params))
+        if api == "SYNO.Storage.CGI.Storage":
+            return {"ok": True, "data": {"volumes": [{"id": "volume_1", "vol_path": "/volume1", "status": self.status}]}}
+        if (api, method) == ("SYNO.Core.Package.Setting.Volume", "set"):
+            if self.set_code:
+                return {"ok": False, "error": {"code": self.set_code}, "version": 1}
+            self.default = params["default_vol"]
+            return {"ok": True, "data": None}
+        if (api, method) == ("SYNO.Core.Package.Setting.Volume", "get"):
+            return ({"ok": True, "data": {"default_vol": self.default}} if self.default else
+                    {"ok": False, "error": {"code": 4501, "errors": {"volume_status": "unknown"}}, "version": 1})
+        return {"ok": False, "error": {"code": 102}}
+
+
+try:
+    _manage.pkg(_DefVolSession("background_optimizing", 4502),
+                types.SimpleNamespace(action="default-volume", pkg_id="/volume1"))
+    raise AssertionError("4502 accepted")
+except NasError as e:
+    assert "4502" in str(e) and "background_optimizing" in str(e) and "--volume /volume1" in str(e), e
+_dv = _DefVolSession("normal")
+assert _manage.pkg(_dv, types.SimpleNamespace(action="default-volume", pkg_id="volume1"))[1] == {"default_volume": "/volume1"}
+assert ("SYNO.Core.Package.Setting.Volume", "set", {"default_vol": "/volume1"}) in _dv.sent
+try:
+    _manage.pkg(_DefVolSession("normal"), types.SimpleNamespace(action="default-volume", pkg_id="/volume9"))
+    raise AssertionError("unknown volume accepted")
+except NasError as e:
+    assert "not a volume (have: /volume1)" in str(e), e
 print(f"offline checks ok (python {sys.version.split()[0]})")
