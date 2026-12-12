@@ -25,7 +25,7 @@
 | `services` | - | `nas --json services` | no |
 | `logs` | `since` (string), `limit` (int), `top` (int) | `nas --json logs` | no |
 | `alert` | `window` (int), `failed_threshold` (int) | `nas --json alert --no-update` | no |
-| `incident_audit` | `probe` (bool), `scan` (bool), `deep` (bool), `hours` (int), `failed_threshold` (int) | `nas --json incident` | no (`scan` creates temporary File Station search tasks; `deep` a temporary root task and one result file, both deleted) |
+| `incident_audit` | `probe` (bool), `scan` (bool), `deep` (bool), `hours` (int), `failed_threshold` (int) | `nas --json incident` | no (`scan` creates temporary File Station search tasks; `deep` a temporary root task and one private result folder, both deleted) |
 | `incident_fix` | `confirm` (bool), `only` / `skip` (string or string array of fix names), `share` (string array), `ransom_scan`, `i_know_snapshots_may_rotate`, `upgrade`, `rotate_password`, `force_firewall`, `force_admin`, `force` (bool) | `nas --json incident fix --dry-run`; with `confirm: true`, or no `confirm` and `--auto-confirm`: `... --yes` | with `confirm: true`, or no `confirm` on an `--auto-confirm` server |
 | `pkg_list` | - | `nas --json pkg list` | no |
 | `volume_list` | - | `nas --json volume list` | no |
@@ -35,7 +35,7 @@
 | `docker_ps` | - | `nas --json docker ps` | no (no container environment in the result) |
 | `docker_images` | - | `nas --json docker images` | no |
 | `docker_projects` | - | `nas --json docker projects` | no |
-| `docker_project` | `project` (string, required: id or exact name) | `nas --json docker project get PROJECT` | no (create, build, start, stop, delete: `nas docker project ...` on the command line) |
+| `docker_project` | `project` (string, required: id or exact name) | `nas --json docker project get PROJECT` (compose lines that look like secrets replaced by a note; `--show-compose` is left out) | no (create, build, start, stop, delete: `nas docker project ...` on the command line) |
 | `docker_logs` | `container` (string, required), `lines` (int) | `nas --json docker logs CONTAINER --lines N` | no |
 | `fs_ls` | `path` (string; default `/`, the shared folders) | `nas --json fs ls PATH` | no (mkdir, get, put, rm: `nas fs ...` on the command line) |
 | `api_read` | `api` (string, required), `method` (string, required), `params` (object), `version` (int) | `nas --json api API METHOD k=v ...` | no (writes: `nas api ... --allow-write` on the command line) |

@@ -60,7 +60,11 @@
               "string",
               "null"
             ],
-            "description": "first non-empty line of a script task"
+            "description": "first non-empty line of a script task; a note instead when it looks like a secret (unless --show-script)"
+          },
+          "script": {
+            "type": "string",
+            "description": "--show-script: the whole script"
           }
         }
       }

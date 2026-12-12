@@ -6,6 +6,7 @@ and returns lines None (nothing else is printed)."""
 from __future__ import annotations
 
 import os
+import posixpath
 import shutil
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import time
 from .backends import NasError, describe_error
 from .commands import _t, need
 from .errors import InputRequired
+from .ioc import clean
 
 LIST = "SYNO.FileStation.List"
 _ADDITIONAL = ["size", "owner", "time", "perm"]
@@ -51,8 +53,8 @@ def _line(r: dict) -> str:
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["mtime"])) if isinstance(r["mtime"], int) else "-"
     mode = f"{_t(r['posix'])}{'+acl' if r['acl'] else ''}"
     size = "" if r["isdir"] else _t(r["size"])
-    return (f"{'d' if r['isdir'] else '-'} {mode:<7} {_t(r['owner']):<10} {_t(r['group']):<10} {size:>12}  {when}  "
-            f"{_t(r['name'])}{'/' if r['isdir'] else ''}")
+    return (f"{'d' if r['isdir'] else '-'} {mode:<7} {clean(_t(r['owner']), 32):<10} {clean(_t(r['group']), 32):<10} "
+            f"{size:>12}  {when}  {clean(_t(r['name']), 400)}{'/' if r['isdir'] else ''}")
 
 
 def ls(s, path: str) -> tuple:
@@ -113,7 +115,10 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
         if output:
             out = os.path.abspath(os.path.expanduser(output))
             if os.path.isdir(out):
-                out = os.path.join(out, cur.get("name") or os.path.basename(path))
+                name = posixpath.basename(path)  # the requested path, not the name the NAS reports
+                if name in ("", ".", "..") or "/" in name:
+                    raise NasError(f"{path}: no file name to save under in {out}; give -o a file path")
+                out = os.path.join(out, name)
             if not os.path.isdir(os.path.dirname(out)):
                 raise NasError(f"{os.path.dirname(out)}: no such local folder")
             if os.path.lexists(out) and not force:

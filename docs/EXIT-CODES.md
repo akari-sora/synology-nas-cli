@@ -31,7 +31,8 @@ Per command:
 | `root-exec` | the script's own exit code (124: killed at `--timeout`; 128+N: killed by signal N). Before the script ran: 1 failure (no staging folder, a line that looks like a secret without `--force`, chrome backend, the root task wrote no result), 3-7 |
 | `docker project build` / `start` / `stop` | 0 the stream ended with `Exit Code: 0`, 1 any other exit code, none, or failure, 3-7 |
 | `docker project delete`, `fs rm`, `task delete` | 0 deleted, 1 failure (`docker project delete`: the project is running), 3 not confirmed (`--yes`) and no input possible, 4-7 |
-| `net static` / `net dhcp` | 0 plan printed (no `--yes`) or applied with the NAS's own check passing (`result` `ok`), 1 `reverted` (the gateway did not answer: back on DHCP), `no_default_route`, `backup_failed` (nothing changed), the result could not be read, a refused change without `--force`, or failure, 4-7 |
+| `net static` / `net dhcp` | 0 plan printed (no `--yes`) or applied with the NAS's own check passing and DSM reporting what was asked for (`result` `ok`), 1 `reverted` (the check failed: the previous setup is back), `revert_failed`, `mismatch` (DSM reports something else), `unconfirmed` (could not read it back), `backup_failed` (nothing changed), the result could not be read, a refused change without `--force`, or failure, 4-7 |
+| `docker project create` | 0 created, 1 a bind-mount folder was refused (`refused`: a symlink or file in its path; the project is created) or failure, 3-7 |
 | `login` / `logout` / `trust` / `config` | 0, 1, 2, 3-7 |
 | `mcp` | 0 at end of input; tool failures are reported inside the protocol (`isError`, `_meta.exit_code` with the codes above) |
 | every other command | 0, 1, 2, 3-7 |

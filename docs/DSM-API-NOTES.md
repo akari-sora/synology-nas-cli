@@ -41,6 +41,8 @@ Error codes (common / `SYNO.API.Auth`):
 - `SYNO.Core.TaskScheduler run` **version 2** with `tasks=[{"id": N, "real_owner": "root"}]` runs a task now. Version 1 answers success and does not run it. Tasks whose `can_run` is false in `list` still run this way.
 - `SYNO.Core.TaskScheduler delete` v2 `tasks=[{"id": N, "real_owner": "root"}]`.
 - `SYNO.Core.TaskScheduler.Root create` answered 4803 for a task script of about 18.7 KB (a 11 KB Python file carried inline as base64); scripts of 4-5 KB are accepted. `incident rescue` uploads the capture tool to `deploy.stage_dir` with File Station and the root script checks its sha256 instead.
+- `synoacltool -del /proc/self/fd/N` (the folder passed as an open descriptor, `pass_fds`) removes the ACL a new folder inherited from its shared folder; `synoacltool -get` then answers "It's Linux mode" (DSM 7.4.1). `nas` uses it for root-script result folders (`drwx------` owned by the signed-in account, no ACL) and `docker project create --no-acl` folders, so a renamed or swapped path cannot redirect it.
+- `nas` detaches root-exec and `net` scripts from their task (`fork`, `setsid`, stdio on `/dev/null`), so they do not depend on the task or on this computer staying connected; that they survive a deleted task was tested offline only.
 - Shared folders on a Btrfs volume are subvolumes: each has its own `st_dev` (in testing `/volume1` 38 and three shared folders on it 39, 41 and 42), while `/proc/self/mountinfo` shows the same mount source (`/dev/mapper/cachedev_N`) for the volume and its subvolume mounts.
 
 ## Firewall

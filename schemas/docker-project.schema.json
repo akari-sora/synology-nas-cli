@@ -87,7 +87,14 @@
     },
     "content": {
       "type": "string",
-      "description": "the compose file"
+      "description": "the compose file; lines that look like secrets are replaced by a note unless --show-compose"
+    },
+    "redacted_lines": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "line numbers of content replaced by a note (empty with --show-compose)"
     }
   }
 }

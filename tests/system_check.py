@@ -130,13 +130,17 @@ assert data["now"]["ip"] == "192.168.31.157" and lines[-1].startswith("result: o
 assert "before: 192.168.31.157/24 default via 192.168.31.1" in data["output"], data["output"]
 assert s.tasks == {} and "NET_RESULT" not in "\n".join(lines)
 
-# the gateway does not answer: the script returns eth1 to DHCP; exit 1
+# the gateway does not answer: the script restores the static setup from before; exit 1
 os.remove(LOG)
 os.environ["FAKE_PING_RC"] = "1"
 lines, data, rc = net(s, "--yes", *NOOP)
 os.environ.pop("FAKE_PING_RC")
 assert rc == 1 and data["result"] == "reverted", data["output"]
-assert open(LOG).read().splitlines()[-1] == "--dhcp eth1" and "gateway 192.168.31.1 does not answer ping" in data["output"]
+assert data["revert_to"] == {"dhcp": False, "ip": "192.168.31.157", "mask": "255.255.255.0", "gateway": "192.168.31.1",
+                             "dns": "192.168.31.1"}, data["revert_to"]
+assert open(LOG).read().splitlines()[-3:] == ["--manual eth1 192.168.31.157 255.255.255.0", "--set_gateway 192.168.31.1",
+                                              "--set_dns 192.168.31.1"]
+assert "gateway 192.168.31.1 does not answer ping" in data["output"] and "--dhcp" not in open(LOG).read()
 
 # the default route goes elsewhere: reverted too
 os.remove(LOG)
@@ -149,7 +153,8 @@ os.remove(LOG)
 lines, data, rc = net(s, "dhcp", "eth1")
 assert not data["applied"] and data["commands"] == [f"{netset.SYNONET} --dhcp eth1"] and not os.path.exists(LOG)
 lines, data, rc = net(s, "--yes", "dhcp", "eth1")
-assert rc == 0 and data["result"] == "ok" and open(LOG).read().splitlines() == ["--dhcp eth1"], data
+# the NAS's check passed, but this fake's API still reports eth1 static: not ok (L2)
+assert rc == 1 and data["result"] == "mismatch" and open(LOG).read().splitlines() == ["--dhcp eth1"], data
 
 # no backup, no change
 os.remove(LOG)
@@ -164,7 +169,7 @@ real_time = selfmon.time.time
 clock = [real_time()]
 selfmon.time.time = lambda: clock.__setitem__(0, clock[0] + 30) or clock[0]  # each poll: 30 s later
 try:
-    e = raises(NasError, net, s, "--yes", *NOOP, want="returns eth1 to DHCP")
+    e = raises(NasError, net, s, "--yes", *NOOP, want="restores the previous setup")
 finally:
     selfmon.time.time = real_time
 s.fail = 0

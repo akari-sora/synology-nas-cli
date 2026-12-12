@@ -219,6 +219,18 @@ for pid in (202, 303, 404, 808):
 (lines, data, rc), _ = run(yes=True)
 assert rc == 0 and data["candidates"] == [] and signals() == [] and "Nothing to freeze" in lines[-1]
 
+# the scan through the password path (a root task on the File Station fake): PRELUDE makes the private result
+# folder, CONTAIN writes result.json in it, the folder is read and deleted
+from fakenas import FileStationSession  # noqa: E402
+from nas import config, ioc  # noqa: E402
+config.get()["deploy"]["stage_dir"] = "/docker/.nas-cli-deploy"
+fss = FileStationSession(os.path.join(_env.TMP, "contain-fs"))
+d = ioc.run_root_python(fss, contain.CONTAIN, contain.script_config("scan", args(), R, EXTRA), "nas-incident-contain",
+                        "contain script")
+assert d["mode"] == "scan" and d["candidates"] == [] and not d.get("errors"), d
+assert os.listdir(fss.real("/docker/.nas-cli-deploy")) == [] and fss.tasks == {}
+assert [m for p_, m in fss.deleted if "nas-incident-contain-" in p_] == [0o700], fss.deleted
+
 # the CLI parses the subcommand and its flags
 from nas import cli
 a = cli.parse_args(["incident", "contain", "--pid", "12", "--pid", "13", "--stop-sync", "--save-exe", "/root/x", "--yes"])

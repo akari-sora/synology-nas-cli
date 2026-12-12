@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import ipaddress
 import json
 import re
@@ -393,20 +394,77 @@ def collect(s, root: str = "", timeout: float = 600) -> dict:
                            root=root, timeout=timeout)
 
 
+# Prepended to every root script (COLLECTOR, CONTAIN, CAPTURE, ROOT_EXEC, ...). It sets sys.argv to OUT TOKEN CFG,
+# so the marker and the configuration are in no file name and on no command line (the task script, which only
+# administrators can read, holds them compressed). With a result folder (_D) it makes that folder new, opens it
+# without following links, removes the ACL it inherited from the shared folder, makes it mode 700 and owned by the
+# signed-in account (File Station reads it as that account), and works inside it: the script writes OUT =
+# "result.json" relative to that folder, which renaming or swapping names in the staging folder cannot redirect.
+PRELUDE = r'''
+import json as _j, os as _o, subprocess as _sp, sys as _s
+
+
+def _uid(name):
+    import pwd
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        p = _sp.run(["id", "-u", name], stdout=_sp.PIPE, stderr=_sp.DEVNULL)
+        return int(p.stdout) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+
+
+def _private(d, owner):
+    _o.mkdir(d, 0o700)
+    fd = _o.open(d, _o.O_RDONLY | _o.O_DIRECTORY | _o.O_NOFOLLOW)
+    if _o.fstat(fd).st_uid != _o.geteuid() or _o.listdir(fd):
+        raise SystemExit("the result folder is not the one just made")
+    try:
+        _sp.run(["/usr/syno/bin/synoacltool", "-del", "/proc/self/fd/%d" % fd], pass_fds=(fd,),
+                stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+    except OSError:  # not a DSM box (tests)
+        pass
+    _o.fchmod(fd, 0o700)
+    uid = _uid(owner) if owner else None
+    if uid is not None:
+        _o.fchown(fd, uid, -1)
+    _o.fchdir(fd)
+    _o.close(fd)
+
+
+if _D != "-":
+    _private(_D, _OWN)
+_s.argv = [_s.argv[0], "result.json" if _D != "-" else "-", _T, _C]
+del _j, _sp
+'''
+
+
+def root_program(code: str, token: str, cfg_s: str, out_dir: str = "-", owner: str | None = None) -> str:
+    """`code` with PRELUDE in front (see there)."""
+    head = f"_T = {token!r}\n_C = {cfg_s!r}\n_D = {out_dir!r}\n_OWN = {owner!r}\n"
+    return head + PRELUDE + "\n" + code
+
+
 def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "", timeout: float = 600,
                     tolerate_errors: bool = False) -> dict:
     """Run a Python 3.8 script as root once and return the JSON it writes.
 
-    The script gets argv OUT TOKEN CFG and writes {"marker": TOKEN, ...} to OUT ("-" = stdout). With
-    --backend local (or `root` set, for tests) it runs here; with --backend password it runs in a temporary
-    root Task Scheduler task and writes OUT into deploy.stage_dir (O_EXCL|O_NOFOLLOW), which is read back
-    and deleted, as is the task. tolerate_errors: a failed read of OUT (the NAS's network changing) is retried
-    until `timeout` instead of ending the run."""
+    The script gets argv OUT TOKEN CFG (set by PRELUDE) and writes {"marker": TOKEN, ...} to OUT ("-" = stdout).
+    With --backend local (or `root` set, for tests) it runs here, the program on stdin. With --backend password it
+    runs in a temporary root Task Scheduler task and writes OUT into a new private folder <task>-<random id> in
+    deploy.stage_dir (PRELUDE), which is read back and deleted, as is the task. The marker is secret: a result
+    without it is rejected, so whoever can write the staging folder cannot forge one. tolerate_errors: a failed read
+    (the NAS's network changing) is retried until `timeout` instead of ending the run."""
     token = secrets.token_hex(12)
     cfg_s = json.dumps(cfg)
     if s.backend_name == "local" or root:
-        p = subprocess.run([sys.executable if root else "python3", "-I", "-B", "-", "-", token, cfg_s],
-                           input=code.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        try:
+            p = subprocess.run([sys.executable if root else "python3", "-I", "-B", "-"],
+                               input=root_program(code, token, cfg_s).encode(), stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=timeout)
+        except OSError as e:
+            if e.errno == errno.E2BIG:
+                raise NasError(f"{what}: the command line is too long for this system (E2BIG)")
+            raise NasError(f"{what} could not start: {e}")
         if p.returncode != 0:
             raise NasError(f"{what} failed: " + clean(p.stderr.decode("utf-8", "replace")[-400:], 400))
         return _parse(p.stdout.decode("utf-8", "replace"), token, what)
@@ -414,21 +472,26 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
         raise NasError(f"{what}: runs with --backend password (a temporary root task) or --backend local on the NAS")
     from .selfmon import _read_stage_file, _stage, run_root_script
     stage, stage_fs = _stage(s)
-    name = f"{task}-{token}.json"
     s.call("SYNO.FileStation.CreateFolder", "create", version=2, params={
         "folder_path": json.dumps([stage.rsplit("/", 1)[0] or "/"]), "name": json.dumps([stage.rsplit("/", 1)[1]]),
         "force_parent": True})
-    script = task_script(stage_fs, name, token, cfg_s, code)
+    folder = f"{task}-{secrets.token_hex(8)}"  # its own random id: never the marker
+    script = task_script(stage_fs, folder, root_program(code, token, cfg_s, f"{stage_fs}/{folder}",
+                                                        getattr(s.backend, "account", None)))
     got = {}
 
     def done(s_):
         try:
-            body = _read_stage_file(s_, stage, name)
+            body = _read_stage_file(s_, stage, f"{folder}/result.json")
         except NasError:
             if not tolerate_errors:
                 raise
             return False
         if body and body.rstrip().endswith("}"):
+            try:
+                json.loads(body)
+            except ValueError:
+                return False  # still being written
             try:
                 got["data"] = _parse(body, token, what)
             except NasError as e:
@@ -441,7 +504,7 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     finally:
         try:
             s.call("SYNO.FileStation.Delete", "start", version=2,
-                   params={"path": json.dumps([f"{stage}/{name}"]), "recursive": False})
+                   params={"path": json.dumps([f"{stage}/{folder}"]), "recursive": True})
         except NasError:
             if not tolerate_errors:
                 raise
@@ -452,14 +515,16 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     return got["data"]
 
 
-def task_script(stage_fs: str, name: str, token: str, cfg: str, code: str = COLLECTOR) -> str:
-    """Root task: stop on a symlinked staging folder, run the script (zlib + base64 on stdin) once."""
-    blob = base64.b64encode(zlib.compress(code.encode(), 9)).decode()
+def task_script(stage_fs: str, folder: str, program: str) -> str:
+    """Root task: stop on a symlinked staging folder, run `program` (zlib + base64 on stdin) once. The result goes
+    into the new folder `folder` there (PRELUDE)."""
+    blob = base64.b64encode(zlib.compress(program.encode(), 9)).decode()
     lines = "\n".join(blob[i:i + 76] for i in range(0, len(blob), 76))
     return (f"umask 022\nS={shlex.quote(stage_fs)}\n"
             '[ -L "$S" ] && { echo "staging folder is a symlink"; exit 0; }\n'
+            f"# result folder: $S/{folder}\n"
             "python3 -I -B -c 'import base64,sys,zlib; exec(zlib.decompress(base64.b64decode(sys.stdin.read())))' "
-            f"\"$S/{name}\" {shlex.quote(token)} {shlex.quote(cfg)} <<'B64'\n{lines}\nB64\n")
+            f"<<'B64'\n{lines}\nB64\n")
 
 
 def _parse(body: str, token: str, what: str = "deep collector") -> dict:

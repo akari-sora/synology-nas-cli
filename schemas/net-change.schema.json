@@ -8,6 +8,7 @@
     "action",
     "before",
     "after",
+    "revert_to",
     "commands",
     "applied",
     "result",
@@ -90,7 +91,7 @@
         "string",
         "null"
       ],
-      "description": "ok, reverted (the NAS's own check failed: back on DHCP), no_default_route, backup_failed (nothing changed), unknown; null for a plan"
+      "description": "ok (the NAS's own check passed and DSM reports what was asked for), reverted (the check failed; the previous setup is back), revert_failed, mismatch (DSM reports something else), unconfirmed (could not read it back), backup_failed (nothing changed), unknown; null for a plan"
     },
     "output": {
       "type": [
@@ -133,6 +134,33 @@
           ]
         },
         "gateway_iface": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "revert_to": {
+      "type": "object",
+      "description": "what a failed check restores: {dhcp: true} or {dhcp: false, ip, mask, gateway, dns} (the setup before the change)",
+      "properties": {
+        "dhcp": {
+          "type": "boolean"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "mask": {
+          "type": "string"
+        },
+        "gateway": {
           "type": [
             "string",
             "null"

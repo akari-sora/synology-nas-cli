@@ -103,8 +103,8 @@ assert lines[0].endswith("line 3\\x1b[31m") and "\x1b" not in "\n".join(lines), 
 compose = os.path.join(ROOT, "compose.yaml")
 with open(compose, "w") as f:
     f.write(COMPOSE.replace("/volume1/docker/app", s.real("/docker/app")))
-lines, data = run(s, "project", "create", "app", "--share-path", "/docker/app", "--compose", compose)
-assert data["created_share_path"] and data["created_dirs"] == ["/docker/app/data", "/docker/app/conf/sub",
+lines, data, rc = run(s, "project", "create", "app", "--share-path", "/docker/app", "--compose", compose)
+assert rc == 0 and data["refused"] == [] and data["created_share_path"] and data["created_dirs"] == ["/docker/app/data", "/docker/app/conf/sub",
                                                                "/docker/app/long", "/docker/app/abs", "/docker/app/up",
                                                                "/docker/app/html", "/docker/app/logs"], data
 assert all(os.path.isdir(s.real(d)) for d in data["created_dirs"]) and not data["no_acl"]
@@ -121,17 +121,23 @@ with open(s.real("/docker/other/compose.yaml"), "w") as f:
 raises(NasError, run, s, "project", "create", "other", "--share-path", "/docker/other", "--compose", compose,
        want="already has a compose file")
 
-# --no-acl: missing folders made by a root task (mkdir -p, synoacltool -del, chmod 755); existing ones left alone
+# --no-acl: missing folders made by a root task (walked without following links, ACL removed, mode 755); existing
+# ones left exactly as they are; it needs a staging folder for the root script's result
 compose2 = os.path.join(ROOT, "compose2.yaml")
 with open(compose2, "w") as f:
     f.write("services:\n  db:\n    image: postgres\n    volumes:\n      - ./pg:/var/lib/postgresql/data\n"
             "      - ./data:/x\n")
 os.makedirs(s.real("/docker/db/data"))
-lines, data = run(s, "project", "create", "db", "--share-path", "/docker/db", "--compose", compose2, "--no-acl")
+os.chmod(s.real("/docker/db/data"), 0o750)
+raises(NasError, run, s, "project", "create", "db", "--share-path", "/docker/db", "--compose", compose2, "--no-acl",
+       want="--stage-dir")
+lines, data, rc = run(s, "project", "create", "db", "--share-path", "/docker/db", "--compose", compose2, "--no-acl",
+                      "--stage-dir", "/docker/.stage")
 assert data["created_dirs"] == ["/docker/db/pg"] and data["existing_dirs"] == ["/docker/db/data"] and data["no_acl"]
-assert len(s.ran) == 1 and "synoacltool -del" in s.ran[0] and "chmod 755" in s.ran[0] and s.tasks == {}, s.ran
+assert rc == 0 and len(s.ran) == 1 and s.tasks == {} and os.listdir(s.real("/docker/.stage")) == [], s.ran
 assert oct(os.stat(s.real("/docker/db/pg")).st_mode & 0o777) == "0o755"
-assert s.real("/docker/db/data") not in s.ran[0], "existing folders are not touched"
+assert oct(os.stat(s.real("/docker/db/data")).st_mode & 0o777) == "0o750", "existing folders are not touched"
+assert "/docker/db/pg" not in s.ran[0], "the folder list is inside the compressed program, not on a command line"
 
 # build / start / stop: the text stream, its last line `Exit Code: N`, the tail
 pid = data["id"]
