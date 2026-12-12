@@ -705,22 +705,24 @@ class PasswordBackend:
         return n
 
     def http_raw(self, path: str, data: bytes | None = None, headers: dict | None = None,
-                 cookies: dict | None = None, timeout: float = 30) -> tuple[int, dict, str, dict]:
+                 cookies: dict | None = None, timeout: float = 30, progress=None) -> tuple[int, dict, str, dict]:
         """Request a DSM-hosted page with the session cookie (`id=<sid>`).
 
         Returns (status, headers, body, cookies set by the response). A DSM error answer 106/107/119
         (session dropped) is followed by one new login and the same request once more, as in call_many.
+        progress(line) is called with each line of the body as it arrives (text streams); `timeout` is then
+        the longest wait for the next data.
         """
         if not self._sid:
             self.login()
-        out = self._http_raw_once(path, data, headers, cookies, timeout)
+        out = self._http_raw_once(path, data, headers, cookies, timeout, progress)
         code = _dsm_error_code(out[2])
         if code in self.RENEW_CODES and self.session_kind in ("cache", "env", "login"):
             self._renew(code)
-            out = self._http_raw_once(path, data, headers, cookies, timeout)
+            out = self._http_raw_once(path, data, headers, cookies, timeout, progress)
         return out
 
-    def _http_raw_once(self, path, data, headers, cookies, timeout) -> tuple[int, dict, str, dict]:
+    def _http_raw_once(self, path, data, headers, cookies, timeout, progress=None) -> tuple[int, dict, str, dict]:
         origin = self.select_origin()
         req = urllib.request.Request(origin + path, data=data, method="POST" if data is not None else "GET")
         jar = {"id": self._sid, **(cookies or {})}
@@ -741,7 +743,14 @@ class PasswordBackend:
                 raise NasError(f"{path}: no answer within {timeout:.0f}s")
             raise NasError(f"HTTP to {origin} failed: {e.reason}")
         try:
-            body = resp.read().decode("utf-8", "replace")
+            if progress is None:
+                body = resp.read().decode("utf-8", "replace")
+            else:
+                parts = []
+                for raw in iter(resp.readline, b""):
+                    parts.append(raw.decode("utf-8", "replace"))
+                    progress(parts[-1])
+                body = "".join(parts)
         except (TimeoutError, socket.timeout):
             raise NasError(f"{path}: no answer within {timeout:.0f}s")
         set_cookies = {}

@@ -130,4 +130,31 @@ check("incident-fix", incident.fix(FakeSession(FakeNas()), args(action="fix", dr
 applied = incident.fix(FakeSession(FakeNas()), args(action="fix", yes=True, i_know_snapshots_may_rotate=True))[1]
 assert applied["results"] and applied["after"]
 check("incident-fix", applied)
+
+# fs ls and root-exec through the File Station fake
+import tempfile  # noqa: E402
+from fakenas import FileStationSession  # noqa: E402
+from nas import fs, rootexec, selfmon  # noqa: E402
+selfmon.time.sleep = lambda s: None
+fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP))
+fs.fs(fss, cli.parse_args(["fs", "mkdir", "/docker/app/data"]))
+check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls"]))[1])
+check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls", "/docker/app"]))[1])
+_script = os.path.join(_env.TMP, "schema-root-exec.sh")
+with open(_script, "w") as f:
+    f.write("echo hi\nexit 2\n")
+check("root-exec", rootexec.root_exec(fss, cli.parse_args(["root-exec", "--script", _script,
+                                                           "--stage-dir", "/docker/.stage"]))[1])
+
+# docker
+from fakenas import GITLAB_ID, DockerSession  # noqa: E402
+from nas import docker  # noqa: E402
+ds = DockerSession(tempfile.mkdtemp(dir=_env.TMP))
+check("docker-ps", docker.docker(ds, cli.parse_args(["docker", "ps"]))[1])
+check("docker-images", docker.docker(ds, cli.parse_args(["docker", "images"]))[1])
+check("docker-projects", docker.docker(ds, cli.parse_args(["docker", "projects"]))[1])
+check("docker-project", docker.docker(ds, cli.parse_args(["docker", "project", "get", "gitlab"]))[1])
+check("docker-logs", docker.docker(ds, cli.parse_args(["docker", "logs", "gitlab"]))[1])
+ds.streams[("build_stream", GITLAB_ID)] = "x\nExit Code: 0\n"
+check("docker-stream", docker.docker(ds, cli.parse_args(["docker", "project", "build", "gitlab"]))[1])
 print(f"schema checks ok (python {sys.version.split()[0]})")

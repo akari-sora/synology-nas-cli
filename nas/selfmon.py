@@ -172,9 +172,9 @@ def _tasks(s) -> list[dict]:
     return d.get("tasks") or []
 
 
-def _delete_task(s, task_id: int) -> None:
+def _delete_task(s, task_id: int, real_owner: str = "root") -> None:
     need("SYNO.Core.TaskScheduler", s.call("SYNO.Core.TaskScheduler", "delete", version=2,
-                                           params={"tasks": [{"id": task_id, "real_owner": "root"}]}))
+                                           params={"tasks": [{"id": task_id, "real_owner": real_owner}]}))
 
 
 def _create_root_task(s, name: str, script: str, enable: bool, schedule: dict) -> int:

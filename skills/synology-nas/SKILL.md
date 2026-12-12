@@ -1,6 +1,6 @@
 ---
 name: synology-nas
-description: Operate a Synology NAS (DSM 7) from the command line with the `nas` CLI from synology-nas-cli - setup, doctor, status, health, disks, UPS, connection logs, packages, volumes, Tailscale, DSM upgrades, alerts and raw DSM Web API calls. Use for Synology, DSM, NAS status or health, "is my NAS ok", SMART, storage pool, Package Center, QuickConnect, AutoBlock, DSM firewall, DSM API errors 105/106/107/119/400/403/404/407/499, synowebapi, Task Scheduler on DSM.
+description: Operate a Synology NAS (DSM 7) from the command line with the `nas` CLI from synology-nas-cli - setup, doctor, status, health, disks, UPS, connection logs, packages, volumes, Tailscale, Container Manager (docker containers, compose projects), File Station files, one-off root scripts, network interface, time zone/NTP, Task Scheduler, DSM upgrades, alerts and raw DSM Web API calls. Use for Synology, DSM, NAS status or health, "is my NAS ok", SMART, storage pool, Package Center, Container Manager, docker compose on the NAS, File Station, QuickConnect, AutoBlock, DSM firewall, DSM API errors 105/106/107/119/400/403/404/407/499, synowebapi, Task Scheduler on DSM.
 ---
 
 # Synology NAS through `nas`
@@ -47,8 +47,8 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | Write config, sign in once, pin TLS certificate | `nas setup --origin URL --user USER --password-source SOURCE` |
 | Verify config, credentials, TLS, login, DSM build, 2FA, capabilities, clock | `nas doctor` |
 | Backend, origin, credential source, session, account, admin flag, DSM build | `nas whoami` |
-| Model, DSM build, SA-26:13, SA-26:18, SA-26:19, and the overall DSM-patch verdict | `nas status` |
-| Disks, SMART, temperatures, pools, volumes, UPS, CPU, memory | `nas health` |
+| Model, CPU, RAM installed / usable, DSM build, SA-26:13, SA-26:18, SA-26:19, and the overall DSM-patch verdict | `nas status` |
+| Disks, SMART, temperatures, pools, volumes, UPS, CPU, memory (available = free + page cache), swap | `nas health` |
 | Why a pool is degraded / crashed: RAID members present vs designed, missing slots, sataN vs Drive N | `nas storage` |
 | Why the NAS beeps; silence the current beep (alarm settings stay on) | `nas beep`, `nas beep off` |
 | Find the NAS on the LAN; is DSM running or only Synology Web Assistant (migrate / reinstall)? | `nas discover [--subnet CIDR]` |
@@ -62,6 +62,13 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | One-pass monitoring (exit 1 on warning/critical) or webhook push | `nas alert [--no-update] [--push FILE]` |
 | Deploy 10-minute root monitoring task + DSM webhook on the NAS | `nas alert-deploy [--test] [--interval 10] [--webhook-item op://VAULT/ITEM]` |
 | Packages | `nas pkg list\|start ID\|stop ID\|install ID [--volume /volume1]\|uninstall ID [--remove-data]\|default-volume [/volumeN]` |
+| Containers, images, compose projects, container logs (Container Manager) | `nas docker ps`, `nas docker images`, `nas docker projects`, `nas docker logs CONTAINER [--lines N]`, `nas docker project get\|build\|start\|stop ID\|NAME`, `nas docker project delete ID\|NAME --yes` |
+| New compose project (creates the folder and missing bind-mount folders; `--no-acl` for PostgreSQL-style permission checks) | `nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`, then `nas docker project build NAME` |
+| Files on the NAS (File Station paths) | `nas fs ls [PATH]`, `nas fs mkdir PATH`, `nas fs get PATH [-o FILE]`, `nas fs put LOCAL_FILE DEST_DIR`, `nas fs rm PATH --yes` |
+| Run a script once as root (output + exit code back; the script must hold no secrets) | `nas root-exec --script FILE [--timeout S] [--stage-dir /SHARE/.nas-cli-deploy]` |
+| Static IP / DHCP on a LAN interface (plan; `--yes` applies with a check on the NAS that reverts to DHCP) | `nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes]`, `nas net dhcp IFACE [--yes]` |
+| Time zone, NTP, clock | `nas time`, `nas time set [--timezone ZONE] [--ntp SERVER]` |
+| Task Scheduler | `nas task list`, `nas task create-root NAME --script FILE (--daily HH:MM\|--every-min N)`, `nas task run\|enable\|disable NAME\|ID`, `nas task delete NAME\|ID --yes` |
 | Volume atime | `nas volume list`, `nas volume atime volume_1 noatime` |
 | Tailscale package | `nas tailscale status`, `nas tailscale login-url [--force]` |
 | DSM update | `nas upgrade --dry-run`, `nas upgrade` (PreCheck only), `nas upgrade --yes` (installs, reboots), `nas upgrade --install-update --yes` (Update pack for the installed build, header-verified; needs `dsm_unique`), `nas upgrade --wait-only` |
@@ -97,4 +104,7 @@ Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all`
 - On models without immutable snapshots, turning the WORM lock on through the API is accepted and scheduled snapshots then stop silently (`nas incident` reports it as `snapshot_worm:<share>` FAIL).
 - Applying a default-deny firewall profile drops sessions from addresses it does not allow, including your own if you connected through the public address.
 - The connection log keeps about the last 10,000 entries; under brute force that is a few hours.
+- Container Manager (Synology's Docker) refuses a bind mount whose host folder does not exist (`Bind mount failed: '/volume1/docker/x/config' does not exist`); `nas docker project create` makes them first. Folders created in a shared folder inherit its ACL, which PostgreSQL-style permission checks reject: `--no-acl` (or `synoacltool -del DIR; chmod 755 DIR` as root).
+- `SYNO.Core.Package.Setting.Volume set` answered 4502 ("space not ready") on a single-volume NAS whose volume was `background_optimizing`, also as root (not a permission; cause not confirmed); install with `nas pkg install ID --volume /volumeN`.
+- Root scripts (`root-exec`, `task create-root`, `incident --deep`) go through Task Scheduler: every DSM administrator can read their text while the task exists, so they never carry secrets.
 - Further reference: `docs/DSM-API-NOTES.md`, `docs/HARDENING.md`, `docs/TROUBLESHOOTING.md`, `docs/EXIT-CODES.md`.

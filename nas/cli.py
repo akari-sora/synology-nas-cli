@@ -9,7 +9,8 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, discover, incident, manage, onboard, selfmon, storage, upgrade
+from . import (__version__, alert, commands, config, discover, docker, fs, incident, manage, onboard, rootexec,
+               selfmon, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -21,7 +22,8 @@ COMMANDS = {
                        "(DSM not installed / migratable / reset) from other devices; sends no credentials"),
     "whoami": (commands.whoami, "log in and show backend, origin, credential source, account, admin flag, DSM version"),
     "status": (commands.status, "model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19 and overall DSM-patch verdict"),
-    "net": (commands.net, "interfaces, PPPoE, firewall"),
+    "net": (commands.net, "interfaces, PPPoE, firewall | net static IFACE IP/PREFIX --gateway GW --dns DNS | "
+                          "net dhcp IFACE (plan; --yes applies, with a check on the NAS that reverts to DHCP)"),
     "services": (commands.services, "SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock"),
     "inventory": (commands.inventory, "shares, packages (SA-26:14), containers, users, scheduled tasks"),
     "ransom-scan": (commands.ransom_scan, "search all shares for .L0CK3D / read-me3.txt"),
@@ -36,7 +38,15 @@ COMMANDS = {
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
+    "docker": (docker.docker, "Container Manager: ps | images | projects | logs CONTAINER | project get|build|start|"
+                              "stop|delete ID|NAME | project create NAME --share-path P --compose FILE"),
+    "task": (tasks.task, "Task Scheduler: list | create-root NAME --script FILE (--daily HH:MM | --every-min N) | "
+                         "run | enable | disable | delete (--yes) NAME|ID"),
+    "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
+    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
+    "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
+                                      "output, exits with its exit code. The script must hold no secrets"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
     "login": (None, "log in once and cache the DSM session; --save stores the password in the OS keychain"),
@@ -48,6 +58,19 @@ COMMANDS = {
 }
 
 EPILOGS = {
+    "root-exec": """  nas root-exec --script fix-perms.sh [--stage-dir /docker/.nas-cli-deploy]
+  echo 'synoacltool -get /volume1/docker/app/db' | nas root-exec --script -
+
+--backend password: the script is uploaded to the staging folder; a temporary, disabled root Task Scheduler task
+runs it with /bin/sh only if its SHA-256 matches, and is deleted afterwards (needs the account password, from the
+credential chain). stdout and stderr come back together through a result file readable only by the signed-in
+account (mode 600, no ACL), deleted after reading; nas exits with the script's exit code (124: killed at
+--timeout). --backend local (on the NAS as root): runs it directly.
+
+The script text is NOT private: while it runs, every DSM administrator (Control Panel > Task Scheduler, the
+staging folder) and every account that can read the staging folder's shared folder can read it. Never put a
+password, token or key in it; read secrets from a root-only file on the NAS instead. Lines that look like
+secrets (password=..., token=..., PRIVATE-TOKEN, private keys) are refused unless --force.""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -124,6 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--timeout", type=float, default=discover.HTTP_TIMEOUT, help="seconds per HTTP request")
         if name == "exposure":
             sp.add_argument("--probe-timeout", type=float, default=1.5, help="seconds per TCP connect")
+        if name == "net":
+            sp.add_argument("action", nargs="?", choices=["show", "static", "dhcp"], default="show")
+            sp.add_argument("iface", nargs="?", metavar="IFACE", help="static/dhcp: LAN interface, e.g. eth1")
+            sp.add_argument("address", nargs="?", metavar="IP/PREFIX", help="static: e.g. 192.168.1.20/24")
+            sp.add_argument("--gateway", metavar="GW", help="static: default gateway")
+            sp.add_argument("--dns", metavar="DNS", help="static: DNS server")
+            sp.add_argument("--stage-dir", metavar="PATH",
+                            help="static/dhcp: File Station folder for the root script and its result "
+                                 "(default: deploy.stage_dir)")
         if name == "logs":
             sp.add_argument("--since", help="only entries at/after this time: YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
             sp.add_argument("--limit", type=int, default=20000, help="max entries to fetch (newest first)")
@@ -155,6 +187,43 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("mode", nargs="?", choices=["noatime", "relatime"])
         if name == "beep":
             sp.add_argument("action", nargs="?", choices=["status", "off"], default="status")
+        if name == "docker":
+            sp.add_argument("action", choices=["ps", "images", "projects", "project", "logs"])
+            sp.add_argument("ref", nargs="?", metavar="SUB|CONTAINER",
+                            help="logs: container name; project: get, create, build, start, stop or delete")
+            sp.add_argument("name", nargs="?", metavar="ID|NAME", help="project id or exact name (create: the new name)")
+            sp.add_argument("--share-path", metavar="PATH",
+                            help="project create: File Station folder for the project, e.g. /docker/NAME "
+                                 "(created if missing)")
+            sp.add_argument("--compose", metavar="FILE", help="project create: local compose file")
+            sp.add_argument("--no-acl", action="store_true",
+                            help="project create: make missing bind-mount folders as root without ACL (mode 755), "
+                                 "for images that check folder permissions (PostgreSQL)")
+            sp.add_argument("--lines", type=int, metavar="N",
+                            help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
+            sp.add_argument("--timeout", type=int, default=3600,
+                            help="build/start/stop: longest wait for more output, seconds")
+        if name == "task":
+            sp.add_argument("action", choices=["list", "create-root", "run", "enable", "disable", "delete"])
+            sp.add_argument("name", nargs="?", metavar="NAME|ID", help="task name (exact) or id; create-root: the new name")
+            sp.add_argument("--script", metavar="FILE", help="create-root: shell script for the task (- reads stdin); "
+                                                             "every DSM administrator can read it, so no secrets")
+            sp.add_argument("--daily", metavar="HH:MM", help="create-root: run every day at this time (NAS clock)")
+            sp.add_argument("--every-min", type=int, choices=list(tasks.EVERY_MIN), metavar="N",
+                            help="create-root: run every N minutes (" + ", ".join(map(str, tasks.EVERY_MIN)) + ")")
+            sp.add_argument("--disabled", action="store_true", help="create-root: create it disabled")
+        if name == "time":
+            sp.add_argument("action", nargs="?", choices=["show", "set"], default="show")
+            sp.add_argument("--timezone", metavar="ZONE", help="set: Control Panel time zone name, e.g. Taipei")
+            sp.add_argument("--ntp", metavar="SERVER", help="set: NTP server (NTP is turned on), e.g. time.google.com")
+        if name == "fs":
+            sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
+            sp.add_argument("paths", nargs="*", metavar="PATH",
+                            help="File Station paths (/SHARE/dir/file); put: LOCAL_FILE DEST_DIR")
+            sp.add_argument("-o", "--output", metavar="FILE",
+                            help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
+                                 "default: stdout")
+            sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -170,6 +239,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--push", metavar="FILE",
                             help='JSON {"url", "header"} of a webhook: POST only what changed since the last push '
                                  "(push state: <state>-pushed.json)")
+        if name == "root-exec":
+            sp.add_argument("--script", required=True, metavar="FILE", help="shell script for /bin/sh; - reads it from stdin")
+            sp.add_argument("--timeout", type=int, default=300,
+                            help="seconds the script may run; then it is killed (exit 124)")
+            sp.add_argument("--stage-dir", metavar="PATH",
+                            help="File Station folder for the upload and the result (default: deploy.stage_dir), "
+                                 "e.g. /docker/.nas-cli-deploy")
         if name == "alert-deploy":
             sp.add_argument("--interval", type=int, choices=[1, 5, 10, 15, 20, 30],
                             help="minutes between runs on the NAS (default: deploy.interval_min)")
@@ -526,6 +602,6 @@ def main(argv: list[str] | None = None) -> int:
                 pass
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-    else:
+    elif lines is not None:  # None: the command wrote its own output (`fs get` to stdout)
         print(_paint("\n".join(lines)))
     return rc

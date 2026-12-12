@@ -1,7 +1,13 @@
 """A fake DSM for offline tests: a vulnerable DSM 7.1 box whose writes change its state (see FakeNas.st)."""
 import copy
 import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
 import types
+import urllib.parse
 
 from nas import incident
 
@@ -224,3 +230,233 @@ LOAD_INFO_FIELD = {
          "deploy_path": "volume_2"},
     ],
 }
+
+
+class FileStationSession:
+    """A password-backend session whose File Station is a local folder: share NAME is ROOT/NAME (also its
+    real_path). Handles List (list_share, list, getinfo), CreateFolder, Delete (start/status), upload(),
+    backend.download_to(), http_raw() File Station downloads, and root Task Scheduler tasks, whose scripts run here
+    with /bin/sh (python3 replaced by this interpreter) when the task is run. `extra(api, method, p)` answers
+    anything else (None: code 102). `on_upload(real_path)` runs after each upload."""
+
+    backend_name = "password"
+
+    def __init__(self, root, shares=("docker",), extra=None, account=None):
+        import getpass
+        self.root, self.extra, self.on_upload = root, extra, None
+        self.sent, self.tasks, self.ran, self.deleted = [], {}, [], []
+        for share in shares:
+            os.makedirs(os.path.join(root, share), exist_ok=True)
+        self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account=account or getpass.getuser(),
+                                             confirm_password=lambda: "t", download_to=self.download_to)
+
+    def real(self, fs_path):
+        return os.path.join(self.root, fs_path.strip("/"))
+
+    @staticmethod
+    def _list(v):
+        return json.loads(v) if isinstance(v, str) else list(v)
+
+    def _record(self, fs_path):
+        rp = self.real(fs_path)
+        st = os.stat(rp)
+        return {"path": fs_path, "name": fs_path.rsplit("/", 1)[1], "isdir": os.path.isdir(rp),
+                "additional": {"size": st.st_size, "owner": {"user": "ops", "group": "users"},
+                               "time": {"mtime": int(st.st_mtime)},
+                               "perm": {"posix": int(oct(st.st_mode & 0o777)[2:]), "is_acl_mode": False},
+                               "real_path": rp}}
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        p = params or {}
+        self.sent.append((api, method, p))
+        if (api, method) == ("SYNO.FileStation.List", "list_share"):
+            return ok({"shares": [self._record("/" + n) for n in sorted(os.listdir(self.root))]})
+        if (api, method) == ("SYNO.FileStation.List", "getinfo"):
+            return ok({"files": [self._record(x) if os.path.lexists(self.real(x)) else {"code": 408, "path": x}
+                                 for x in self._list(p["path"])]})
+        if (api, method) == ("SYNO.FileStation.List", "list"):
+            folder = p["folder_path"]
+            if not os.path.isdir(self.real(folder)):
+                return err(408)
+            names = sorted(os.listdir(self.real(folder)))[int(p.get("offset", 0)):]
+            return ok({"files": [self._record(folder.rstrip("/") + "/" + n) for n in names], "total": len(names),
+                       "offset": int(p.get("offset", 0))})
+        if (api, method) == ("SYNO.FileStation.CreateFolder", "create"):
+            for parent, name in zip(self._list(p["folder_path"]), self._list(p["name"])):
+                if not os.path.isdir(self.real(parent)) and not p.get("force_parent"):
+                    return err(408)
+                os.makedirs(os.path.join(self.real(parent), name), exist_ok=True)
+            return ok({"folders": []})
+        if (api, method) == ("SYNO.FileStation.Delete", "start"):
+            for x in self._list(p["path"]):
+                rp = self.real(x)
+                self.deleted.append((x, os.stat(rp).st_mode & 0o777 if os.path.lexists(rp) else None))
+                if os.path.isdir(rp) and not os.path.islink(rp):
+                    if not p.get("recursive"):
+                        return err(900)
+                    shutil.rmtree(rp)
+                elif os.path.lexists(rp):
+                    os.remove(rp)
+            return ok({"taskid": "FileStation_del1"})
+        if (api, method) == ("SYNO.FileStation.Delete", "status"):
+            return ok({"finished": True})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "list"):
+            return ok({"tasks": [{"id": i, "name": t["name"], "owner": t.get("owner", "root"),
+                                  "real_owner": t.get("owner", "root"), "enable": t["enable"], "type": "script",
+                                  "next_trigger_time": t.get("next", "2026-12-13 03:30"),
+                                  "action": "Run: " + " ".join(t["script"].split())} for i, t in self.tasks.items()],
+                       "total": len(self.tasks)})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "get"):
+            t = self.tasks.get(p["id"])
+            if t is None or p.get("real_owner") != t.get("owner", "root"):
+                return err(4800)
+            return ok({"id": p["id"], "name": t["name"], "extra": {"script": t["script"]}, "enable": t["enable"]})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "set_enable"):
+            for x in p["status"]:
+                self.tasks[x["id"]]["enable"] = x["enable"]
+            return ok(None)
+        if (api, method) == ("SYNO.Core.TaskScheduler.Root", "create"):
+            tid = 100 + len(self.tasks) + len(self.ran)
+            self.tasks[tid] = {"name": p["name"], "script": json.loads(p["extra"])["script"],
+                               "enable": p["enable"], "schedule": json.loads(p["schedule"])}
+            return ok({"id": tid})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "run"):
+            assert version == 2, "TaskScheduler run needs v2"
+            script = self.tasks[p["tasks"][0]["id"]]["script"]
+            self.ran.append(script)
+            script = script.replace("python3 -I -B -c", shlex.quote(sys.executable) + " -I -B -c")
+            subprocess.run(["/bin/sh", "-c", script], stdin=subprocess.DEVNULL, timeout=120)
+            return ok(None)
+        if (api, method) == ("SYNO.Core.TaskScheduler", "delete"):
+            t = self.tasks.get(p["tasks"][0]["id"])
+            if t is not None and p["tasks"][0]["real_owner"] == t.get("owner", "root"):
+                del self.tasks[p["tasks"][0]["id"]]
+            return ok(None)
+        got = self.extra(api, method, p) if self.extra else None
+        return got if got is not None else err(102)
+
+    def call_many(self, calls):
+        return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
+
+    def upload(self, api, method, version, fields, path, timeout=3600):
+        self.sent.append((api, method, dict(fields)))
+        dest = self.real(fields["path"])
+        if not os.path.isdir(dest):
+            if fields.get("create_parents") != "true":
+                return err(408)
+            os.makedirs(dest)
+        target = os.path.join(dest, os.path.basename(path))
+        if os.path.exists(target) and fields.get("overwrite") != "true":
+            return err(414)
+        shutil.copyfile(path, target)
+        if self.on_upload:
+            self.on_upload(target)
+        return {"ok": True, "data": {}, "version": version}
+
+    def download_to(self, fs_path, local_path, timeout=600):
+        fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with open(self.real(fs_path), "rb") as src, os.fdopen(fd, "wb") as out:
+            data = src.read()
+            out.write(data)
+        return len(data)
+
+    def http_raw(self, path, data=None, headers=None, cookies=None, timeout=30, progress=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        if q.get("api") == ["SYNO.FileStation.Download"]:
+            rp = self.real(json.loads(q["path"][0])[0])
+            if not os.path.isfile(rp):
+                return 200, {}, '{"error":{"code":408},"success":false}', {}
+            with open(rp, encoding="utf-8", errors="replace") as f:
+                return 200, {}, f.read(), {}
+        handler = getattr(self, "raw_handler", None)
+        if handler:
+            out = handler(path, q, timeout)
+            if progress:
+                for line in out[2].splitlines(True):
+                    progress(line)
+            return out
+        return 404, {}, "", {}
+
+
+GITLAB_ID = "d3c5f9ef-88ae-40a6-8f4d-7f86cb68733b"
+
+
+class DockerSession(FileStationSession):
+    """FileStationSession plus Container Manager: answers shaped like the ones a DS920+ (DSM 7.4.1, ContainerManager
+    24.0.2) gave on 2026-12-12; project streams come from self.streams[(method, id)]."""
+
+    def __init__(self, root):
+        super().__init__(root, extra=self.docker)
+        self.projects = {GITLAB_ID: {"id": GITLAB_ID, "name": "gitlab", "status": "RUNNING", "share_path": "/docker/gitlab",
+                                     "path": "/volume1/docker/gitlab", "containerIds": ["238e5e663f60"],
+                                     "content": "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n"}}
+        self.containers = [{"name": "gitlab", "id": "238e5e663f607ca20cd8", "image": "gitlab/gitlab-ce:19.6.3-ce.0",
+                            "status": "running", "up_status": "Up 31 minutes (healthy)",
+                            "Labels": {"com.docker.compose.project": "gitlab"},
+                            "State": {"Status": "running", "Health": {"Status": "healthy"},
+                                      "StartedAt": "2026-12-12T02:55:57Z"}}]
+        self.streams = {}
+        self.raw_handler = self.stream
+        os.makedirs(self.real("/docker/gitlab"), exist_ok=True)
+
+    def docker(self, api, method, p):
+        if (api, method) == ("SYNO.Docker.Container", "list"):
+            return ok({"containers": json.loads(json.dumps(self.containers)), "total": len(self.containers)})
+        if (api, method) == ("SYNO.Docker.Container.Resource", "get"):
+            return ok({"resources": [{"cpu": 9.424999, "memory": 2611621888, "memoryPercent": 66.131851,
+                                      "name": "gitlab"}]})
+        if (api, method) == ("SYNO.Docker.Container", "get"):
+            return ok({"details": {"Config": {"Env": ["GITLAB_ROOT_PASSWORD=SECRET-PW"]}, "HostConfig": {
+                "PortBindings": {"22/tcp": [{"HostIp": "", "HostPort": "2224"}],
+                                 "8929/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8929"}]}}},
+                "profile": {"env_variables": [{"key": "X", "value": "SECRET-PW"}]}})
+        if (api, method) == ("SYNO.Docker.Container", "delete"):
+            self.containers = [c for c in self.containers if c["name"] != p["name"]]
+            return ok(None)
+        if (api, method) == ("SYNO.Docker.Image", "list"):
+            return ok({"images": [{"repository": "gitlab/gitlab-ce", "tags": ["19.6.3-ce.0"], "size": 3702202857,
+                                   "id": "sha256:e800eeee83a353acf5aaa569580fcc", "created": 1796730015,
+                                   "upgradable": False}], "total": 1})
+        if (api, method) == ("SYNO.Docker.Project", "list"):
+            return ok({k: {kk: vv for kk, vv in v.items() if kk != "content"} for k, v in self.projects.items()})
+        if (api, method) == ("SYNO.Docker.Project", "get"):
+            pr = self.projects.get(p["id"])
+            if not pr:
+                return err(2101)
+            return ok(dict(pr, containers=[{"Name": "/gitlab", "State": {"Status": "running"},
+                                            "Config": {"Image": "gitlab/gitlab-ce", "Env": ["P=SECRET-PW"]}}]))
+        if (api, method) == ("SYNO.Docker.Project", "get_share_info"):
+            for name in ("compose.yaml", "docker-compose.yml"):
+                f = os.path.join(self.real(p["path"]), name)
+                if os.path.exists(f):
+                    return ok({"is_docker_compose_yml_exist": True, "content": open(f).read(),
+                               "compose_path": p["path"] + "/" + name})
+            return ok({"is_docker_compose_yml_exist": False})
+        if (api, method) == ("SYNO.Docker.Project", "create"):
+            assert set(p) == {"name", "content", "share_path", "enable_service_portal", "service_portal_name",
+                              "service_portal_port", "service_portal_protocol"}, p
+            assert (p["enable_service_portal"], p["service_portal_name"], p["service_portal_port"],
+                    p["service_portal_protocol"]) == (False, "", 0, ""), p
+            pid = "new-%d" % len(self.projects)
+            self.projects[pid] = {"id": pid, "name": p["name"], "status": "CREATED", "share_path": p["share_path"],
+                                  "path": self.real(p["share_path"]), "containerIds": [], "content": p["content"]}
+            with open(os.path.join(self.real(p["share_path"]), "compose.yaml"), "w") as f:
+                f.write(p["content"])
+            return ok({"id": pid, "name": p["name"]})
+        if (api, method) == ("SYNO.Docker.Project", "delete"):
+            self.projects.pop(p["id"], None)
+            return ok(None)
+        if (api, method) == ("SYNO.Docker.Container.Log", "get"):
+            assert p["sort_dir"] == "DESC" and p["offset"] == 0
+            logs = [{"created": "2026-12-12T03:27:12.%dZ" % i, "stream": "stdout", "text": "line %d\x1b[31m\n" % i}
+                    for i in range(5, 0, -1)][:p["limit"]]
+            return ok({"logs": logs, "total": 13792, "limit": p["limit"], "offset": 0})
+        return None
+
+    def stream(self, path, q, timeout):
+        assert path.startswith("/webapi/entry.cgi?") and q["api"] == ["SYNO.Docker.Project"] and q["version"] == ["1"]
+        pid = json.loads(q["id"][0])
+        body = self.streams.get((q["method"][0], pid))
+        if body is None:
+            return 200, {}, '{"error":{"code":2101},"success":false}', {}
+        return 200, {}, body, {}

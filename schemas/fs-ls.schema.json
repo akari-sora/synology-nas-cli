@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-ls",
+  "title": "nas --json fs ls [PATH]",
+  "type": "object",
+  "required": ["path", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "path": {"type": "string", "description": "File Station path listed; / lists the shared folders"},
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "path", "isdir"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": ["string", "null"]},
+          "path": {"type": ["string", "null"]},
+          "isdir": {"type": "boolean"},
+          "size": {"type": ["integer", "null"], "description": "bytes (folders: what DSM reports)"},
+          "mtime": {"type": ["integer", "null"], "description": "Unix time"},
+          "owner": {"type": ["string", "null"]},
+          "group": {"type": ["string", "null"]},
+          "posix": {"type": ["integer", "null"], "description": "mode as DSM prints it, e.g. 755"},
+          "acl": {"type": ["boolean", "null"], "description": "a Synology ACL decides access (is_acl_mode)"}
+        }
+      }
+    }
+  }
+}

@@ -50,7 +50,17 @@ lines, data, rc = commands.health(Storage(bare, {("SYNO.Core.System.Utilization"
     "cpu": {}, "memory": {"total_real": None, "avail_real": None}}}}), cli.parse_args(["health"]))
 assert data["problems"] == [{"level": "warn", "kind": "volume", "id": "volume_9", "status": "x", "message": "status x"}]
 assert data["memory"]["total_mb"] == 0 and any(line.startswith("Storage      WARN") for line in lines), lines
+assert data["memory"]["avail_mb"] == 0 and data["memory"]["swap_used_mb"] == 0, data["memory"]
 assert rc == 0, "WARN only: exit 0"
+# memory: avail_real is MemFree; page cache and buffers count as available (DS920+ with GitLab, 2026-12-11)
+util = {"cpu": {}, "memory": {"avail_real": 479532, "avail_swap": 3684964, "buffer": 7956, "cached": 570088,
+                              "memory_size": 4194304, "real_usage": 72, "swap_usage": 16, "total_real": 3856556,
+                              "total_swap": 4411308}}
+lines, data, rc = commands.health(Storage(bare, {("SYNO.Core.System.Utilization", "get"): {"ok": True, "data": util}}),
+                                  cli.parse_args(["health"]))
+assert data["memory"] == {"total_mb": 3766, "installed_mb": 4096, "avail_mb": 1031, "free_mb": 468, "cached_mb": 563,
+                          "used_pct": 72, "swap_total_mb": 4307, "swap_used_mb": 709, "swap_used_pct": 16}, data["memory"]
+assert "Memory       72% used, 1031 / 3766 MB available (468 free + 563 cache), swap 709 / 4307 MB (16%)" in lines, lines
 # all normal: no problems, no Storage line
 ok = copy.deepcopy(LOAD_INFO_FIELD)
 for x in ok["storagePools"] + ok["volumes"]:

@@ -97,14 +97,27 @@ def status(s, args):
         "nas_time": d.get("time"),
         "sys_temp_c": d.get("sys_temp"),
         "ram_mb": d.get("ram_size"),
+        "cpu": {"vendor": d.get("cpu_vendor"), "family": d.get("cpu_family"), "series": d.get("cpu_series"),
+                "cores": d.get("cpu_cores"), "clock_mhz": d.get("cpu_clock_speed")},
+        # installed (ram_size) vs what the kernel can use (total_real); DSM's API reports no memory modules
+        "memory": {"installed_mb": d.get("ram_size"), "usable_mb": None},
         "sa_26_13": report["advisories"]["sa_26_13"],
         "sa_26_18": report["advisories"]["sa_26_18"],
         "sa_26_19": report["advisories"]["sa_26_19"],
         "dsm_patch": patch,
         "latest_for_model": latest,
     }
+    ut, _ = part("SYNO.Core.System.Utilization", s.call("SYNO.Core.System.Utilization", "get", version=1))
+    usable = _kb_to_mb(((ut or {}).get("memory") or {}).get("total_real"))
+    data["memory"]["usable_mb"] = usable or None
+    cpu = data["cpu"]
+    cpu_text = " ".join(str(x) for x in (cpu["vendor"], cpu["family"], cpu["series"]) if x) or "-"
     lines = [
         f"Model        {data['model']}  RAM {data['ram_mb']} MB  temp {data['sys_temp_c']}°C",
+        f"CPU          {cpu_text}" + (f", {cpu['cores']} cores" if cpu["cores"] else "")
+        + (f", {cpu['clock_mhz']} MHz" if cpu["clock_mhz"] else ""),
+        f"Memory       {data['ram_mb']} MB installed" + (f", {usable} MB usable by DSM" if usable else "")
+        + " (memory modules: not reported by the DSM API)",
         f"DSM          {fw}  (released {data['firmware_date']})",
         f"Uptime       {data['uptime']}  (NAS clock {data['nas_time']})",
         _advisory_line(data["sa_26_13"]),
@@ -130,6 +143,9 @@ def _net_calls(s):
 
 
 def net(s, args):
+    if getattr(args, "action", None) in ("static", "dhcp"):
+        from .netset import change
+        return change(s, args)
     r_if, r_ppp, r_fw, r_prof, r_net = _net_calls(s)
     ifaces, e_if = part("SYNO.Core.Network.Interface", r_if)
     ppp, e_ppp = part("SYNO.Core.Network.PPPoE", r_ppp)
@@ -582,6 +598,33 @@ def beep_line(b: dict) -> str:
             + ("; nas storage shows which pool and why" if b["storage"] else "") + "; nas beep off silences it")
 
 
+def _kb_to_mb(v) -> int:
+    try:
+        return int(v or 0) // 1024
+    except (TypeError, ValueError):
+        return 0
+
+
+def memory_state(m: dict) -> dict:
+    """SYNO.Core.System.Utilization memory (KB) -> MB. avail_real is MemFree: page cache and buffers are
+    mostly reclaimable, so "available" is free + cached + buffer. It is an upper bound: `cached` includes shared
+    memory (tmpfs, shm) that cannot be dropped, so free -m's MemAvailable is lower (DS920+ with GitLab: 998 MB here,
+    760 MB in free -m, 185 MB shared). real_usage already leaves the cache out."""
+    free, cached = _kb_to_mb(m.get("avail_real")), _kb_to_mb(m.get("cached")) + _kb_to_mb(m.get("buffer"))
+    swap_total = _kb_to_mb(m.get("total_swap"))
+    return {"total_mb": _kb_to_mb(m.get("total_real")), "installed_mb": _kb_to_mb(m.get("memory_size")) or None,
+            "avail_mb": free + cached, "free_mb": free, "cached_mb": cached, "used_pct": m.get("real_usage"),
+            "swap_total_mb": swap_total,
+            "swap_used_mb": max(0, swap_total - _kb_to_mb(m.get("avail_swap"))) if swap_total else 0,
+            "swap_used_pct": m.get("swap_usage")}
+
+
+def memory_line(mm: dict) -> str:
+    return (f"{mm['used_pct']}% used, {mm['avail_mb']} / {mm['total_mb']} MB available "
+            f"({mm['free_mb']} free + {mm['cached_mb']} cache), swap {mm['swap_used_mb']} / {mm['swap_total_mb']} MB "
+            f"({mm['swap_used_pct']}%)")
+
+
 def health(s, args):
     r_st, r_ups, r_util, r_sys, r_beep = s.call_many([
         {"api": "SYNO.Storage.CGI.Storage", "method": "load_info", "version": 1},
@@ -647,14 +690,10 @@ def health(s, args):
         load = [round((c.get(k) or 0) / 100, 2) for k in ("1min_load", "5min_load", "15min_load")]
         data["cpu"] = {"user_pct": c.get("user_load"), "system_pct": c.get("system_load"),
                        "other_pct": c.get("other_load"), "load": load}
-        data["memory"] = {"total_mb": int(m.get("total_real") or 0) // 1024,
-                          "avail_mb": int(m.get("avail_real") or 0) // 1024,
-                          "used_pct": m.get("real_usage"), "swap_used_pct": m.get("swap_usage")}
+        data["memory"] = memory_state(m)
         lines.append(f"CPU          user {c.get('user_load')}%  system {c.get('system_load')}%  "
                      f"load {load[0]} {load[1]} {load[2]}")
-        mm = data["memory"]
-        lines.append(f"Memory       {mm['used_pct']}% used, {mm['avail_mb']} / {mm['total_mb']} MB available, "
-                     f"swap {mm['swap_used_pct']}%")
+        lines.append("Memory       " + memory_line(data["memory"]))
     else:
         lines.append(f"CPU/Memory   (unavailable: {e})")
 

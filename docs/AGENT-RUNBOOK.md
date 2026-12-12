@@ -112,6 +112,25 @@ nas alert-deploy --json --test
 
 Installs `nas alert --push` on the NAS as a root task every 10 minutes and points DSM's notification webhook at the same URL ([ALERTS.md](ALERTS.md)). Ask the human for the webhook URL and header (or a 1Password item holding them via `--webhook-item op://VAULT/ITEM`).
 
+## Operating the NAS: containers, files, root scripts, network, time, tasks
+
+Write commands print what they did and read it back; deletes need `--yes` (exit 3 without it and no input).
+
+| Command | JSON (schema) | Notes |
+|---|---|---|
+| `nas docker ps` | `{"containers": [{name, id, image, state, status, health, project, ports, cpu_pct, mem_mb, mem_pct}]}` ([docker-ps](../schemas/docker-ps.schema.json)) | no container env |
+| `nas docker images` / `projects` | [docker-images](../schemas/docker-images.schema.json) / [docker-projects](../schemas/docker-projects.schema.json) | |
+| `nas docker project get ID\|NAME` | `{id, name, status, share_path, path, containers, content}` ([docker-project](../schemas/docker-project.schema.json)) | exact id or name only; `content` is the compose file |
+| `nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]` | `{id, name, share_path, created_share_path, created_dirs, existing_dirs, skipped, no_acl}` | creates the folder and the compose bind-mount host folders first (Container Manager refuses missing ones); `--no-acl` for images that check folder permissions (PostgreSQL); a folder holding another compose file needs `--force` |
+| `nas docker project build\|start\|stop ID\|NAME [--lines 20] [--timeout 3600]` | `{id, name, action, exit_code, status, tail}` ([docker-stream](../schemas/docker-stream.schema.json)) | exit 0 only when the stream ends with `Exit Code: 0`; a build failure is in `tail` (e.g. `Bind mount failed: ... does not exist`) |
+| `nas docker project delete ID\|NAME --yes` | `{id, name, deleted, removed_containers, failed_containers}` | refused while running (stop first); the folder's files stay |
+| `nas docker logs CONTAINER [--lines 100]` | [docker-logs](../schemas/docker-logs.schema.json) | oldest first |
+| `nas fs ls [PATH]` / `mkdir PATH` / `get PATH -o FILE` / `put LOCAL_FILE DEST_DIR` / `rm PATH --yes` | `fs ls`: [fs-ls](../schemas/fs-ls.schema.json); others `{path, ...}` | File Station paths (`/SHARE/...`); existing files are kept unless `--force`; `get` without `-o` writes the bytes to stdout (not with `--json`) |
+| `nas root-exec --script FILE\|- [--timeout 300] [--stage-dir PATH]` | `{rc, output, truncated, timed_out, backend}` ([root-exec](../schemas/root-exec.schema.json)) | exit code = the script's (124 at `--timeout`); needs `deploy.stage_dir` or `--stage-dir`. The script is readable by every DSM administrator while it runs: never put a secret in it (lines that look like one are refused unless `--force`) |
+| `nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes]` / `nas net dhcp IFACE [--yes]` | `{iface, action, before, after, commands, applied, result, output, now}` ([net-change](../schemas/net-change.schema.json)) | without `--yes` a plan (exit 0). With `--yes` the NAS checks the gateway and default route 20 s after the change and returns to DHCP on its own if they fail (`result` `reverted`, exit 1). Show the plan to the human first; an address outside the current subnet needs `--force` and the human's OK. When the change gives up the address in use, the plan has a `NOTE:` line: the result cannot be read back (exit 1 after the wait), check at the new address |
+| `nas time` / `nas time set [--timezone ZONE] [--ntp SERVER]` | `{timezone, ntp, server, nas_time, offset_s}` ([time](../schemas/time.schema.json)) | zone names as in Control Panel (`Taipei`, `Pacific`); with NTP off only `--ntp` (turns it on) is accepted |
+| `nas task list` / `create-root NAME --script FILE (--daily HH:MM \| --every-min N)` / `run` / `enable` / `disable` / `delete --yes` | `task list`: [task-list](../schemas/task-list.schema.json) | the script stays in the task (every administrator can read it): no secrets; tasks by exact name or id |
+
 ## What the human does, and when
 
 | When | What |

@@ -5,7 +5,7 @@
 | 0 | Success; for `alert` no warning/critical finding; for `incident` no FAIL item; for `incident fix` dry run, nothing to change, or every change applied and verified with no FAIL left | all commands |
 | 1 | Command failed (DSM API error, HTTP failure after login, unreadable file), or the result needs attention: `alert` has a warning/critical finding, `incident` has a FAIL item, `incident fix` had a failed change, a change waiting for an override flag, or a FAIL remains | all commands |
 | 2 | Usage error (unknown option or argument) or invalid config file (`NAS_CONFIG` missing, bad JSON, unknown key, wrong type) | argument parser, config loader |
-| 3 | Input needed: a value or confirmation that was not given and input is off (`--no-input`, `NAS_NO_INPUT=1`, or stdin is not a terminal). `setup` with missing fields (JSON `missing` list), no credential source, `incident fix`, `incident contain` (freeze) or `incident rescue` without `--yes`/`NAS_YES=1`, `incident rescue` without `--capture-dir` (or `--decrypt-from` without `--decrypt-to`), `api` write method without `--allow-write`/`--yes` | `setup`, credentials, `incident fix`, `incident contain`, `incident rescue`, `api`, `login` |
+| 3 | Input needed: a value or confirmation that was not given and input is off (`--no-input`, `NAS_NO_INPUT=1`, or stdin is not a terminal). `setup` with missing fields (JSON `missing` list), no credential source, `incident fix`, `incident contain` (freeze) or `incident rescue` without `--yes`/`NAS_YES=1`, `incident rescue` without `--capture-dir` (or `--decrypt-from` without `--decrypt-to`), `api` write method without `--allow-write`/`--yes`, `fs rm`, `docker project delete` and `task delete` without `--yes` | `setup`, credentials, `incident fix`, `incident contain`, `incident rescue`, `api`, `login`, `fs rm`, `docker project delete`, `task delete` |
 | 4 | DSM rejected the sign-in: 400 wrong account/password, 401 disabled, 402, 403 2-step code needed and none available, 404 2-step code wrong, 406 2-step enforced but not enrolled, 408/409/410 password expired | `password` backend login |
 | 5 | DSM AutoBlock has blocked this address (login error 407) | `password` backend login |
 | 6 | NAS unreachable (no origin accepted a TCP connection) or not ready (login error 498 upgrading, 499 post-upgrade tasks) | `password` backend |
@@ -28,6 +28,10 @@ Per command:
 | `discover` | 0 (also when nothing is found), 1 invalid `--subnet` (or more than 4096 addresses) |
 | `doctor` | 0 no check failed, 1 at least one check failed (JSON `checks[].next_step` says what to do) |
 | `upgrade` | 0 including "already newest" and "PreCheck notes not confirmed" (`--json` field `action`), 1 failure |
+| `root-exec` | the script's own exit code (124: killed at `--timeout`; 128+N: killed by signal N). Before the script ran: 1 failure (no staging folder, a line that looks like a secret without `--force`, chrome backend, the root task wrote no result), 3-7 |
+| `docker project build` / `start` / `stop` | 0 the stream ended with `Exit Code: 0`, 1 any other exit code, none, or failure, 3-7 |
+| `docker project delete`, `fs rm`, `task delete` | 0 deleted, 1 failure (`docker project delete`: the project is running), 3 not confirmed (`--yes`) and no input possible, 4-7 |
+| `net static` / `net dhcp` | 0 plan printed (no `--yes`) or applied with the NAS's own check passing (`result` `ok`), 1 `reverted` (the gateway did not answer: back on DHCP), `no_default_route`, `backup_failed` (nothing changed), the result could not be read, a refused change without `--force`, or failure, 4-7 |
 | `login` / `logout` / `trust` / `config` | 0, 1, 2, 3-7 |
 | `mcp` | 0 at end of input; tool failures are reported inside the protocol (`isError`, `_meta.exit_code` with the codes above) |
 | every other command | 0, 1, 2, 3-7 |

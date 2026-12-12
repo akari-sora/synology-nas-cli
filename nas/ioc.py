@@ -393,13 +393,15 @@ def collect(s, root: str = "", timeout: float = 600) -> dict:
                            root=root, timeout=timeout)
 
 
-def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "", timeout: float = 600) -> dict:
+def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "", timeout: float = 600,
+                    tolerate_errors: bool = False) -> dict:
     """Run a Python 3.8 script as root once and return the JSON it writes.
 
     The script gets argv OUT TOKEN CFG and writes {"marker": TOKEN, ...} to OUT ("-" = stdout). With
     --backend local (or `root` set, for tests) it runs here; with --backend password it runs in a temporary
     root Task Scheduler task and writes OUT into deploy.stage_dir (O_EXCL|O_NOFOLLOW), which is read back
-    and deleted, as is the task."""
+    and deleted, as is the task. tolerate_errors: a failed read of OUT (the NAS's network changing) is retried
+    until `timeout` instead of ending the run."""
     token = secrets.token_hex(12)
     cfg_s = json.dumps(cfg)
     if s.backend_name == "local" or root:
@@ -420,7 +422,12 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     got = {}
 
     def done(s_):
-        body = _read_stage_file(s_, stage, name)
+        try:
+            body = _read_stage_file(s_, stage, name)
+        except NasError:
+            if not tolerate_errors:
+                raise
+            return False
         if body and body.rstrip().endswith("}"):
             try:
                 got["data"] = _parse(body, token, what)
@@ -432,8 +439,12 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     try:
         ok = run_root_script(s, task, script, done=done, timeout=timeout)
     finally:
-        s.call("SYNO.FileStation.Delete", "start", version=2,
-               params={"path": json.dumps([f"{stage}/{name}"]), "recursive": False})
+        try:
+            s.call("SYNO.FileStation.Delete", "start", version=2,
+                   params={"path": json.dumps([f"{stage}/{name}"]), "recursive": False})
+        except NasError:
+            if not tolerate_errors:
+                raise
     if "error" in got:
         raise NasError(got["error"])
     if not ok or "data" not in got:

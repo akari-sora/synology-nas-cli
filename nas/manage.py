@@ -77,9 +77,25 @@ def pkg(s, args):
 
     if act == "default-volume":
         if args.pkg_id:
-            vol = args.pkg_id
-            need("SYNO.Core.Package.Setting.Volume",
-                 s.call("SYNO.Core.Package.Setting.Volume", "set", version=1, params={"default_vol": vol}))
+            vol = "/" + args.pkg_id.strip("/")
+            vols = {v["path"]: v for v in _volumes(s) if v["path"]}
+            if vol not in vols:
+                raise NasError(f"{vol} is not a volume (have: {', '.join(sorted(vols)) or 'none'})")
+            r = s.call("SYNO.Core.Package.Setting.Volume", "set", version=1, params={"default_vol": vol})
+            if not r.get("ok") and (r.get("error") or {}).get("code") == 4502:
+                # Package Center's "space not ready" (pkgmgr_space_not_ready). Root (synowebapi) gets the same
+                # answer, so it is not a permission. Seen on a single-volume DS920+ while the volume was
+                # background_optimizing; the cause is not confirmed (the Settings dialog hides the field when
+                # there is one volume). Storage Manager's status is the clue to print.
+                st = vols[vol]["status"]
+                raise NasError(f"DSM refused {vol} as the default install volume: code 4502, Package Center's "
+                               f"\"space not ready\" (also as root, so not a permission). Storage Manager reports "
+                               f"{vol} as {st}" + ("; try again when `nas storage` shows it normal" if st != "normal"
+                                                  else "")
+                               + (" (with one volume, Package Center may not use a default volume at all)"
+                                  if len(vols) == 1 else "")
+                               + f". Installs still work with `nas pkg install ID --volume {vol}`.")
+            need("SYNO.Core.Package.Setting.Volume", r)
         cur = _default_volume(s)
         return [f"default install volume: {cur}" if cur else
                 "default install volume: none set (DSM 4501); set one with `nas pkg default-volume /volumeN`"], \
@@ -103,6 +119,11 @@ def pkg(s, args):
         if pid in _packages(s):
             raise NasError(f"{pid} is already installed")
         vol = args.volume or _default_volume(s)
+        if not vol:  # no default (DSM 4501): the only volume, else ask
+            paths = [v["path"] for v in _volumes(s) if v["path"]]
+            if len(paths) != 1:
+                raise NasError("no default install volume is set: pass --volume /volumeN")
+            vol = paths[0]
         need("SYNO.Core.Package.Installation", s.call("SYNO.Core.Package.Installation", "install", version=1, params={
             "name": pid, "blqinst": True, "volume_path": vol, "is_syno": True, "beta": False,
             "installrunpackage": True}))
@@ -282,3 +303,53 @@ def tailscale(s, args):
             {"url": url}
 
     raise NasError(f"unknown tailscale action {args.action!r}")
+
+
+# --- time -----------------------------------------------------------------
+
+NTP = "SYNO.Core.Region.NTP"
+
+
+def _time_state(d: dict) -> dict:
+    ts = d.get("timestamp")
+    return {"timezone": d.get("timezone"), "ntp": d.get("enable_ntp") == "ntp", "enable_ntp": d.get("enable_ntp"),
+            "server": d.get("server"), "date_format": d.get("date_format"), "time_format": d.get("time_format"),
+            "nas_time": (d.get("now") or "").strip() or None, "timestamp": ts,
+            "offset_s": round(ts - time.time()) if isinstance(ts, (int, float)) else None}
+
+
+def time_cmd(s, args):
+    """show: Control Panel > Regional Options > Time. set: what its Apply sends (SYNO.Core.Region.NTP set v3, as the UI, with
+    timezone, enable_ntp "ntp", server, date_format, time_format); unchanged fields are sent back as read. With NTP
+    off, only --ntp (which turns it on) is accepted: a manual clock needs fields this command does not send."""
+    cur = _time_state(need(NTP, s.call(NTP, "get", version=3)))
+    data = cur
+    if args.action == "set":
+        if not args.timezone and not args.ntp:
+            raise NasError("usage: nas time set [--timezone ZONE] [--ntp SERVER] (zones: Control Panel names, e.g. "
+                           "Taipei, Pacific, Amsterdam)")
+        if not args.ntp and not cur["ntp"]:
+            raise NasError(f"NTP is off on the NAS ({cur['enable_ntp']}): pass --ntp SERVER to turn it on with the "
+                           "time zone (a manual clock is set in Control Panel > Regional Options > Time)")
+        if args.timezone:
+            zones = [z.get("value") for z in (need(NTP, s.call(NTP, "listzone", version=1)) or {}).get("zonedata") or []]
+            if zones and args.timezone not in zones:
+                near = [z for z in zones if z and args.timezone.lower() in z.lower()]
+                raise NasError(f"unknown time zone {args.timezone!r}" + (f" (did you mean {', '.join(near[:5])}?)"
+                                                                         if near else ""))
+        need(NTP, s.call(NTP, "set", version=3, params={
+            "timezone": args.timezone or cur["timezone"], "enable_ntp": "ntp", "server": args.ntp or cur["server"],
+            "date_format": cur["date_format"] or "Y-m-d", "time_format": cur["time_format"] or "H:i"}))
+        data = _time_state(need(NTP, s.call(NTP, "get", version=3)))
+        data["before"] = {k: cur[k] for k in ("timezone", "enable_ntp", "server")}
+    lines = [f"Time zone    {_t(data['timezone'])}",
+             f"NTP          " + (f"on, server {data['server']}" if data["ntp"] else f"off ({_t(data['enable_ntp'])})"),
+             f"NAS time     {_t(data['nas_time'])}"
+             + (f"  (clock {data['offset_s']:+d} s from this computer)" if data["offset_s"] is not None else "")]
+    if args.action == "set":
+        b = data["before"]
+        lines.insert(0, ("unchanged: " if (b["timezone"], b["server"], b["enable_ntp"]) ==
+                         (data["timezone"], data["server"], data["enable_ntp"]) else "set: ")
+                     + f"time zone {b['timezone']} -> {data['timezone']}, NTP {b['enable_ntp']} {b['server']} -> "
+                       f"{data['enable_ntp']} {data['server']}")
+    return lines, data

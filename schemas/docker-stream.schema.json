@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-stream",
+  "title": "nas --json docker project build|start|stop ID|NAME",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "action",
+    "exit_code",
+    "status",
+    "tail"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "action": {
+      "enum": [
+        "build",
+        "start",
+        "stop"
+      ]
+    },
+    "exit_code": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "from the stream's last line `Exit Code: N`; null when it has none"
+    },
+    "status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tail": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "last --lines lines of the docker compose output"
+    }
+  }
+}

@@ -193,6 +193,21 @@ assert data["sa_26_19"]["status"] == "vulnerable" and data["dsm_patch"]["status"
 text = "\n".join(lines)
 assert "SA-26:13     patched" in text and "SA-26:19     vulnerable" in text
 assert "DSM patch    vulnerable" in text and "DSM patch    patched" not in text
+assert data["memory"] == {"installed_mb": 4096, "usable_mb": None}, data["memory"]  # no Utilization answer
+# status: CPU and installed vs usable RAM (DS920+); DSM's API has no memory-module details, so none are printed
+class _Sys920(_Sys):
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.System.Utilization":
+            return {"ok": True, "data": {"memory": {"total_real": 3856556, "memory_size": 4194304}}}
+        r = super().call(api, method, params, version, timeout)
+        r["data"].update(cpu_vendor="INTEL", cpu_family="Celeron", cpu_series="J4125", cpu_cores="4",
+                         cpu_clock_speed=1996)
+        return r
+lines, data = commands.status(_Sys920(), cli.parse_args(["status"]))
+assert data["cpu"] == {"vendor": "INTEL", "family": "Celeron", "series": "J4125", "cores": "4", "clock_mhz": 1996}
+assert data["memory"] == {"installed_mb": 4096, "usable_mb": 3766}, data["memory"]
+assert "CPU          INTEL Celeron J4125, 4 cores, 1996 MHz" in lines, lines
+assert "Memory       4096 MB installed, 3766 MB usable by DSM (memory modules: not reported by the DSM API)" in lines
 # alert fires for an SA-26:19 gap and stays quiet when both advisories are patched
 class _Alert:
     def __init__(self, fw):
@@ -336,4 +351,57 @@ assert _pd["default_volume"] is None and _pd["packages"][0]["id"] == "Tailscale"
 assert "none set" in _pl[-1] and "4501" in _pl[-1], _pl
 _vl, _vd = _manage.pkg(_PkgSession(), types.SimpleNamespace(action="default-volume", pkg_id=None))
 assert _vd == {"default_volume": None} and "none set" in _vl[0], (_vl, _vd)
+
+
+# default-volume VOL: 4502 ("space not ready", also as root) explained with the volume's state; a good set is read back
+class _DefVolSession:
+    def __init__(self, status, set_code=None):
+        self.status, self.set_code, self.default, self.sent = status, set_code, None, []
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        self.sent.append((api, method, params))
+        if api == "SYNO.Storage.CGI.Storage":
+            return {"ok": True, "data": {"volumes": [{"id": "volume_1", "vol_path": "/volume1", "status": self.status}]}}
+        if (api, method) == ("SYNO.Core.Package.Setting.Volume", "set"):
+            if self.set_code:
+                return {"ok": False, "error": {"code": self.set_code}, "version": 1}
+            self.default = params["default_vol"]
+            return {"ok": True, "data": None}
+        if (api, method) == ("SYNO.Core.Package.Setting.Volume", "get"):
+            return ({"ok": True, "data": {"default_vol": self.default}} if self.default else
+                    {"ok": False, "error": {"code": 4501, "errors": {"volume_status": "unknown"}}, "version": 1})
+        return {"ok": False, "error": {"code": 102}}
+
+
+try:
+    _manage.pkg(_DefVolSession("background_optimizing", 4502),
+                types.SimpleNamespace(action="default-volume", pkg_id="/volume1"))
+    raise AssertionError("4502 accepted")
+except NasError as e:
+    assert "4502" in str(e) and "background_optimizing" in str(e) and "--volume /volume1" in str(e), e
+    assert "with one volume" in str(e) and "not a permission" in str(e), e
+_dv = _DefVolSession("normal")
+assert _manage.pkg(_dv, types.SimpleNamespace(action="default-volume", pkg_id="volume1"))[1] == {"default_volume": "/volume1"}
+assert ("SYNO.Core.Package.Setting.Volume", "set", {"default_vol": "/volume1"}) in _dv.sent
+class _InstallSession(_DefVolSession):
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.Package" and method == "list":
+            return {"ok": True, "data": {"packages": []}}
+        if api == "SYNO.Core.Package.Installation" and method == "install":
+            self.sent.append((api, method, params))
+            return {"ok": False, "error": {"code": 4500}, "version": 1}  # stop here: only the parameters matter
+        return super().call(api, method, params, version, timeout)
+
+
+_is = _InstallSession("normal")
+try:  # no default volume (4501) and one volume: install goes to that volume, not volume_path null
+    _manage.pkg(_is, types.SimpleNamespace(action="install", pkg_id="Git", volume=None, timeout=1))
+except NasError:
+    pass
+assert [p["volume_path"] for a, m, p in _is.sent if m == "install"] == ["/volume1"], _is.sent
+try:
+    _manage.pkg(_DefVolSession("normal"), types.SimpleNamespace(action="default-volume", pkg_id="/volume9"))
+    raise AssertionError("unknown volume accepted")
+except NasError as e:
+    assert "not a volume (have: /volume1)" in str(e), e
 print(f"offline checks ok (python {sys.version.split()[0]})")
