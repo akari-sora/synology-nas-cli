@@ -13,6 +13,7 @@ task names per run; `nas-` reserved.    L10 `--backend local` keeps CFG out of a
 import base64
 import errno
 import io
+import ipaddress
 import json
 import os
 import re
@@ -258,6 +259,27 @@ def net_session():
     return fresh(extra=answers)
 
 
+def following_net_session():
+    """The API reports what the fake synonet set (as DSM would after a real change)."""
+    def answers(api, method, p):
+        if api not in ("SYNO.Core.Network.Interface", "SYNO.Core.Network"):
+            return None
+        calls = synonet_calls()
+        addr, gw = (open(STATE).read().split("\n") + ["", ""])[:2]
+        mode = next((c.split()[0] for c in reversed(calls) if c.split()[0] in ("--manual", "--dhcp")), None)
+        dns = next((c.split()[1] for c in reversed(calls) if c.startswith("--set_dns ")), NETWORK["dns_primary"])
+        if (api, method) == ("SYNO.Core.Network.Interface", "list"):
+            i = dict(IFACES[0], use_dhcp=mode == "--dhcp" or IFACES[0]["use_dhcp"] and mode is None)
+            if addr:
+                n = ipaddress.ip_interface(addr)
+                i.update(ip=str(n.ip), mask=str(n.netmask))
+            return ok([i])
+        if (api, method) == ("SYNO.Core.Network", "get"):
+            return ok(dict(NETWORK, gateway=gw, dns_primary=dns))
+        return None
+    return fresh(extra=answers)
+
+
 def net_run(s, *argv, env=None):
     with open(STATE, "w") as f:
         f.write("192.168.31.157/24\n192.168.31.1\n")
@@ -362,6 +384,17 @@ def m3_previous_values_are_validated_before_they_go_into_the_script():
         assert synonet_calls()[-1] == "--manual eth1 192.168.31.157 255.255.255.0", synonet_calls()  # no '' gateway
     finally:
         IFACES, NETWORK = saved
+
+
+@check
+def l2_a_change_dsm_then_reports_is_ok():
+    lines, data, rc = net_run(following_net_session(), "static", "eth1", "192.168.31.158/24", "--gateway",
+                              "192.168.31.1", "--dns", "192.168.31.2")
+    assert rc == 0 and data["result"] == "ok", (data["result"], data["output"])
+    assert data["now"]["ip"] == "192.168.31.158" and data["now"]["dns"] == "192.168.31.2", data["now"]
+    lines, data, rc = net_run(following_net_session(), "dhcp", "eth1", env={"FAKE_DHCP_ADDR": "192.168.31.50/24",
+                                                                           "FAKE_DHCP_GW": "192.168.31.1"})
+    assert rc == 0 and data["result"] == "ok" and data["now"]["dhcp"], (data["result"], data["now"])
 
 
 @check
