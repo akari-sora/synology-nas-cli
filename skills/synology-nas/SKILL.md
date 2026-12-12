@@ -63,10 +63,10 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | Deploy 10-minute root monitoring task + DSM webhook on the NAS | `nas alert-deploy [--test] [--interval 10] [--webhook-item op://VAULT/ITEM]` |
 | Packages | `nas pkg list\|start ID\|stop ID\|install ID [--volume /volume1]\|uninstall ID [--remove-data]\|default-volume [/volumeN]` |
 | Containers, images, compose projects, container logs (Container Manager) | `nas docker ps`, `nas docker images`, `nas docker projects`, `nas docker logs CONTAINER [--lines N]`, `nas docker project get\|build\|start\|stop ID\|NAME`, `nas docker project delete ID\|NAME --yes` |
-| New compose project (creates the folder and missing bind-mount folders; `--no-acl` for PostgreSQL-style permission checks) | `nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`, then `nas docker project build NAME` |
+| New compose project (creates the folder and missing bind-mount folders; `--no-acl` for PostgreSQL-style permission checks, as root, needs a staging folder) | `nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl] [--stage-dir /SHARE/.nas-cli-deploy]`, then `nas docker project build NAME` |
 | Files on the NAS (File Station paths) | `nas fs ls [PATH]`, `nas fs mkdir PATH`, `nas fs get PATH [-o FILE]`, `nas fs put LOCAL_FILE DEST_DIR`, `nas fs rm PATH --yes` |
 | Run a script once as root (output + exit code back; the script must hold no secrets) | `nas root-exec --script FILE [--timeout S] [--stage-dir /SHARE/.nas-cli-deploy]` |
-| Static IP / DHCP on a LAN interface (plan; `--yes` applies with a check on the NAS that reverts to DHCP) | `nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes]`, `nas net dhcp IFACE [--yes]` |
+| Static IP / DHCP on a LAN interface (plan; `--yes` applies with a check on the NAS that restores the previous setup) | `nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes]`, `nas net dhcp IFACE [--yes]` |
 | Time zone, NTP, clock | `nas time`, `nas time set [--timezone ZONE] [--ntp SERVER]` |
 | Task Scheduler | `nas task list`, `nas task create-root NAME --script FILE (--daily HH:MM\|--every-min N)`, `nas task run\|enable\|disable NAME\|ID`, `nas task delete NAME\|ID --yes` |
 | Volume atime | `nas volume list`, `nas volume atime volume_1 noatime` |
@@ -106,5 +106,5 @@ Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all`
 - The connection log keeps about the last 10,000 entries; under brute force that is a few hours.
 - Container Manager (Synology's Docker) refuses a bind mount whose host folder does not exist (`Bind mount failed: '/volume1/docker/x/config' does not exist`); `nas docker project create` makes them first. Folders created in a shared folder inherit its ACL, which PostgreSQL-style permission checks reject: `--no-acl` (or `synoacltool -del DIR; chmod 755 DIR` as root).
 - `SYNO.Core.Package.Setting.Volume set` answered 4502 ("space not ready") on a single-volume NAS whose volume was `background_optimizing`, also as root (not a permission; cause not confirmed); install with `nas pkg install ID --volume /volumeN`.
-- Root scripts (`root-exec`, `task create-root`, `incident --deep`) go through Task Scheduler: every DSM administrator can read their text while the task exists, so they never carry secrets.
+- Root scripts (`root-exec`, `task create-root`, `incident --deep`) go through Task Scheduler: every DSM administrator can read their text while the task exists, so they never carry secrets (the secret check is a best-effort hint). `docker project get` and `task list` replace lines that look like secrets with a note (`--show-compose`, `--show-script`).
 - Further reference: `docs/DSM-API-NOTES.md`, `docs/HARDENING.md`, `docs/TROUBLESHOOTING.md`, `docs/EXIT-CODES.md`.
