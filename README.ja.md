@@ -193,7 +193,7 @@ nas incident rescue --yes --capture-dir /usbshare1/rescue --decrypt-from /share/
 各ステップは `<workdir>/state.json`（`--workdir`、デフォルトは `~/.local/share/synology-nas-cli/rescue/<time>`）に記録され、同じコマンドを再実行すると中断した箇所から再開します。NAS 上に書き込まれる内容は以下のとおりです:
 
 - ケースフォルダ `--capture-dir/case-<time>-<random>/pid-N`（保持されます。所有者はサインイン中のアカウントです。キャプチャを別の安全な場所に退避した後に削除してください）。キャプチャツールは標準入力（検証済みバイト列）から実行されるため、ケースフォルダ内にツールのコピーは書き込まれません。chown/chmod の走査は `O_NOFOLLOW` で開いたファイルディスクリプタ経由で行われ、シンボリックリンクには触れずにスキップします。DSM 共有フォルダ上でのテストでは、モード 0700 で作成されたフォルダが後から 0755 として表示されました（ファイルは 0400 を維持）。その共有フォルダを誰が読み取れるか確認してください。
-- `--backend password` の場合: アップロードされたツール `deploy.stage_dir/nas-rescue-tool-<random>.py` と結果ファイル `deploy.stage_dir/nas-incident-rescue-<token>.json`（どちらも実行後に削除されます）、および一時的な root タスク `nas-incident-rescue`（実行後に削除されます）。
+- `--backend password` の場合: アップロードされたツール `deploy.stage_dir/nas-rescue-tool-<random>.py` と結果ファイル `deploy.stage_dir/nas-incident-rescue-<random>/result.json`（どちらも実行後に削除されます）、および一時的な root タスク `nas-incident-rescue`（実行後に削除されます）。
 - `contain` ステップ: 一時タスク `nas-incident-contain` とその結果ファイル（削除されます）、および凍結の状態ファイル `incident.contain_state_file`（`/root/.nas-incident-contain.json`、`nas incident contain --release` によって削除されます）。
 
 JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.json)。

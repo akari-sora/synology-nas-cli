@@ -201,7 +201,7 @@ nas incident rescue --yes --capture-dir /usbshare1/rescue --decrypt-from /share/
 각 단계는 `<workdir>/state.json`(`--workdir`, 기본값 `~/.local/share/synology-nas-cli/rescue/<time>`)에 기록되며, 동일한 명령을 다시 실행하면 중단된 지점부터 이어서 진행합니다. NAS에 기록되는 항목은 다음과 같습니다:
 
 - 케이스 폴더 `--capture-dir/case-<time>-<random>/pid-N` (유지됨; 로그인한 계정 소유; 캡처본을 다른 곳에 안전하게 보관한 뒤 삭제하세요). 캡처 도구는 표준 입력(검증된 바이트)에서 실행되므로 케이스 폴더에 도구 사본이 기록되지 않습니다. chown/chmod 탐색은 `O_NOFOLLOW`로 열린 파일 디스크립터를 통해 수행되며 심볼릭 링크는 건드리지 않습니다. DSM 공유 폴더 테스트에서 권한 0700으로 생성된 폴더가 이후 0755로 표시되는 현상이 있었으므로(파일은 0400 유지), 해당 공유 폴더를 누가 읽을 수 있는지 확인하세요.
-- `--backend password` 사용 시: 업로드된 도구 `deploy.stage_dir/nas-rescue-tool-<random>.py`와 결과 파일 `deploy.stage_dir/nas-incident-rescue-<token>.json`(모두 실행 후 삭제됨), 그리고 임시 root 작업 `nas-incident-rescue`(실행 후 삭제됨).
+- `--backend password` 사용 시: 업로드된 도구 `deploy.stage_dir/nas-rescue-tool-<random>.py`와 결과 파일 `deploy.stage_dir/nas-incident-rescue-<random>/result.json`(모두 실행 후 삭제됨), 그리고 임시 root 작업 `nas-incident-rescue`(실행 후 삭제됨).
 - `contain` 단계: 임시 작업 `nas-incident-contain`과 그 결과 파일(삭제됨), 그리고 동결 상태 파일 `incident.contain_state_file`(`nas incident contain --release` 실행 시 제거되는 `/root/.nas-incident-contain.json`).
 
 JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.json).

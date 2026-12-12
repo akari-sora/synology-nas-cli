@@ -193,7 +193,7 @@ nas incident rescue --yes --capture-dir /usbshare1/rescue --decrypt-from /share/
 每个步骤都会记录在 `<workdir>/state.json` 中（`--workdir`，默认为 `~/.local/share/synology-nas-cli/rescue/<time>`）；再次运行相同命令会从上次中断的步骤继续。该流程在 NAS 上写入的内容包括：
 
 - 案件目录 `--capture-dir/case-<time>-<random>/pid-N`（保留；归当前登录的 DSM 账户所有；待转储文件安全备份到别处后即可删除）。转储工具直接从 stdin（经校验的字节流）运行，不会在案件目录中写入工具副本。chown/chmod 遍历使用带有 `O_NOFOLLOW` 打开的文件描述符，不会跟随符号链接。在 DSM 共享文件夹上的实测中，以 0700 权限创建的文件夹之后会显示为 0755（文件则保持 0400）；请留意哪些账户对该共享文件夹有读取权限。
-- 在 `--backend password` 下：上传的工具 `deploy.stage_dir/nas-rescue-tool-<random>.py` 与结果文件 `deploy.stage_dir/nas-incident-rescue-<token>.json`（两者均在运行结束后删除），以及临时 root 任务 `nas-incident-rescue`（同样在运行结束后删除）。
+- 在 `--backend password` 下：上传的工具 `deploy.stage_dir/nas-rescue-tool-<random>.py` 与结果文件 `deploy.stage_dir/nas-incident-rescue-<random>/result.json`（两者均在运行结束后删除），以及临时 root 任务 `nas-incident-rescue`（同样在运行结束后删除）。
 - `contain` 步骤：临时任务 `nas-incident-contain` 及其结果文件（运行后删除），以及冻结状态文件 `incident.contain_state_file`（`/root/.nas-incident-contain.json`，由 `nas incident contain --release` 删除）。
 
 JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.json)。
