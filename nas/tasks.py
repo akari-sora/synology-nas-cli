@@ -11,6 +11,7 @@ import re
 from .backends import NasError
 from .commands import _t, need
 from .errors import InputRequired
+from .ioc import clean
 from .selfmon import _create_root_task, _delete_task, _schedule, _tasks
 
 API = "SYNO.Core.TaskScheduler"
@@ -42,22 +43,36 @@ def _owner(t: dict) -> str:
     return t.get("real_owner") or t.get("owner") or "root"
 
 
-def task_list(s):
+def task_list(s, show: bool = False):
+    from .rootexec import secret_hits
     tasks = _tasks(s)
     gets = s.call_many([{"api": API, "method": "get", "version": 4, "params": {"id": t["id"], "real_owner": _owner(t)}}
                         for t in tasks if t.get("type") == "script"]) if tasks else []
-    scripts = {}
+    scripts, firsts = {}, {}
     for t, g in zip([t for t in tasks if t.get("type") == "script"], gets):
         text = (((g.get("data") or {}).get("extra") or {}).get("script") or "") if g.get("ok") else ""
-        scripts[t["id"]] = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    rows = [{"id": t.get("id"), "name": t.get("name"), "owner": t.get("owner"), "enabled": bool(t.get("enable")),
-             "type": t.get("type"), "next_run": t.get("next_trigger_time") or None,
-             "script_first_line": scripts.get(t.get("id"))} for t in tasks]
+        first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        if secret_hits(first) and not show:
+            first = "[redacted: it looks like it holds a secret; --show-script shows it]"
+        scripts[t["id"]], firsts[t["id"]] = text, first
+    rows = []
+    for t in tasks:
+        row = {"id": t.get("id"), "name": t.get("name"), "owner": t.get("owner"), "enabled": bool(t.get("enable")),
+               "type": t.get("type"), "next_run": t.get("next_trigger_time") or None,
+               "script_first_line": firsts.get(t.get("id"))}
+        if show and t.get("id") in scripts:
+            row["script"] = scripts[t["id"]]
+        rows.append(row)
     lines = [f"{'ID':>4}  {'NAME':<24} {'OWNER':<8} {'STATE':<8} {'NEXT RUN':<16}  SCRIPT (first line)"]
     for r in rows:
         first = r["script_first_line"] if r["script_first_line"] is not None else f"({_t(r['type'])})"
-        lines.append(f"{_t(r['id']):>4}  {_t(r['name']):<24} {_t(r['owner']):<8} "
-                     f"{'enabled' if r['enabled'] else 'disabled':<8} {_t(r['next_run']):<16}  {first[:70]}")
+        lines.append(f"{_t(r['id']):>4}  {clean(_t(r['name']), 64):<24} {clean(_t(r['owner']), 32):<8} "
+                     f"{'enabled' if r['enabled'] else 'disabled':<8} {clean(_t(r['next_run']), 32):<16}  "
+                     f"{clean(first, 70)}")
+    for r in rows:
+        if "script" in r:
+            lines += [f"--- task {r['id']} {clean(_t(r['name']), 64)} ---"] + [clean(l, 2000) for l in
+                                                                              r["script"].rstrip("\n").split("\n")]
     if not rows:
         lines.append("(no scheduled tasks)")
     return lines, {"tasks": rows}
@@ -69,6 +84,9 @@ def create_root(s, args):
         raise NasError("creating a root task needs --backend password (DSM asks for the account password)")
     if not args.name:
         raise NasError("usage: nas task create-root NAME --script FILE (--daily HH:MM | --every-min N)")
+    if args.name.lower().startswith("nas-"):
+        raise NasError(f"task names starting with nas- are reserved for the temporary tasks nas makes and deletes: "
+                       f"pick another name than {args.name!r}")
     if bool(args.daily) == bool(args.every_min):
         raise NasError("give one schedule: --daily HH:MM or --every-min N")
     if not args.script:
@@ -95,14 +113,14 @@ def create_root(s, args):
 def task(s, args):
     act = args.action
     if act == "list":
-        return task_list(s)
+        return task_list(s, bool(getattr(args, "show_script", False)))
     if act == "create-root":
         return create_root(s, args)
     if not args.name:
         raise NasError(f"usage: nas task {act} NAME|ID")
     t = _find(s, args.name)
     ref = {"id": t["id"], "real_owner": _owner(t)}
-    label = f"{t.get('name')} (id {t['id']})"
+    label = f"{clean(t.get('name'), 64)} (id {t['id']})"
     if act == "run":
         need(API, s.call(API, "run", version=2, params={"tasks": [ref]}))
         return [f"started task {label}"], {"id": t["id"], "name": t.get("name"), "started": True}

@@ -70,7 +70,8 @@ account (mode 600, no ACL), deleted after reading; nas exits with the script's e
 The script text is NOT private: while it runs, every DSM administrator (Control Panel > Task Scheduler, the
 staging folder) and every account that can read the staging folder's shared folder can read it. Never put a
 password, token or key in it; read secrets from a root-only file on the NAS instead. Lines that look like
-secrets (password=..., token=..., PRIVATE-TOKEN, private keys) are refused unless --force.""",
+secrets (password=..., --password X, token=..., PRIVATE-TOKEN, curl -u user:pass, https://user:pass@host,
+mysql -pX, sshpass -p X, private keys) are refused unless --force: a best-effort hint, not a guarantee.""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -199,6 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--no-acl", action="store_true",
                             help="project create: make missing bind-mount folders as root without ACL (mode 755), "
                                  "for images that check folder permissions (PostgreSQL)")
+            sp.add_argument("--stage-dir", metavar="PATH",
+                            help="project create --no-acl: File Station folder for the root script's result "
+                                 "(default: deploy.stage_dir)")
+            sp.add_argument("--show-compose", action="store_true",
+                            help="project get: print lines that look like secrets too (redacted by default)")
             sp.add_argument("--lines", type=int, metavar="N",
                             help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
             sp.add_argument("--timeout", type=int, default=3600,
@@ -212,6 +218,9 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--every-min", type=int, choices=list(tasks.EVERY_MIN), metavar="N",
                             help="create-root: run every N minutes (" + ", ".join(map(str, tasks.EVERY_MIN)) + ")")
             sp.add_argument("--disabled", action="store_true", help="create-root: create it disabled")
+            sp.add_argument("--show-script", action="store_true",
+                            help="list: print every script in full, lines that look like secrets included "
+                                 "(redacted by default)")
         if name == "time":
             sp.add_argument("action", nargs="?", choices=["show", "set"], default="show")
             sp.add_argument("--timezone", metavar="ZONE", help="set: Control Panel time zone name, e.g. Taipei")

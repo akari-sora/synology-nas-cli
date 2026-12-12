@@ -18,6 +18,7 @@ import sys
 import time
 import urllib.parse
 
+from . import config
 from .backends import NasError, describe_error
 from .commands import _t, need, part
 from .errors import InputRequired
@@ -68,8 +69,8 @@ def ps(s, args):
     rows.sort(key=lambda r: r["name"] or "")
     lines = [f"{'NAME':<24} {'IMAGE':<32} {'STATUS':<26} {'CPU%':>5} {'MEM MB':>7}  PORTS"]
     for r in rows:
-        lines.append(f"{_t(r['name']):<24} {_t(r['image']):<32} {_t(r['status']):<26} "
-                     f"{_t(r['cpu_pct']):>5} {_t(r['mem_mb']):>7}  {', '.join(r['ports']) or '-'}")
+        lines.append(f"{clean(_t(r['name']), 64):<24} {clean(_t(r['image']), 120):<32} {clean(_t(r['status']), 80):<26} "
+                     f"{_t(r['cpu_pct']):>5} {_t(r['mem_mb']):>7}  {clean(', '.join(r['ports']), 400) or '-'}")
     if not rows:
         lines.append("(no containers)")
     return lines, {"containers": rows}
@@ -83,7 +84,7 @@ def images(s, args):
     lines = [f"{'IMAGE':<48} {'ID':<19} {'SIZE MB':>8}  CREATED"]
     for r in rows:
         when = time.strftime("%Y-%m-%d", time.localtime(r["created"])) if isinstance(r["created"], int) else "-"
-        name = f"{r['repository']}:{','.join(r['tags']) or '<none>'}"
+        name = clean(f"{r['repository']}:{','.join(r['tags']) or '<none>'}", 200)
         lines.append(f"{name:<48} {r['id']:<19} {r['size_mb']:>8}  {when}"
                      + ("  (newer image available)" if r["upgradable"] else ""))
     if not rows:
@@ -115,26 +116,31 @@ def projects(s, args):
     rows = _project_rows(s)
     lines = [f"{'NAME':<20} {'STATUS':<10} {'CONTAINERS':>10}  {'SHARE PATH':<28} ID"]
     for r in rows:
-        lines.append(f"{_t(r['name']):<20} {_t(r['status']):<10} {r['containers']:>10}  {_t(r['share_path']):<28} "
-                     f"{r['id']}")
+        lines.append(f"{clean(_t(r['name']), 64):<20} {clean(_t(r['status']), 32):<10} {r['containers']:>10}  "
+                     f"{clean(_t(r['share_path']), 200):<28} {clean(r['id'], 64)}")
     if not rows:
         lines.append("(no projects)")
     return lines, {"projects": rows}
 
 
-def project_get(s, ref: str):
+def project_get(s, ref: str, show: bool = False):
+    from .rootexec import redact
     p = _find_project(s, ref)
     d = need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}
     cts = [{"name": (c.get("Name") or "").lstrip("/"), "state": (c.get("State") or {}).get("Status"),
             "image": (c.get("Config") or {}).get("Image")} for c in d.get("containers") or []]
     data = {k: d.get(k) for k in ("id", "name", "status", "share_path", "path", "created_at", "updated_at",
                                   "enable_service_portal")}
-    data.update(containers=cts, content=d.get("content") or "")
-    lines = [f"Project      {data['name']}  ({data['id']})",
-             f"Status       {data['status']}",
-             f"Folder       {data['share_path']}  ({data['path']})",
-             "Containers   " + (", ".join(f"{c['name']} {c['state']} ({c['image']})" for c in cts) or "none"),
-             "--- compose file ---"] + data["content"].rstrip("\n").split("\n")
+    content, hidden = (d.get("content") or "", []) if show else redact(d.get("content") or "", "--show-compose")
+    data.update(containers=cts, content=content, redacted_lines=hidden)
+    lines = [f"Project      {clean(_t(data['name']), 64)}  ({clean(_t(data['id']), 64)})",
+             f"Status       {clean(_t(data['status']), 32)}",
+             f"Folder       {clean(_t(data['share_path']), 200)}  ({clean(_t(data['path']), 200)})",
+             "Containers   " + (", ".join(clean(f"{c['name']} {c['state']} ({c['image']})", 200) for c in cts)
+                                or "none"),
+             "--- compose file" + (f" (lines {', '.join(map(str, hidden))} redacted; --show-compose shows them)"
+                                   if hidden else "") + " ---"] \
+        + [clean(l, 2000) for l in data["content"].rstrip("\n").split("\n")]
     return lines, data
 
 
@@ -243,42 +249,104 @@ def plan_binds(sources: list, project_real: str, share_path: str) -> tuple:
     return want, skipped
 
 
-def _make_dirs(s, dirs: list, no_acl: bool) -> None:
-    """Create File Station folders: as the account (File Station, inheriting the share's ACL), or with no_acl as
-    root: mkdir -p, synoacltool -del (no ACL: plain Unix mode applies, as PostgreSQL-style permission checks
-    expect), chmod 755."""
+# Root side of `project create --no-acl` (run by ioc.run_root_python). Each folder is walked from the shared folder's
+# root one component at a time with dir_fd and O_NOFOLLOW|O_DIRECTORY: a symlink (or a file) anywhere below the
+# share root refuses that folder, so nothing is created, chmodded or stripped of its ACL outside it. Only folders
+# this run makes (mkdir with dir_fd, then opened without following links and checked to be root's) get the ACL
+# removed and mode 755; folders that already existed are left exactly as they are.
+MKDIRS = r'''
+import errno, json, os, subprocess, sys
+OUT, TOKEN, CFG = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+res = {"marker": TOKEN, "created": [], "existing": [], "refused": [], "errors": []}
+FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def strip_acl_755(fd):
+    try:
+        subprocess.run(["/usr/syno/bin/synoacltool", "-del", "/proc/self/fd/%d" % fd], pass_fds=(fd,),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:  # not a DSM box (tests)
+        pass
+    os.fchmod(fd, 0o755)
+
+
+def make(base, rel):
+    """Open `rel` below the share root fd, making missing parts; True when the last part was made here."""
+    fd, made = os.dup(base), False
+    try:
+        for comp in rel.split("/"):
+            if comp in ("", ".", ".."):
+                raise ValueError("not a plain relative path")
+            try:
+                nfd, made = os.open(comp, FLAGS, dir_fd=fd), False
+            except FileNotFoundError:
+                os.mkdir(comp, 0o755, dir_fd=fd)
+                nfd, made = os.open(comp, FLAGS, dir_fd=fd), True
+                if os.fstat(nfd).st_uid != os.geteuid():
+                    os.close(nfd)
+                    raise ValueError("the new folder was replaced while it was made")
+                strip_acl_755(nfd)
+            os.close(fd)
+            fd = nfd
+        return made
+    finally:
+        os.close(fd)
+
+
+try:
+    root = os.open(CFG["share_root"], os.O_RDONLY | os.O_DIRECTORY)
+    for rel in CFG["dirs"]:
+        try:
+            res["created" if make(root, rel) else "existing"].append(rel)
+        except OSError as e:
+            if e.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
+                res["refused"].append({"path": rel, "reason": "a symlink or a file is in the path (links are not "
+                                                              "followed)"})
+            else:
+                res["refused"].append({"path": rel, "reason": "%s" % (e.strerror or e)})
+        except ValueError as e:
+            res["refused"].append({"path": rel, "reason": str(e)})
+except Exception as e:
+    res["errors"].append("%s: %s" % (type(e).__name__, e))
+data = json.dumps(res)
+if OUT == "-":
+    sys.stdout.write(data)
+else:
+    fd = os.open(OUT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    os.write(fd, data.encode())
+    os.close(fd)
+'''
+
+
+def _make_dirs(s, dirs: list, no_acl: bool, share_root: str = "") -> dict:
+    """Create bind-mount folders [(File Station path, real path)]: {"created", "existing", "refused"} as File
+    Station paths. Without no_acl through File Station as the account (inheriting the share's ACL; the account's
+    own permissions apply). With no_acl as root through MKDIRS, below `share_root` (the share's real path)."""
     from .fs import info
     if not no_acl:
-        for fsp, _ in dirs:
+        have = info(s, [f for f, _ in dirs]) if dirs else {}
+        missing = [f for f, _ in dirs if have.get(f) is None]
+        for fsp in missing:
             parent, name = fsp.rsplit("/", 1)
             need("SYNO.FileStation.CreateFolder", s.call("SYNO.FileStation.CreateFolder", "create", version=2, params={
                 "folder_path": [parent], "name": [name], "force_parent": True}))
-        return
-    import shlex
-    script = "".join(f"mkdir -p {shlex.quote(rp)} && {{ /usr/syno/bin/synoacltool -del {shlex.quote(rp)} >/dev/null "
-                     f"2>&1; chmod 755 {shlex.quote(rp)}; }}\n" for _, rp in dirs)
-    if s.backend_name == "local":
-        import subprocess
-        p = subprocess.run(["/bin/sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
-        if p.returncode:
-            raise NasError("creating the folders failed: " + clean(p.stdout.decode("utf-8", "replace"), 400))
-        return
-    from .selfmon import run_root_script
-
-    def done(s_):
-        got = info(s_, [f for f, _ in dirs])
-        return all(v is not None and v.get("isdir") and not ((v.get("additional") or {}).get("perm") or {})
-                   .get("is_acl_mode") for v in got.values())
-
-    if not run_root_script(s, "nas-docker-mkdir", script, done=done, timeout=60):
-        raise NasError("the root task did not create the folders without ACL within 60 s: "
-                       + ", ".join(f for f, _ in dirs))
+        return {"created": missing, "existing": [f for f, _ in dirs if f not in missing], "refused": []}
+    from .ioc import run_root_python
+    rel = {rp[len(share_root) + 1:]: fsp for fsp, rp in dirs}
+    d = run_root_python(s, MKDIRS, {"share_root": share_root, "dirs": list(rel)}, f"nas-docker-mkdir-"
+                        f"{__import__('secrets').token_hex(4)}", "folder script", timeout=120)
+    if d.get("errors"):
+        raise NasError("creating the folders as root failed: " + clean("; ".join(d["errors"]), 400))
+    return {"created": [rel[r] for r in d.get("created", [])], "existing": [rel[r] for r in d.get("existing", [])],
+            "refused": [{"path": rel.get(x["path"], x["path"]), "reason": x["reason"]} for x in d.get("refused", [])]}
 
 
 def project_create(s, args):
     from .fs import fs_path, info
     from .selfmon import share_real_path
     name = args.ref
+    if getattr(args, "stage_dir", None):
+        config.get()["deploy"]["stage_dir"] = args.stage_dir  # this run only (--no-acl runs a root script)
     if not args.share_path or not args.compose:
         raise NasError("usage: nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
     share_path = fs_path(args.share_path)
@@ -308,30 +376,36 @@ def project_create(s, args):
                            "with other content; creating the project replaces it: --force to do that")
     real = share_real_path(s, share_path)
     want, skipped = plan_binds(bind_sources(content), real, share_path)
-    have = info(s, [f for f, _ in want]) if want else {}
-    missing = [(f, rp) for f, rp in want if have.get(f) is None]
-    if missing:
-        _make_dirs(s, missing, args.no_acl)
+    made = {"created": [], "existing": [], "refused": []}
+    if want and args.no_acl and s.backend_name == "password" and not config.get()["deploy"]["stage_dir"]:
+        raise NasError("--no-acl makes the folders with a root script, which needs a staging folder: --stage-dir "
+                       "/SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir PATH); nothing was created")
+    if want:
+        share_root = share_real_path(s, "/" + share_path.split("/")[1])
+        made = _make_dirs(s, want, args.no_acl, share_root)
     r = need(PRJ, s.call(PRJ, "create", version=1, params={
         "name": name, "content": content, "share_path": share_path, "enable_service_portal": False,
         "service_portal_name": "", "service_portal_port": 0, "service_portal_protocol": ""})) or {}
     pid = r.get("id")
     lines.insert(0, f"created project {name} ({pid}) in {share_path}")
-    if missing:
+    if made["created"]:
         lines.append("created bind-mount folders" + (" (no ACL, mode 755, owner root)" if args.no_acl else "")
-                     + ": " + ", ".join(f for f, _ in missing))
-    exist = [f for f, rp in want if (f, rp) not in missing]
-    if exist:
-        lines.append("bind-mount folders already there: " + ", ".join(exist))
+                     + ": " + ", ".join(made["created"]))
+    if made["existing"]:
+        lines.append("bind-mount folders already there (left as they are): " + ", ".join(made["existing"]))
+    for x in made["refused"]:
+        lines.append(f"WARNING: not created: {x['path']}: {x['reason']}; the container will not start until it is "
+                     "a real folder")
     for src, why in skipped:
         lines.append(f"not created: {src}: {why}")
     lines.append("Container Manager refuses to start a container whose bind-mount host folder does not exist"
                  + (" (folders made through File Station inherit the shared folder's ACL, which permission checks "
-                    "such as PostgreSQL's reject: --no-acl makes them without ACL)" if missing and not args.no_acl
-                    else "") + f". Next: nas docker project build {name}")
+                    "such as PostgreSQL's reject: --no-acl makes them without ACL)" if made["created"] and not
+                    args.no_acl else "") + f". Next: nas docker project build {name}")
     return lines, {"id": pid, "name": name, "share_path": share_path, "created_share_path": created_share,
-                   "created_dirs": [f for f, _ in missing], "existing_dirs": exist, "no_acl": bool(args.no_acl),
-                   "skipped": [{"source": a, "reason": b} for a, b in skipped]}
+                   "created_dirs": made["created"], "existing_dirs": made["existing"], "refused": made["refused"],
+                   "no_acl": bool(args.no_acl), "skipped": [{"source": a, "reason": b} for a, b in skipped]}, \
+        (1 if made["refused"] else 0)
 
 
 def project_stream(s, args, method: str):
@@ -341,7 +415,7 @@ def project_stream(s, args, method: str):
 
     def show(line):
         if not line.lstrip().startswith('{"error"'):
-            sys.stderr.write(line)
+            sys.stderr.write(clean(line.rstrip("\r\n"), 2000) + "\n")
             sys.stderr.flush()
 
     st, _, body, _ = s.http_raw("/webapi/entry.cgi?" + q, timeout=args.timeout, progress=show if live else None)
@@ -427,7 +501,7 @@ def docker(s, args):
         raise NasError("usage: nas docker project {get|build|start|stop|delete} ID|NAME | "
                        "project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
     if sub == "get":
-        return project_get(s, args.ref)
+        return project_get(s, args.ref, bool(getattr(args, "show_compose", False)))
     if sub == "create":
         return project_create(s, args)
     if sub == "delete":
