@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:root-exec",
+  "title": "nas --json root-exec --script FILE",
+  "type": "object",
+  "required": ["rc", "output", "truncated", "timed_out", "backend"],
+  "additionalProperties": false,
+  "properties": {
+    "rc": {"type": "integer", "description": "the script's exit code (also nas's exit code); 124 = killed at --timeout; 128+N = killed by signal N"},
+    "output": {"type": "string", "description": "stdout and stderr together, in order"},
+    "truncated": {"type": "boolean", "description": "true: only the last 1 MiB of output"},
+    "timed_out": {"type": "boolean"},
+    "backend": {"enum": ["password", "local"]}
+  }
+}

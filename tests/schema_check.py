@@ -130,4 +130,19 @@ check("incident-fix", incident.fix(FakeSession(FakeNas()), args(action="fix", dr
 applied = incident.fix(FakeSession(FakeNas()), args(action="fix", yes=True, i_know_snapshots_may_rotate=True))[1]
 assert applied["results"] and applied["after"]
 check("incident-fix", applied)
+
+# fs ls and root-exec through the File Station fake
+import tempfile  # noqa: E402
+from fakenas import FileStationSession  # noqa: E402
+from nas import fs, rootexec, selfmon  # noqa: E402
+selfmon.time.sleep = lambda s: None
+fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP))
+fs.fs(fss, cli.parse_args(["fs", "mkdir", "/docker/app/data"]))
+check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls"]))[1])
+check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls", "/docker/app"]))[1])
+_script = os.path.join(_env.TMP, "schema-root-exec.sh")
+with open(_script, "w") as f:
+    f.write("echo hi\nexit 2\n")
+check("root-exec", rootexec.root_exec(fss, cli.parse_args(["root-exec", "--script", _script,
+                                                           "--stage-dir", "/docker/.stage"]))[1])
 print(f"schema checks ok (python {sys.version.split()[0]})")

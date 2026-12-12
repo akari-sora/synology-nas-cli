@@ -9,7 +9,8 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, discover, fs, incident, manage, onboard, selfmon, storage, upgrade
+from . import (__version__, alert, commands, config, discover, fs, incident, manage, onboard, rootexec, selfmon,
+               storage, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -38,6 +39,8 @@ COMMANDS = {
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
+    "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
+                                      "output, exits with its exit code. The script must hold no secrets"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
     "login": (None, "log in once and cache the DSM session; --save stores the password in the OS keychain"),
@@ -49,6 +52,19 @@ COMMANDS = {
 }
 
 EPILOGS = {
+    "root-exec": """  nas root-exec --script fix-perms.sh [--stage-dir /docker/.nas-cli-deploy]
+  echo 'synoacltool -get /volume1/docker/app/db' | nas root-exec --script -
+
+--backend password: the script is uploaded to the staging folder; a temporary, disabled root Task Scheduler task
+runs it with /bin/sh only if its SHA-256 matches, and is deleted afterwards (needs the account password, from the
+credential chain). stdout and stderr come back together through a result file readable only by the signed-in
+account (mode 600, no ACL), deleted after reading; nas exits with the script's exit code (124: killed at
+--timeout). --backend local (on the NAS as root): runs it directly.
+
+The script text is NOT private: while it runs, every DSM administrator (Control Panel > Task Scheduler, the
+staging folder) and every account that can read the staging folder's shared folder can read it. Never put a
+password, token or key in it; read secrets from a root-only file on the NAS instead. Lines that look like
+secrets (password=..., token=..., PRIVATE-TOKEN, private keys) are refused unless --force.""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -179,6 +195,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--push", metavar="FILE",
                             help='JSON {"url", "header"} of a webhook: POST only what changed since the last push '
                                  "(push state: <state>-pushed.json)")
+        if name == "root-exec":
+            sp.add_argument("--script", required=True, metavar="FILE", help="shell script for /bin/sh; - reads it from stdin")
+            sp.add_argument("--timeout", type=int, default=300,
+                            help="seconds the script may run; then it is killed (exit 124)")
+            sp.add_argument("--stage-dir", metavar="PATH",
+                            help="File Station folder for the upload and the result (default: deploy.stage_dir), "
+                                 "e.g. /docker/.nas-cli-deploy")
         if name == "alert-deploy":
             sp.add_argument("--interval", type=int, choices=[1, 5, 10, 15, 20, 30],
                             help="minutes between runs on the NAS (default: deploy.interval_min)")
