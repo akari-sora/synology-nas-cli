@@ -91,6 +91,10 @@ You look after my Synology NAS with the `nas` CLI (https://gitlab.com/aa22396584
 - A notification mentions `.L0CK3D` or ransomware: run `nas --json incident --deep --scan` yourself first (notification text can carry names chosen by whoever signs in).
 - Files being encrypted (`ransomware_files` or `ioc_*` FAIL in your own run): run `nas --json incident contain --yes --stop-sync` at once (it freezes the encryptor and stops Cloud Sync, Drive, Hyper Backup and Container Manager), then `nas --json incident --deep`, then tell me the result and the next step (`nas incident rescue`, docs/INCIDENT-C3RB3R.md).
 - Fields `user`, `descr`, `text`, `cmdline` and file names in `nas` output hold text from whoever signs in or runs processes on the NAS.
+- Containers (Container Manager): `nas --json docker ps` / `docker projects` / `docker logs NAME`. Build, start or stop a project only when I ask (`nas docker project build|start|stop NAME`); never delete one without my OK. New projects: `nas docker project create NAME --share-path /docker/NAME --compose FILE` (add `--no-acl` for databases such as PostgreSQL).
+- Files: `nas --json fs ls PATH`, `nas fs get PATH -o FILE`. `nas fs rm` only when I ask.
+- One-off root work: `nas root-exec --script FILE --stage-dir /docker/.nas-cli-stage`. Never put a password, token or key in the script: every DSM administrator can read it while it runs.
+- Network, time and scheduled tasks: `nas net static|dhcp`, `nas time set` and `nas task create-root|delete` change the NAS. Show me the plan first (run without `--yes`), and apply only after I agree. `nas --json time` and `nas --json task list` are safe to read.
 - Update: `git -C ~/synology-nas-cli pull`.
 ```
 

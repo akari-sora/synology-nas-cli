@@ -32,3 +32,4 @@
 - [docs/DSM-API-NOTES.md](docs/DSM-API-NOTES.md): DSM 7 Web API quirks (SynoToken query param, JSON double encoding, `synowebapi`, TaskScheduler v2, WORM trap, firewall profiles)
 - [CLAUDE.md](CLAUDE.md): codebase architecture and conventions (`AGENTS.md` is a symlink to `CLAUDE.md`)
 - [config.example.json](config.example.json): example configuration file written by `nas config init`
+- [docs/releases/](docs/releases/): release notes per version (1.4.0, 1.5.0)
