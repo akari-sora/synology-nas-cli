@@ -144,23 +144,26 @@ def _read_script(src: str) -> bytes:
         raise NasError(f"--script {src}: {e.strerror}")
 
 
-def root_exec(s, args):
+def check_secrets(text: str, force: bool, where_visible: str) -> None:
+    """Refuse a script with lines that look like literal secrets unless `force` (then warn on stderr)."""
+    hits = secret_hits(text)
+    if not hits:
+        return
+    where = "; ".join(f"line {n}: {what}" for n, what in hits[:5])
+    if not force:
+        raise NasError(f"the script looks like it holds a secret ({where}). {where_visible}: pass the secret "
+                       "another way (a root-only file on the NAS), or --force if it is not one")
+    print(f"nas: WARNING: using a script that looks like it holds a secret ({where}) because of --force",
+          file=sys.stderr)
+
+
+def run_as_root(s, body: bytes, timeout: int, task: str = TASK, tolerate_errors: bool = False) -> dict:
+    """Run a /bin/sh script once as root (see the module docstring): {"rc", "output", "truncated", "timed_out",
+    "backend"}. tolerate_errors: keep polling for the result through connection errors (network changes)."""
     if s.backend_name not in ("password", "local"):
-        raise NasError("root-exec runs with --backend password (a temporary root Task Scheduler task) or "
-                       "--backend local (on the NAS as root)")
-    body = _read_script(args.script)
-    if not body.strip():
-        raise NasError("the script is empty")
-    hits = secret_hits(body.decode("utf-8", "replace"))
-    if hits:
-        where = "; ".join(f"line {n}: {what}" for n, what in hits[:5])
-        if not args.force:
-            raise NasError(f"the script looks like it holds a secret ({where}). While it runs, every DSM "
-                           "administrator (and every account that can read the staging folder) can read it: pass "
-                           "the secret another way (a root-only file on the NAS), or --force if it is not one")
-        print(f"nas: WARNING: running a script that looks like it holds a secret ({where}) because of --force",
-              file=sys.stderr)
-    cfg = {"timeout": args.timeout, "max_output": MAX_OUTPUT}
+        raise NasError("running a script as root needs --backend password (a temporary root Task Scheduler task) "
+                       "or --backend local (on the NAS as root)")
+    cfg = {"timeout": timeout, "max_output": MAX_OUTPUT}
     staged = None
     if s.backend_name == "local":
         if hasattr(os, "geteuid") and os.geteuid() != 0:
@@ -168,16 +171,16 @@ def root_exec(s, args):
         cfg["script_b64"] = base64.b64encode(body).decode()
     else:
         from .rescue import _stage_file
-        if args.stage_dir:
-            config.get()["deploy"]["stage_dir"] = args.stage_dir  # this run only
         if not config.get()["deploy"]["stage_dir"]:
-            raise NasError("root-exec needs a staging folder in a shared folder the account can write: "
-                           "--stage-dir /SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir PATH)")
-        staged, cfg["script_path"] = _stage_file(s, f"{TASK}-{secrets.token_hex(6)}.sh", body)
+            raise NasError("running a script as root needs a staging folder in a shared folder the account can "
+                           "write: --stage-dir /SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir "
+                           "PATH)")
+        staged, cfg["script_path"] = _stage_file(s, f"{task}-{secrets.token_hex(6)}.sh", body)
         cfg["script_sha256"] = hashlib.sha256(body).hexdigest()
         cfg["owner"] = getattr(s.backend, "account", None)
     try:
-        d = run_root_python(s, ROOT_EXEC, cfg, TASK, "root-exec script", timeout=args.timeout + 120)
+        d = run_root_python(s, ROOT_EXEC, cfg, task, "root script", timeout=timeout + 120,
+                            tolerate_errors=tolerate_errors)
     finally:
         if staged:
             try:
@@ -185,9 +188,23 @@ def root_exec(s, args):
             except NasError as e:
                 print(f"nas: WARNING: could not delete the uploaded script {staged}: {e}", file=sys.stderr)
     if d.get("error") or not isinstance(d.get("rc"), int):
-        raise NasError(f"root-exec: {d.get('error') or 'no exit code in the result'}")
-    data = {"rc": d["rc"], "output": d.get("output") or "", "truncated": bool(d.get("truncated")),
+        raise NasError(f"root script: {d.get('error') or 'no exit code in the result'}")
+    return {"rc": d["rc"], "output": d.get("output") or "", "truncated": bool(d.get("truncated")),
             "timed_out": bool(d.get("timed_out")), "backend": s.backend_name}
+
+
+def root_exec(s, args):
+    if s.backend_name not in ("password", "local"):
+        raise NasError("root-exec runs with --backend password (a temporary root Task Scheduler task) or "
+                       "--backend local (on the NAS as root)")
+    body = _read_script(args.script)
+    if not body.strip():
+        raise NasError("the script is empty")
+    check_secrets(body.decode("utf-8", "replace"), args.force, "While it runs, every DSM administrator (and every "
+                  "account that can read the staging folder) can read it")
+    if args.stage_dir:
+        config.get()["deploy"]["stage_dir"] = args.stage_dir  # this run only
+    data = run_as_root(s, body, args.timeout)
     notes = ([f"timed out after {args.timeout} s, killed"] if data["timed_out"] else []) + \
         (["output truncated to the last 1 MiB"] if data["truncated"] else [])
     if data["rc"] != 0 or notes:
