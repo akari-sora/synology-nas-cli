@@ -332,7 +332,10 @@ def _make_dirs(s, dirs: list, no_acl: bool, share_root: str = "") -> dict:
                 "folder_path": [parent], "name": [name], "force_parent": True}))
         return {"created": missing, "existing": [f for f, _ in dirs if f not in missing], "refused": []}
     from .ioc import run_root_python
-    rel = {rp[len(share_root) + 1:]: fsp for fsp, rp in dirs}
+    outside = [fsp for fsp, rp in dirs if not share_root or not rp.startswith(share_root.rstrip("/") + "/")]
+    if outside:
+        raise NasError(f"not inside the shared folder {share_root or '?'}: {', '.join(outside)}; nothing was created")
+    rel = {rp[len(share_root.rstrip("/")) + 1:]: fsp for fsp, rp in dirs}
     d = run_root_python(s, MKDIRS, {"share_root": share_root, "dirs": list(rel)}, f"nas-docker-mkdir-"
                         f"{__import__('secrets').token_hex(4)}", "folder script", timeout=120)
     if d.get("errors"):
@@ -355,6 +358,9 @@ def project_create(s, args):
             content = f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise NasError(f"--compose {args.compose}: {getattr(e, 'strerror', None) or e}")
+    if args.no_acl and s.backend_name == "password" and not config.get()["deploy"]["stage_dir"]:
+        raise NasError("--no-acl makes the folders with a root script, which needs a staging folder: --stage-dir "
+                       "/SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir PATH); nothing was created")
     if any(r["name"] == name for r in _project_rows(s)):
         raise NasError(f"a project named {name!r} exists (nas docker projects)")
     lines, created_share = [], False
@@ -377,9 +383,6 @@ def project_create(s, args):
     real = share_real_path(s, share_path)
     want, skipped = plan_binds(bind_sources(content), real, share_path)
     made = {"created": [], "existing": [], "refused": []}
-    if want and args.no_acl and s.backend_name == "password" and not config.get()["deploy"]["stage_dir"]:
-        raise NasError("--no-acl makes the folders with a root script, which needs a staging folder: --stage-dir "
-                       "/SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir PATH); nothing was created")
     if want:
         share_root = share_real_path(s, "/" + share_path.split("/")[1])
         made = _make_dirs(s, want, args.no_acl, share_root)
