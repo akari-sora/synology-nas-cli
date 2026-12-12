@@ -35,7 +35,7 @@
 | `docker_ps` | - | `nas --json docker ps` | no (no container environment in the result) |
 | `docker_images` | - | `nas --json docker images` | no |
 | `docker_projects` | - | `nas --json docker projects` | no |
-| `docker_project` | `project` (string, required: id or exact name) | `nas --json docker project get PROJECT` | no (create, build, start, stop, delete: `nas docker project ...` on the command line) |
+| `docker_project` | `project` (string, required: id or exact name) | `nas --json docker project get PROJECT` (compose lines that look like secrets replaced by a note; `--show-compose` is left out) | no (create, build, start, stop, delete: `nas docker project ...` on the command line) |
 | `docker_logs` | `container` (string, required), `lines` (int) | `nas --json docker logs CONTAINER --lines N` | no |
 | `fs_ls` | `path` (string; default `/`, the shared folders) | `nas --json fs ls PATH` | no (mkdir, get, put, rm: `nas fs ...` on the command line) |
 | `api_read` | `api` (string, required), `method` (string, required), `params` (object), `version` (int) | `nas --json api API METHOD k=v ...` | no (writes: `nas api ... --allow-write` on the command line) |

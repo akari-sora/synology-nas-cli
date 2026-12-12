@@ -163,8 +163,9 @@ TOOLS = {
                       READ, lambda a: ["docker", "images"]),
     "docker_projects": ("Container Manager projects (docker compose): name, id, status, folder, container count.",
                         _obj(), READ, lambda a: ["docker", "projects"]),
-    "docker_project": ("One Container Manager project: status, folder, its containers and its compose file. Building, "
-                       "starting, stopping and deleting are `nas docker project ...` on the command line.",
+    "docker_project": ("One Container Manager project: status, folder, its containers and its compose file (lines that "
+                       "look like secrets replaced by a note). Building, starting, stopping and deleting are "
+                       "`nas docker project ...` on the command line.",
                        _obj({"project": {"type": "string", "description": "project id or exact name"}}, ["project"]),
                        READ, lambda a: ["docker", "project", "get", a["project"]]),
     "docker_logs": ("The last lines a container printed, oldest first.",
