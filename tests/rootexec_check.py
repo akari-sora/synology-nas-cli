@@ -3,6 +3,7 @@ Scheduler task really runs here (fakenas.FileStationSession): output and exit co
 timeout, a script changed after the upload, cleanup of task, upload and result; --backend local."""
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -56,8 +57,8 @@ assert data == {"rc": 3, "output": "marker-out\nmarker-err\n", "truncated": Fals
 assert s.tasks == {} and len(s.ran) == 1 and stage_files(s) == [], (s.tasks, stage_files(s))
 task = s.ran[0]
 assert "marker-" not in task and '[ -L "$S" ]' in task, "the script itself is not in the task"
-result = [(p, mode) for p, mode in s.deleted if p.endswith(".json")]
-assert result and result[0][1] == 0o600, s.deleted  # the result file was private when it was read back
+result = [(p, mode) for p, mode in s.deleted if re.search(r"/nas-root-exec-[0-9a-f]{8}-[0-9a-f]{16}$", p)]
+assert result and result[0][1] == 0o700, s.deleted  # the private result folder, deleted after reading
 uploaded = [f for api, m, f in s.sent if api == "SYNO.FileStation.Upload"]
 assert uploaded and uploaded[0]["path"] == "/docker/.nas-cli-deploy", uploaded
 assert any(p.endswith(".sh") for p, _ in s.deleted), "the uploaded script is deleted"
@@ -83,14 +84,15 @@ assert run(s, "--script", script("export PASSWORD=hunter22\necho hi\n"), "--forc
 s2 = FileStationSession(os.path.join(ROOT, "nas2"))
 
 
-def tamper(path):
-    with open(path, "a") as f:
-        f.write("touch %s\n" % os.path.join(ROOT, "pwned"))
+def tamper(path):  # same size, other content: only the hash tells
+    size = os.path.getsize(path)
+    with open(path, "w") as f:
+        f.write(("touch %s\n" % os.path.join(ROOT, "pwned")).ljust(size - 1) + "\n")
 
 
 s2.on_upload = tamper
 try:
-    run(s2, "--script", script("echo fine\n"))
+    run(s2, "--script", script("echo fine" + " " * 400 + "\n"))
     raise AssertionError("a changed script ran")
 except NasError as x:
     assert "sha256 mismatch" in str(x), x

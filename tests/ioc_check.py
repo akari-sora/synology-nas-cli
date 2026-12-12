@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import types
+import zlib
 
 import _env
 
@@ -179,17 +180,22 @@ class DeepSession(FakeSession):
             return ok({"shares": [{"name": "files", "additional": {"real_path": "/volume1/files"}}]})
         if (api, method) == ("SYNO.Core.TaskScheduler", "run"):
             script = self.nas.st["tasks"][p["tasks"][0]["id"]]["script"]
-            m = re.search(r'"\$S/(nas-incident-deep-[0-9a-f]+\.json)" (\S+)', script)
-            assert m and "/volume1/files/.nas-cli-deploy" in script and '[ -L "$S" ]' in script, script[:300]
-            assert len(script) < 9000, len(script)
-            self.files[m.group(1)] = json.dumps(dict(canned, marker=m.group(2) if self.marker_ok else "other"))
+            blob = re.search(r"<<'B64'\n(.*?)\nB64", script, re.S).group(1).replace("\n", "")
+            prog = zlib.decompress(base64.b64decode(blob)).decode()
+            token = re.search(r"^_T = '([0-9a-f]{24})'$", prog, re.M).group(1)
+            folder = re.search(r"^_D = '/volume1/files/\.nas-cli-deploy/(nas-incident-deep-[0-9a-f]{16})'$", prog,
+                               re.M).group(1)
+            assert '[ -L "$S" ]' in script and token not in script and token not in folder, script[:300]
+            assert len(script) < 9000, len(script)  # DSM refuses long task scripts (4803)
+            self.files[folder] = json.dumps(dict(canned, marker=token if self.marker_ok else "other"))
         if (api, method) == ("SYNO.FileStation.Delete", "start"):
+            assert p["recursive"] is True
             self.files.pop(json.loads(p["path"])[0].rsplit("/", 1)[1], None)
         return super().call(api, method, params, version, timeout)
 
     def http_raw(self, path, **kw):
-        name = re.search(r"nas-incident-deep-[0-9a-f]+\.json", __import__("urllib.parse").parse.unquote(path))
-        body = self.files.get(name.group(0)) if name else None
+        name = re.search(r"(nas-incident-deep-[0-9a-f]{16})/result\.json", __import__("urllib.parse").parse.unquote(path))
+        body = self.files.get(name.group(1)) if name else None
         return (200, {}, body, {}) if body else (404, {}, '{"error":{"code":408}}', {})
 
 
@@ -211,4 +217,14 @@ lines, data, rc = incident.audit(DeepSession(FakeNas()), args(deep=True))
 st = {i["id"]: i["status"] for i in data["items"]}
 assert all(st[i] == "PASS" for i in ioc.DEEP_IDS), st
 assert data["deep"]["version"] == 1
+
+# the real collector through the password path: PRELUDE makes the private result folder, the collector writes
+# result.json in it (0644 inside a 0700 folder owned by the account), the folder is read and deleted
+from fakenas import FileStationSession  # noqa: E402
+_env.use_config({"deploy": {"stage_dir": "/docker/.nas-cli-deploy"}, "incident": IOC})
+fss = FileStationSession(os.path.join(_env.TMP, "deep-fs"))
+d = ioc.run_root_python(fss, ioc.COLLECTOR, ioc.collector_config(R), "nas-incident-deep", "deep collector")
+assert d["version"] == 1 and isinstance(d.get("processes"), list), sorted(d)
+assert os.listdir(fss.real("/docker/.nas-cli-deploy")) == [] and fss.tasks == {}
+assert [m for p_, m in fss.deleted if "nas-incident-deep-" in p_] == [0o700], fss.deleted
 print(f"ioc checks ok (python {sys.version.split()[0]})")
