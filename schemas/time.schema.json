@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:time",
+  "title": "nas --json time [set ...]",
+  "type": "object",
+  "required": [
+    "timezone",
+    "ntp",
+    "server",
+    "nas_time",
+    "offset_s"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "timezone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ntp": {
+      "type": "boolean"
+    },
+    "enable_ntp": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "server": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "date_format": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "time_format": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "nas_time": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "offset_s": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "NAS clock minus this computer's, seconds"
+    },
+    "before": {
+      "type": "object",
+      "description": "time set: the values before"
+    }
+  }
+}

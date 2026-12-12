@@ -109,7 +109,7 @@ tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
 assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health", "storage", "beep_status", "net",
                       "services",
                       "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
-                      "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls",
+                      "time", "task_list", "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls",
                       "api_read"}, set(tools)
 for x in tools.values():
     low = x["description"].lower()

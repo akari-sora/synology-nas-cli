@@ -300,3 +300,49 @@ def tailscale(s, args):
             {"url": url}
 
     raise NasError(f"unknown tailscale action {args.action!r}")
+
+
+# --- time -----------------------------------------------------------------
+
+NTP = "SYNO.Core.Region.NTP"
+
+
+def _time_state(d: dict) -> dict:
+    ts = d.get("timestamp")
+    return {"timezone": d.get("timezone"), "ntp": d.get("enable_ntp") == "ntp", "enable_ntp": d.get("enable_ntp"),
+            "server": d.get("server"), "date_format": d.get("date_format"), "time_format": d.get("time_format"),
+            "nas_time": (d.get("now") or "").strip() or None, "timestamp": ts,
+            "offset_s": round(ts - time.time()) if isinstance(ts, (int, float)) else None}
+
+
+def time_cmd(s, args):
+    """show: Control Panel > Regional Options > Time. set: what its Apply sends (SYNO.Core.Region.NTP set v3, as the UI, with
+    timezone, enable_ntp "ntp", server, date_format, time_format); unchanged fields are sent back as read."""
+    cur = _time_state(need(NTP, s.call(NTP, "get", version=3)))
+    data = cur
+    if args.action == "set":
+        if not args.timezone and not args.ntp:
+            raise NasError("usage: nas time set [--timezone ZONE] [--ntp SERVER] (zones: Control Panel names, e.g. "
+                           "Taipei, Pacific, Amsterdam)")
+        if args.timezone:
+            zones = [z.get("value") for z in (need(NTP, s.call(NTP, "listzone", version=1)) or {}).get("zonedata") or []]
+            if zones and args.timezone not in zones:
+                near = [z for z in zones if z and args.timezone.lower() in z.lower()]
+                raise NasError(f"unknown time zone {args.timezone!r}" + (f" (did you mean {', '.join(near[:5])}?)"
+                                                                         if near else ""))
+        need(NTP, s.call(NTP, "set", version=3, params={
+            "timezone": args.timezone or cur["timezone"], "enable_ntp": "ntp", "server": args.ntp or cur["server"],
+            "date_format": cur["date_format"] or "Y-m-d", "time_format": cur["time_format"] or "H:i"}))
+        data = _time_state(need(NTP, s.call(NTP, "get", version=3)))
+        data["before"] = {k: cur[k] for k in ("timezone", "enable_ntp", "server")}
+    lines = [f"Time zone    {_t(data['timezone'])}",
+             f"NTP          " + (f"on, server {data['server']}" if data["ntp"] else f"off ({_t(data['enable_ntp'])})"),
+             f"NAS time     {_t(data['nas_time'])}"
+             + (f"  (clock {data['offset_s']:+d} s from this computer)" if data["offset_s"] is not None else "")]
+    if args.action == "set":
+        b = data["before"]
+        lines.insert(0, ("unchanged: " if (b["timezone"], b["server"], b["enable_ntp"]) ==
+                         (data["timezone"], data["server"], data["enable_ntp"]) else "set: ")
+                     + f"time zone {b['timezone']} -> {data['timezone']}, NTP {b['enable_ntp']} {b['server']} -> "
+                       f"{data['enable_ntp']} {data['server']}")
+    return lines, data

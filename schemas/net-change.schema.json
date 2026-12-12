@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:net-change",
+  "title": "nas --json net static|dhcp IFACE ...",
+  "type": "object",
+  "required": [
+    "iface",
+    "action",
+    "before",
+    "after",
+    "commands",
+    "applied",
+    "result",
+    "output",
+    "now"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "iface": {
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "static",
+        "dhcp"
+      ]
+    },
+    "before": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dhcp": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateway": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateway_iface": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "after": {
+      "type": "object"
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "applied": {
+      "type": "boolean",
+      "description": "false: plan only (no --yes)"
+    },
+    "result": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "ok, reverted (the NAS's own check failed: back on DHCP), no_default_route, backup_failed (nothing changed), unknown; null for a plan"
+    },
+    "output": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the root script's output"
+    },
+    "now": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dhcp": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateway": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateway_iface": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

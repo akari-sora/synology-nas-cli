@@ -143,6 +143,9 @@ def _net_calls(s):
 
 
 def net(s, args):
+    if getattr(args, "action", None) in ("static", "dhcp"):
+        from .netset import change
+        return change(s, args)
     r_if, r_ppp, r_fw, r_prof, r_net = _net_calls(s)
     ifaces, e_if = part("SYNO.Core.Network.Interface", r_if)
     ppp, e_ppp = part("SYNO.Core.Network.PPPoE", r_ppp)

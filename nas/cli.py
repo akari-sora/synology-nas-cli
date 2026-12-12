@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from . import (__version__, alert, commands, config, discover, docker, fs, incident, manage, onboard, rootexec,
-               selfmon, storage, upgrade)
+               selfmon, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -22,7 +22,8 @@ COMMANDS = {
                        "(DSM not installed / migratable / reset) from other devices; sends no credentials"),
     "whoami": (commands.whoami, "log in and show backend, origin, credential source, account, admin flag, DSM version"),
     "status": (commands.status, "model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19 and overall DSM-patch verdict"),
-    "net": (commands.net, "interfaces, PPPoE, firewall"),
+    "net": (commands.net, "interfaces, PPPoE, firewall | net static IFACE IP/PREFIX --gateway GW --dns DNS | "
+                          "net dhcp IFACE (plan; --yes applies, with a check on the NAS that reverts to DHCP)"),
     "services": (commands.services, "SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock"),
     "inventory": (commands.inventory, "shares, packages (SA-26:14), containers, users, scheduled tasks"),
     "ransom-scan": (commands.ransom_scan, "search all shares for .L0CK3D / read-me3.txt"),
@@ -39,6 +40,9 @@ COMMANDS = {
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
     "docker": (docker.docker, "Container Manager: ps | images | projects | logs CONTAINER | project get|build|start|"
                               "stop|delete ID|NAME | project create NAME --share-path P --compose FILE"),
+    "task": (tasks.task, "Task Scheduler: list | create-root NAME --script FILE (--daily HH:MM | --every-min N) | "
+                         "run | enable | disable | delete (--yes) NAME|ID"),
+    "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
@@ -143,6 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--timeout", type=float, default=discover.HTTP_TIMEOUT, help="seconds per HTTP request")
         if name == "exposure":
             sp.add_argument("--probe-timeout", type=float, default=1.5, help="seconds per TCP connect")
+        if name == "net":
+            sp.add_argument("action", nargs="?", choices=["show", "static", "dhcp"], default="show")
+            sp.add_argument("iface", nargs="?", metavar="IFACE", help="static/dhcp: LAN interface, e.g. eth1")
+            sp.add_argument("address", nargs="?", metavar="IP/PREFIX", help="static: e.g. 192.168.1.20/24")
+            sp.add_argument("--gateway", metavar="GW", help="static: default gateway")
+            sp.add_argument("--dns", metavar="DNS", help="static: DNS server")
+            sp.add_argument("--stage-dir", metavar="PATH",
+                            help="static/dhcp: File Station folder for the root script and its result "
+                                 "(default: deploy.stage_dir)")
         if name == "logs":
             sp.add_argument("--since", help="only entries at/after this time: YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
             sp.add_argument("--limit", type=int, default=20000, help="max entries to fetch (newest first)")
@@ -190,6 +203,19 @@ def build_parser() -> argparse.ArgumentParser:
                             help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
             sp.add_argument("--timeout", type=int, default=3600,
                             help="build/start/stop: longest wait for more output, seconds")
+        if name == "task":
+            sp.add_argument("action", choices=["list", "create-root", "run", "enable", "disable", "delete"])
+            sp.add_argument("name", nargs="?", metavar="NAME|ID", help="task name (exact) or id; create-root: the new name")
+            sp.add_argument("--script", metavar="FILE", help="create-root: shell script for the task (- reads stdin); "
+                                                             "every DSM administrator can read it, so no secrets")
+            sp.add_argument("--daily", metavar="HH:MM", help="create-root: run every day at this time (NAS clock)")
+            sp.add_argument("--every-min", type=int, choices=list(tasks.EVERY_MIN), metavar="N",
+                            help="create-root: run every N minutes (" + ", ".join(map(str, tasks.EVERY_MIN)) + ")")
+            sp.add_argument("--disabled", action="store_true", help="create-root: create it disabled")
+        if name == "time":
+            sp.add_argument("action", nargs="?", choices=["show", "set"], default="show")
+            sp.add_argument("--timezone", metavar="ZONE", help="set: Control Panel time zone name, e.g. Taipei")
+            sp.add_argument("--ntp", metavar="SERVER", help="set: NTP server (NTP is turned on), e.g. time.google.com")
         if name == "fs":
             sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
             sp.add_argument("paths", nargs="*", metavar="PATH",

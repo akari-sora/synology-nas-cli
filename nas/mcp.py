@@ -152,6 +152,10 @@ TOOLS = {
                     lambda a: ["volume", "list"]),
     "tailscale_status": ("Tailscale package status, tailnet addresses and key expiry.", _obj(), READ,
                          lambda a: ["tailscale", "status"]),
+    "time": ("Time zone, NTP server and the NAS clock (with its offset from this computer).", _obj(), READ,
+             lambda a: ["time"]),
+    "task_list": ("DSM Task Scheduler tasks: id, name, owner, enabled, next run, first line of the script.", _obj(),
+                  READ, lambda a: ["task", "list"]),
     "docker_ps": ("Container Manager containers: name, image, status and health, compose project, port bindings, CPU "
                   "and memory. Container environment variables are left out.", _obj(), READ,
                   lambda a: ["docker", "ps"]),

@@ -301,11 +301,24 @@ class FileStationSession:
         if (api, method) == ("SYNO.FileStation.Delete", "status"):
             return ok({"finished": True})
         if (api, method) == ("SYNO.Core.TaskScheduler", "list"):
-            return ok({"tasks": [{"id": i, "name": t["name"]} for i, t in self.tasks.items()]})
+            return ok({"tasks": [{"id": i, "name": t["name"], "owner": t.get("owner", "root"),
+                                  "real_owner": t.get("owner", "root"), "enable": t["enable"], "type": "script",
+                                  "next_trigger_time": t.get("next", "2026-12-13 03:30"),
+                                  "action": "Run: " + " ".join(t["script"].split())} for i, t in self.tasks.items()],
+                       "total": len(self.tasks)})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "get"):
+            t = self.tasks.get(p["id"])
+            if t is None or p.get("real_owner") != t.get("owner", "root"):
+                return err(4800)
+            return ok({"id": p["id"], "name": t["name"], "extra": {"script": t["script"]}, "enable": t["enable"]})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "set_enable"):
+            for x in p["status"]:
+                self.tasks[x["id"]]["enable"] = x["enable"]
+            return ok(None)
         if (api, method) == ("SYNO.Core.TaskScheduler.Root", "create"):
             tid = 100 + len(self.tasks) + len(self.ran)
             self.tasks[tid] = {"name": p["name"], "script": json.loads(p["extra"])["script"],
-                               "enable": p["enable"]}
+                               "enable": p["enable"], "schedule": json.loads(p["schedule"])}
             return ok({"id": tid})
         if (api, method) == ("SYNO.Core.TaskScheduler", "run"):
             assert version == 2, "TaskScheduler run needs v2"
@@ -315,7 +328,9 @@ class FileStationSession:
             subprocess.run(["/bin/sh", "-c", script], stdin=subprocess.DEVNULL, timeout=120)
             return ok(None)
         if (api, method) == ("SYNO.Core.TaskScheduler", "delete"):
-            self.tasks.pop(p["tasks"][0]["id"], None)
+            t = self.tasks.get(p["tasks"][0]["id"])
+            if t is not None and p["tasks"][0]["real_owner"] == t.get("owner", "root"):
+                del self.tasks[p["tasks"][0]["id"]]
             return ok(None)
         got = self.extra(api, method, p) if self.extra else None
         return got if got is not None else err(102)
