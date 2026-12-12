@@ -189,8 +189,9 @@ class DeepSession(FakeSession):
             assert len(script) < 9000, len(script)  # DSM refuses long task scripts (4803)
             self.files[folder] = json.dumps(dict(canned, marker=token if self.marker_ok else "other"))
         if (api, method) == ("SYNO.FileStation.Delete", "start"):
-            assert p["recursive"] is True
-            self.files.pop(json.loads(p["path"])[0].rsplit("/", 1)[1], None)
+            assert p["recursive"] is False  # result.json, then the empty folder: never recursive (N2)
+            path = json.loads(p["path"])[0]
+            self.files.pop(path.rsplit("/", 2)[1] if path.endswith("/result.json") else path.rsplit("/", 1)[1], None)
         return super().call(api, method, params, version, timeout)
 
     def http_raw(self, path, **kw):
@@ -226,5 +227,7 @@ fss = FileStationSession(os.path.join(_env.TMP, "deep-fs"))
 d = ioc.run_root_python(fss, ioc.COLLECTOR, ioc.collector_config(R), "nas-incident-deep", "deep collector")
 assert d["version"] == 1 and isinstance(d.get("processes"), list), sorted(d)
 assert os.listdir(fss.real("/docker/.nas-cli-deploy")) == [] and fss.tasks == {}
-assert [m for p_, m in fss.deleted if "nas-incident-deep-" in p_] == [0o700], fss.deleted
+# result.json first, then the private (0700) folder, each deleted on its own without recursion (N2)
+dels = [(p_.rsplit("/", 1)[1], m) for p_, m in fss.deleted if "nas-incident-deep-" in p_]
+assert len(dels) == 2 and dels[0][0] == "result.json" and dels[1][1] == 0o700, fss.deleted
 print(f"ioc checks ok (python {sys.version.split()[0]})")

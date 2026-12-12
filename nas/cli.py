@@ -46,7 +46,8 @@ COMMANDS = {
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
-                                      "output, exits with its exit code. The script must hold no secrets"),
+                                      "output, exits with its exit code. The script must hold no secrets; Ctrl-C stops the wait, not the "
+                                      "script, which runs until --timeout"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
     "login": (None, "log in once and cache the DSM session; --save stores the password in the OS keychain"),

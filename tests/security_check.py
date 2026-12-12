@@ -586,6 +586,55 @@ def l10_e2big_is_a_nas_error():
         ioc.subprocess.run = real_run
 
 
+# --- re-review lows (N1-N3) -------------------------------------------------------------------------------------
+@check
+def n1_unknown_account_is_refused_before_anything_runs():
+    s = fresh()
+    s.backend.account = None
+    p = script("echo hi\n")
+    try:
+        rootexec.root_exec(s, cli.parse_args(["root-exec", "--script", p]))
+        raise AssertionError("no error")
+    except NasError as e:
+        assert "account is unknown" in str(e), e
+    assert not s.ran, "a task ran although the result could not be read"
+
+
+@check
+def n2_result_folder_is_deleted_without_recursion():
+    s = fresh()
+    real_call, deletes = s.call, []
+
+    def call(api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.FileStation.Delete" and method == "start":
+            deletes.append(params)
+        return real_call(api, method, params, version=version, timeout=timeout)
+    s.call = call
+    lines, data, rc = rootexec.root_exec(s, cli.parse_args(["root-exec", "--script", script("echo n2\n")]))
+    assert lines == ["n2"] and rc == 0, (lines, rc)
+    assert deletes and all(not d.get("recursive") for d in deletes), deletes
+    left = [n for n in os.listdir(s.real(STAGE)) if not n.startswith(".")]
+    assert not left, left
+
+
+@check
+def n3_local_timeout_is_a_nas_error_and_waits_past_the_script_limit():
+    real_run, seen = ioc.subprocess.run, []
+
+    def run(argv, *a, **kw):
+        seen.append(kw.get("timeout"))
+        raise ioc.subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    ioc.subprocess.run = run
+    try:
+        ioc.run_root_python(Local(), "print(1)", {"timeout": 600}, "t", "test script", timeout=300)
+        raise AssertionError("no error")
+    except NasError as e:
+        assert "did not finish" in str(e), e
+    finally:
+        ioc.subprocess.run = real_run
+    assert seen and seen[0] >= 660, seen
+
+
 if FAILED:
     print("FAILED: " + ", ".join(FAILED))
     sys.exit(1)

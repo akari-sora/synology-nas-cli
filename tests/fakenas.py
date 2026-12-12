@@ -293,7 +293,10 @@ class FileStationSession:
                 self.deleted.append((x, os.stat(rp).st_mode & 0o777 if os.path.lexists(rp) else None))
                 if os.path.isdir(rp) and not os.path.islink(rp):
                     if not p.get("recursive"):
-                        return err(900)
+                        if os.listdir(rp):  # DSM: without recursive only an empty folder can be deleted
+                            return err(900)
+                        os.rmdir(rp)
+                        continue
                     shutil.rmtree(rp)
                 elif os.path.lexists(rp):
                     os.remove(rp)

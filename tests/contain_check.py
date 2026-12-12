@@ -229,7 +229,9 @@ d = ioc.run_root_python(fss, contain.CONTAIN, contain.script_config("scan", args
                         "contain script")
 assert d["mode"] == "scan" and d["candidates"] == [] and not d.get("errors"), d
 assert os.listdir(fss.real("/docker/.nas-cli-deploy")) == [] and fss.tasks == {}
-assert [m for p_, m in fss.deleted if "nas-incident-contain-" in p_] == [0o700], fss.deleted
+# result.json first, then the private (0700) folder, each deleted on its own without recursion (N2)
+dels = [(p_.rsplit("/", 1)[1], m) for p_, m in fss.deleted if "nas-incident-contain-" in p_]
+assert len(dels) == 2 and dels[0][0] == "result.json" and dels[1][1] == 0o700, fss.deleted
 
 # the CLI parses the subcommand and its flags
 from nas import cli

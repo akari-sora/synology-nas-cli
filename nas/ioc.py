@@ -30,6 +30,7 @@ import re
 import secrets
 import shlex
 import subprocess
+import time
 import sys
 import zlib
 
@@ -444,6 +445,20 @@ def root_program(code: str, token: str, cfg_s: str, out_dir: str = "-", owner: s
     return head + PRELUDE + "\n" + code
 
 
+
+def _delete_plain(s, path: str, timeout: float = 30) -> None:
+    """Delete one file or empty folder through File Station, never recursively (the staging folder is writable by
+    other share users: a folder swapped for a link must not take its target with it). Waits for the delete task."""
+    api = "SYNO.FileStation.Delete"
+    r = s.call(api, "start", version=2, params={"path": json.dumps([path]), "recursive": False})
+    task = ((r.get("data") or {}) if (r.get("ok") or r.get("success")) else {}).get("taskid")
+    deadline = time.time() + timeout
+    while task and time.time() < deadline:
+        st = s.call(api, "status", version=2, params={"taskid": task})
+        if ((st.get("data") or {}).get("finished")) or not (st.get("ok") or st.get("success")):
+            break
+        time.sleep(0.5)
+
 def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "", timeout: float = 600,
                     tolerate_errors: bool = False) -> dict:
     """Run a Python 3.8 script as root once and return the JSON it writes.
@@ -460,7 +475,9 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
         try:
             p = subprocess.run([sys.executable if root else "python3", "-I", "-B", "-"],
                                input=root_program(code, token, cfg_s).encode(), stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=timeout)
+                               stderr=subprocess.PIPE, timeout=max(timeout, float(cfg.get("timeout") or 0)) + 60)
+        except subprocess.TimeoutExpired:
+            raise NasError(f"{what} did not finish within {int(timeout)} s")
         except OSError as e:
             if e.errno == errno.E2BIG:
                 raise NasError(f"{what}: the command line is too long for this system (E2BIG)")
@@ -471,6 +488,9 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     if s.backend_name != "password":
         raise NasError(f"{what}: runs with --backend password (a temporary root task) or --backend local on the NAS")
     from .selfmon import _read_stage_file, _stage, run_root_script
+    if not getattr(s.backend, "account", None):
+        raise NasError(f"{what}: the signed-in account is unknown (for example a NAS_SID session), so File Station "
+                       "could not read the private result folder; sign in with a user name (--backend password)")
     stage, stage_fs = _stage(s)
     s.call("SYNO.FileStation.CreateFolder", "create", version=2, params={
         "folder_path": json.dumps([stage.rsplit("/", 1)[0] or "/"]), "name": json.dumps([stage.rsplit("/", 1)[1]]),
@@ -503,8 +523,8 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
         ok = run_root_script(s, task, script, done=done, timeout=timeout)
     finally:
         try:
-            s.call("SYNO.FileStation.Delete", "start", version=2,
-                   params={"path": json.dumps([f"{stage}/{folder}"]), "recursive": True})
+            _delete_plain(s, f"{stage}/{folder}/result.json")
+            _delete_plain(s, f"{stage}/{folder}")
         except NasError:
             if not tolerate_errors:
                 raise
