@@ -9,7 +9,7 @@ import re
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, discover, incident, manage, onboard, selfmon, storage, upgrade
+from . import __version__, alert, commands, config, discover, fs, incident, manage, onboard, selfmon, storage, upgrade
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -36,6 +36,7 @@ COMMANDS = {
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
+    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "alert-deploy": (selfmon.deploy, "run `alert --push` on the NAS itself (root task every N min) and point "
                                      "DSM's notification webhook at the same URL"),
@@ -155,6 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("mode", nargs="?", choices=["noatime", "relatime"])
         if name == "beep":
             sp.add_argument("action", nargs="?", choices=["status", "off"], default="status")
+        if name == "fs":
+            sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
+            sp.add_argument("paths", nargs="*", metavar="PATH",
+                            help="File Station paths (/SHARE/dir/file); put: LOCAL_FILE DEST_DIR")
+            sp.add_argument("-o", "--output", metavar="FILE",
+                            help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
+                                 "default: stdout")
+            sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -526,6 +535,6 @@ def main(argv: list[str] | None = None) -> int:
                 pass
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-    else:
+    elif lines is not None:  # None: the command wrote its own output (`fs get` to stdout)
         print(_paint("\n".join(lines)))
     return rc

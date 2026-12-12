@@ -1,7 +1,13 @@
 """A fake DSM for offline tests: a vulnerable DSM 7.1 box whose writes change its state (see FakeNas.st)."""
 import copy
 import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
 import types
+import urllib.parse
 
 from nas import incident
 
@@ -224,3 +230,130 @@ LOAD_INFO_FIELD = {
          "deploy_path": "volume_2"},
     ],
 }
+
+
+class FileStationSession:
+    """A password-backend session whose File Station is a local folder: share NAME is ROOT/NAME (also its
+    real_path). Handles List (list_share, list, getinfo), CreateFolder, Delete (start/status), upload(),
+    backend.download_to(), http_raw() File Station downloads, and root Task Scheduler tasks, whose scripts run here
+    with /bin/sh (python3 replaced by this interpreter) when the task is run. `extra(api, method, p)` answers
+    anything else (None: code 102). `on_upload(real_path)` runs after each upload."""
+
+    backend_name = "password"
+
+    def __init__(self, root, shares=("docker",), extra=None, account=None):
+        import getpass
+        self.root, self.extra, self.on_upload = root, extra, None
+        self.sent, self.tasks, self.ran, self.deleted = [], {}, [], []
+        for share in shares:
+            os.makedirs(os.path.join(root, share), exist_ok=True)
+        self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account=account or getpass.getuser(),
+                                             confirm_password=lambda: "t", download_to=self.download_to)
+
+    def real(self, fs_path):
+        return os.path.join(self.root, fs_path.strip("/"))
+
+    @staticmethod
+    def _list(v):
+        return json.loads(v) if isinstance(v, str) else list(v)
+
+    def _record(self, fs_path):
+        rp = self.real(fs_path)
+        st = os.stat(rp)
+        return {"path": fs_path, "name": fs_path.rsplit("/", 1)[1], "isdir": os.path.isdir(rp),
+                "additional": {"size": st.st_size, "owner": {"user": "ops", "group": "users"},
+                               "time": {"mtime": int(st.st_mtime)},
+                               "perm": {"posix": int(oct(st.st_mode & 0o777)[2:]), "is_acl_mode": False},
+                               "real_path": rp}}
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        p = params or {}
+        self.sent.append((api, method, p))
+        if (api, method) == ("SYNO.FileStation.List", "list_share"):
+            return ok({"shares": [self._record("/" + n) for n in sorted(os.listdir(self.root))]})
+        if (api, method) == ("SYNO.FileStation.List", "getinfo"):
+            return ok({"files": [self._record(x) if os.path.lexists(self.real(x)) else {"code": 408, "path": x}
+                                 for x in self._list(p["path"])]})
+        if (api, method) == ("SYNO.FileStation.List", "list"):
+            folder = p["folder_path"]
+            if not os.path.isdir(self.real(folder)):
+                return err(408)
+            names = sorted(os.listdir(self.real(folder)))[int(p.get("offset", 0)):]
+            return ok({"files": [self._record(folder.rstrip("/") + "/" + n) for n in names], "total": len(names),
+                       "offset": int(p.get("offset", 0))})
+        if (api, method) == ("SYNO.FileStation.CreateFolder", "create"):
+            for parent, name in zip(self._list(p["folder_path"]), self._list(p["name"])):
+                if not os.path.isdir(self.real(parent)) and not p.get("force_parent"):
+                    return err(408)
+                os.makedirs(os.path.join(self.real(parent), name), exist_ok=True)
+            return ok({"folders": []})
+        if (api, method) == ("SYNO.FileStation.Delete", "start"):
+            for x in self._list(p["path"]):
+                rp = self.real(x)
+                self.deleted.append((x, os.stat(rp).st_mode & 0o777 if os.path.lexists(rp) else None))
+                if os.path.isdir(rp) and not os.path.islink(rp):
+                    if not p.get("recursive"):
+                        return err(900)
+                    shutil.rmtree(rp)
+                elif os.path.lexists(rp):
+                    os.remove(rp)
+            return ok({"taskid": "FileStation_del1"})
+        if (api, method) == ("SYNO.FileStation.Delete", "status"):
+            return ok({"finished": True})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "list"):
+            return ok({"tasks": [{"id": i, "name": t["name"]} for i, t in self.tasks.items()]})
+        if (api, method) == ("SYNO.Core.TaskScheduler.Root", "create"):
+            tid = 100 + len(self.tasks) + len(self.ran)
+            self.tasks[tid] = {"name": p["name"], "script": json.loads(p["extra"])["script"],
+                               "enable": p["enable"]}
+            return ok({"id": tid})
+        if (api, method) == ("SYNO.Core.TaskScheduler", "run"):
+            assert version == 2, "TaskScheduler run needs v2"
+            script = self.tasks[p["tasks"][0]["id"]]["script"]
+            self.ran.append(script)
+            script = script.replace("python3 -I -B -c", shlex.quote(sys.executable) + " -I -B -c")
+            subprocess.run(["/bin/sh", "-c", script], stdin=subprocess.DEVNULL, timeout=120)
+            return ok(None)
+        if (api, method) == ("SYNO.Core.TaskScheduler", "delete"):
+            self.tasks.pop(p["tasks"][0]["id"], None)
+            return ok(None)
+        got = self.extra(api, method, p) if self.extra else None
+        return got if got is not None else err(102)
+
+    def call_many(self, calls):
+        return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
+
+    def upload(self, api, method, version, fields, path, timeout=3600):
+        self.sent.append((api, method, dict(fields)))
+        dest = self.real(fields["path"])
+        if not os.path.isdir(dest):
+            if fields.get("create_parents") != "true":
+                return err(408)
+            os.makedirs(dest)
+        target = os.path.join(dest, os.path.basename(path))
+        if os.path.exists(target) and fields.get("overwrite") != "true":
+            return err(414)
+        shutil.copyfile(path, target)
+        if self.on_upload:
+            self.on_upload(target)
+        return {"ok": True, "data": {}, "version": version}
+
+    def download_to(self, fs_path, local_path, timeout=600):
+        fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with open(self.real(fs_path), "rb") as src, os.fdopen(fd, "wb") as out:
+            data = src.read()
+            out.write(data)
+        return len(data)
+
+    def http_raw(self, path, data=None, headers=None, cookies=None, timeout=30):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        if q.get("api") == ["SYNO.FileStation.Download"]:
+            rp = self.real(json.loads(q["path"][0])[0])
+            if not os.path.isfile(rp):
+                return 200, {}, '{"error":{"code":408},"success":false}', {}
+            with open(rp, encoding="utf-8", errors="replace") as f:
+                return 200, {}, f.read(), {}
+        handler = getattr(self, "raw_handler", None)
+        if handler:
+            return handler(path, q, timeout)
+        return 404, {}, "", {}
