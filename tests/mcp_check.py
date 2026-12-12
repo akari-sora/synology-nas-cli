@@ -109,6 +109,7 @@ tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
 assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health", "storage", "beep_status", "net",
                       "services",
                       "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
+                      "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls",
                       "api_read"}, set(tools)
 for x in tools.values():
     low = x["description"].lower()
@@ -175,6 +176,9 @@ assert rpc("tools/call", {"name": "status", "arguments": {"x": 1}})["error"]["co
 assert rpc("tools/call", {"name": "logs", "arguments": {"limit": "ten"}})["error"]["code"] == -32602
 assert rpc("tools/call", {"name": "api_read", "arguments": {"api": "SYNO.Core.System"}})["error"]["code"] == -32602
 assert rpc("tools/call", {"name": "nope"})["error"]["code"] == -32602
+assert rpc("tools/call", {"name": "docker_project", "arguments": {}})["error"]["code"] == -32602
+r = call("docker_ps")  # Container Manager not answering (code 102) is a tool error, not a crash
+assert r["isError"] and r["_meta"]["exit_code"] == 1 and "SYNO.Docker.Container" in r["content"][0]["text"], r
 assert rpc("resources/list")["error"]["code"] == -32601
 send("{not json")
 assert json.loads(client_in.readline())["error"]["code"] == -32700

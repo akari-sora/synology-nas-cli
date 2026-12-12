@@ -345,7 +345,7 @@ class FileStationSession:
             out.write(data)
         return len(data)
 
-    def http_raw(self, path, data=None, headers=None, cookies=None, timeout=30):
+    def http_raw(self, path, data=None, headers=None, cookies=None, timeout=30, progress=None):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
         if q.get("api") == ["SYNO.FileStation.Download"]:
             rp = self.real(json.loads(q["path"][0])[0])
@@ -355,5 +355,93 @@ class FileStationSession:
                 return 200, {}, f.read(), {}
         handler = getattr(self, "raw_handler", None)
         if handler:
-            return handler(path, q, timeout)
+            out = handler(path, q, timeout)
+            if progress:
+                for line in out[2].splitlines(True):
+                    progress(line)
+            return out
         return 404, {}, "", {}
+
+
+GITLAB_ID = "d3c5f9ef-88ae-40a6-8f4d-7f86cb68733b"
+
+
+class DockerSession(FileStationSession):
+    """FileStationSession plus Container Manager: answers shaped like the ones a DS920+ (DSM 7.4.1, ContainerManager
+    24.0.2) gave on 2026-12-12; project streams come from self.streams[(method, id)]."""
+
+    def __init__(self, root):
+        super().__init__(root, extra=self.docker)
+        self.projects = {GITLAB_ID: {"id": GITLAB_ID, "name": "gitlab", "status": "RUNNING", "share_path": "/docker/gitlab",
+                                     "path": "/volume1/docker/gitlab", "containerIds": ["238e5e663f60"],
+                                     "content": "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n"}}
+        self.containers = [{"name": "gitlab", "id": "238e5e663f607ca20cd8", "image": "gitlab/gitlab-ce:19.6.3-ce.0",
+                            "status": "running", "up_status": "Up 31 minutes (healthy)",
+                            "Labels": {"com.docker.compose.project": "gitlab"},
+                            "State": {"Status": "running", "Health": {"Status": "healthy"},
+                                      "StartedAt": "2026-12-12T02:55:57Z"}}]
+        self.streams = {}
+        self.raw_handler = self.stream
+        os.makedirs(self.real("/docker/gitlab"), exist_ok=True)
+
+    def docker(self, api, method, p):
+        if (api, method) == ("SYNO.Docker.Container", "list"):
+            return ok({"containers": json.loads(json.dumps(self.containers)), "total": len(self.containers)})
+        if (api, method) == ("SYNO.Docker.Container.Resource", "get"):
+            return ok({"resources": [{"cpu": 9.424999, "memory": 2611621888, "memoryPercent": 66.131851,
+                                      "name": "gitlab"}]})
+        if (api, method) == ("SYNO.Docker.Container", "get"):
+            return ok({"details": {"Config": {"Env": ["GITLAB_ROOT_PASSWORD=SECRET-PW"]}, "HostConfig": {
+                "PortBindings": {"22/tcp": [{"HostIp": "", "HostPort": "2224"}],
+                                 "8929/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8929"}]}}},
+                "profile": {"env_variables": [{"key": "X", "value": "SECRET-PW"}]}})
+        if (api, method) == ("SYNO.Docker.Container", "delete"):
+            self.containers = [c for c in self.containers if c["name"] != p["name"]]
+            return ok(None)
+        if (api, method) == ("SYNO.Docker.Image", "list"):
+            return ok({"images": [{"repository": "gitlab/gitlab-ce", "tags": ["19.6.3-ce.0"], "size": 3702202857,
+                                   "id": "sha256:e800eeee83a353acf5aaa569580fcc", "created": 1796730015,
+                                   "upgradable": False}], "total": 1})
+        if (api, method) == ("SYNO.Docker.Project", "list"):
+            return ok({k: {kk: vv for kk, vv in v.items() if kk != "content"} for k, v in self.projects.items()})
+        if (api, method) == ("SYNO.Docker.Project", "get"):
+            pr = self.projects.get(p["id"])
+            if not pr:
+                return err(2101)
+            return ok(dict(pr, containers=[{"Name": "/gitlab", "State": {"Status": "running"},
+                                            "Config": {"Image": "gitlab/gitlab-ce", "Env": ["P=SECRET-PW"]}}]))
+        if (api, method) == ("SYNO.Docker.Project", "get_share_info"):
+            for name in ("compose.yaml", "docker-compose.yml"):
+                f = os.path.join(self.real(p["path"]), name)
+                if os.path.exists(f):
+                    return ok({"is_docker_compose_yml_exist": True, "content": open(f).read(),
+                               "compose_path": p["path"] + "/" + name})
+            return ok({"is_docker_compose_yml_exist": False})
+        if (api, method) == ("SYNO.Docker.Project", "create"):
+            assert set(p) == {"name", "content", "share_path", "enable_service_portal", "service_portal_name",
+                              "service_portal_port", "service_portal_protocol"}, p
+            assert (p["enable_service_portal"], p["service_portal_name"], p["service_portal_port"],
+                    p["service_portal_protocol"]) == (False, "", 0, ""), p
+            pid = "new-%d" % len(self.projects)
+            self.projects[pid] = {"id": pid, "name": p["name"], "status": "CREATED", "share_path": p["share_path"],
+                                  "path": self.real(p["share_path"]), "containerIds": [], "content": p["content"]}
+            with open(os.path.join(self.real(p["share_path"]), "compose.yaml"), "w") as f:
+                f.write(p["content"])
+            return ok({"id": pid, "name": p["name"]})
+        if (api, method) == ("SYNO.Docker.Project", "delete"):
+            self.projects.pop(p["id"], None)
+            return ok(None)
+        if (api, method) == ("SYNO.Docker.Container.Log", "get"):
+            assert p["sort_dir"] == "DESC" and p["offset"] == 0
+            logs = [{"created": "2026-12-12T03:27:12.%dZ" % i, "stream": "stdout", "text": "line %d\x1b[31m\n" % i}
+                    for i in range(5, 0, -1)][:p["limit"]]
+            return ok({"logs": logs, "total": 13792, "limit": p["limit"], "offset": 0})
+        return None
+
+    def stream(self, path, q, timeout):
+        assert path.startswith("/webapi/entry.cgi?") and q["api"] == ["SYNO.Docker.Project"] and q["version"] == ["1"]
+        pid = json.loads(q["id"][0])
+        body = self.streams.get((q["method"][0], pid))
+        if body is None:
+            return 200, {}, '{"error":{"code":2101},"success":false}', {}
+        return 200, {}, body, {}

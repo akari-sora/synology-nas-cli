@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-images",
+  "title": "nas --json docker images",
+  "type": "object",
+  "required": [
+    "images"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repository",
+          "tags",
+          "id",
+          "size_mb"
+        ],
+        "properties": {
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "size_mb": {
+            "type": "integer"
+          },
+          "created": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "upgradable": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

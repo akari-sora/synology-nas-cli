@@ -1,0 +1,435 @@
+"""`docker`: Container Manager (the ContainerManager package): containers, images, compose projects, logs.
+
+The calls are the ones Container Manager's UI makes (ContainerManager/MainVue.js). Container Env, labels and
+`docker inspect` details can hold secrets: `ps` prints chosen fields only. `project get` prints the project's
+compose file (the file the user wrote) and container names and states, never container Env.
+
+Project build/start/stop are DSM text streams (`build_stream`, `start_stream`, `stop_stream`): the docker compose
+output, ending with `Exit Code: N`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+import re
+import sys
+import time
+import urllib.parse
+
+from .backends import NasError, describe_error
+from .commands import _t, need, part
+from .errors import InputRequired
+from .ioc import clean
+
+CT, RES, IMG, PRJ, LOG = ("SYNO.Docker.Container", "SYNO.Docker.Container.Resource", "SYNO.Docker.Image",
+                          "SYNO.Docker.Project", "SYNO.Docker.Container.Log")
+_EXIT = re.compile(r"Exit Code:\s*(-?\d+)\s*$")
+
+
+def _ports(host_config: dict) -> list:
+    """['8929->8929/tcp', '127.0.0.1:2224->22/tcp'] from HostConfig.PortBindings; ['host network'] for host mode."""
+    if (host_config or {}).get("NetworkMode") == "host":
+        return ["host network"]
+    out = []
+    for cport, binds in sorted(((host_config or {}).get("PortBindings") or {}).items()):
+        for b in binds or []:
+            ip = b.get("HostIp") or ""
+            out.append(f"{ip + ':' if ip not in ('', '0.0.0.0', '::') else ''}{b.get('HostPort')}->{cport}")
+    return out
+
+
+def ps(s, args):
+    r_list, r_res = s.call_many([{"api": CT, "method": "list", "version": 1,
+                                  "params": {"limit": -1, "offset": 0, "type": "all"}},
+                                 {"api": RES, "method": "get", "version": 1}])
+    cts = (need(CT, r_list) or {}).get("containers") or []
+    res, _ = part(RES, r_res)
+    usage = {r.get("name"): r for r in (res or {}).get("resources") or []}
+    details = s.call_many([{"api": CT, "method": "get", "version": 1, "params": {"name": c.get("name")}}
+                           for c in cts]) if cts else []
+    rows = []
+    for c, g in zip(cts, details):
+        d = ((g.get("data") or {}).get("details") or {}) if g.get("ok") else {}
+        state = c.get("State") or {}
+        u = usage.get(c.get("name")) or {}
+        mem = u.get("memory")
+        rows.append({
+            "name": c.get("name"), "id": (c.get("id") or "")[:12], "image": c.get("image") or c.get("Image"),
+            "state": state.get("Status") or c.get("status"), "status": c.get("up_status") or c.get("status"),
+            "health": (state.get("Health") or {}).get("Status"), "started_at": state.get("StartedAt"),
+            "project": (c.get("Labels") or {}).get("com.docker.compose.project"),
+            "ports": _ports(d.get("HostConfig") or {}),
+            "cpu_pct": round(u["cpu"], 1) if isinstance(u.get("cpu"), (int, float)) else None,
+            "mem_mb": int(mem) // (1 << 20) if isinstance(mem, (int, float)) else None,
+            "mem_pct": round(u["memoryPercent"], 1) if isinstance(u.get("memoryPercent"), (int, float)) else None,
+        })
+    rows.sort(key=lambda r: r["name"] or "")
+    lines = [f"{'NAME':<24} {'IMAGE':<32} {'STATUS':<26} {'CPU%':>5} {'MEM MB':>7}  PORTS"]
+    for r in rows:
+        lines.append(f"{_t(r['name']):<24} {_t(r['image']):<32} {_t(r['status']):<26} "
+                     f"{_t(r['cpu_pct']):>5} {_t(r['mem_mb']):>7}  {', '.join(r['ports']) or '-'}")
+    if not rows:
+        lines.append("(no containers)")
+    return lines, {"containers": rows}
+
+
+def images(s, args):
+    d = need(IMG, s.call(IMG, "list", version=1, params={"limit": -1, "offset": 0, "show_dsm": False})) or {}
+    rows = [{"repository": i.get("repository"), "tags": i.get("tags") or [], "id": (i.get("id") or "")[:19],
+             "size_mb": int(i.get("size") or 0) // (1 << 20), "created": i.get("created"),
+             "upgradable": bool(i.get("upgradable"))} for i in d.get("images") or []]
+    lines = [f"{'IMAGE':<48} {'ID':<19} {'SIZE MB':>8}  CREATED"]
+    for r in rows:
+        when = time.strftime("%Y-%m-%d", time.localtime(r["created"])) if isinstance(r["created"], int) else "-"
+        name = f"{r['repository']}:{','.join(r['tags']) or '<none>'}"
+        lines.append(f"{name:<48} {r['id']:<19} {r['size_mb']:>8}  {when}"
+                     + ("  (newer image available)" if r["upgradable"] else ""))
+    if not rows:
+        lines.append("(no images)")
+    return lines, {"images": rows}
+
+
+def _project_rows(s) -> list:
+    d = need(PRJ, s.call(PRJ, "list", version=1)) or {}
+    rows = [{"id": p.get("id") or k, "name": p.get("name"), "status": p.get("status"),
+             "share_path": p.get("share_path"), "path": p.get("path"),
+             "containers": len(p.get("containerIds") or []), "updated_at": p.get("updated_at")}
+            for k, p in d.items() if isinstance(p, dict)]
+    return sorted(rows, key=lambda r: r["name"] or "")
+
+
+def _find_project(s, ref: str) -> dict:
+    """The project whose id or name is exactly `ref`."""
+    rows = _project_rows(s)
+    hit = [r for r in rows if r["id"] == ref] or [r for r in rows if r["name"] == ref]
+    if not hit:
+        raise NasError(f"no project with id or name {ref!r} (have: {', '.join(r['name'] or r['id'] for r in rows) or 'none'})")
+    if len(hit) > 1:
+        raise NasError(f"{len(hit)} projects are named {ref!r}: use the id ({', '.join(r['id'] for r in hit)})")
+    return hit[0]
+
+
+def projects(s, args):
+    rows = _project_rows(s)
+    lines = [f"{'NAME':<20} {'STATUS':<10} {'CONTAINERS':>10}  {'SHARE PATH':<28} ID"]
+    for r in rows:
+        lines.append(f"{_t(r['name']):<20} {_t(r['status']):<10} {r['containers']:>10}  {_t(r['share_path']):<28} "
+                     f"{r['id']}")
+    if not rows:
+        lines.append("(no projects)")
+    return lines, {"projects": rows}
+
+
+def project_get(s, ref: str):
+    p = _find_project(s, ref)
+    d = need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}
+    cts = [{"name": (c.get("Name") or "").lstrip("/"), "state": (c.get("State") or {}).get("Status"),
+            "image": (c.get("Config") or {}).get("Image")} for c in d.get("containers") or []]
+    data = {k: d.get(k) for k in ("id", "name", "status", "share_path", "path", "created_at", "updated_at",
+                                  "enable_service_portal")}
+    data.update(containers=cts, content=d.get("content") or "")
+    lines = [f"Project      {data['name']}  ({data['id']})",
+             f"Status       {data['status']}",
+             f"Folder       {data['share_path']}  ({data['path']})",
+             "Containers   " + (", ".join(f"{c['name']} {c['state']} ({c['image']})" for c in cts) or "none"),
+             "--- compose file ---"] + data["content"].rstrip("\n").split("\n")
+    return lines, data
+
+
+# --- compose bind mounts ------------------------------------------------------------------------------------
+
+def _scalar(v: str) -> str:
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        return v[1:-1]
+    return v
+
+
+def _strip_comment(line: str) -> str:
+    out, quote = [], None
+    for i, ch in enumerate(line):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            break
+        out.append(ch)
+    return "".join(out).rstrip()
+
+
+def bind_sources(text: str) -> list:
+    """Host sides of the service `volumes:` entries of a compose file, in order: short syntax
+    (`- ./data:/var/lib/x:rw`, `["./a:/b"]`) and long syntax (`- type: bind` + `source: ./x`). Top-level
+    `volumes:` (named volume definitions) and long-syntax entries of another type are left out. Line-based: it
+    reads what compose files usually look like, not every YAML form."""
+    out, block, item = [], None, None  # block: indent of the service-level `volumes:` key
+    for raw in text.splitlines():
+        line = _strip_comment(raw)
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        body = line.strip()
+        if block is not None and indent <= block:
+            block = None
+            if item and item.get("source") and item.get("type", "bind") == "bind":
+                out.append(item["source"])
+            item = None
+        m = re.match(r"volumes:\s*(.*)$", body)
+        if m and block is None:
+            if indent == 0:
+                continue  # top level: named volume definitions
+            rest = m.group(1).strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                for v in rest[1:-1].split(","):
+                    v = _scalar(v)
+                    if ":" in v:
+                        out.append(v.split(":", 1)[0])
+            elif not rest:
+                block = indent
+            continue
+        if block is None:
+            continue
+        if body.startswith("- "):
+            if item and item.get("source") and item.get("type", "bind") == "bind":
+                out.append(item["source"])
+            item = None
+            entry = body[2:].strip()
+            km = re.match(r"(type|source|target|read_only|bind|volume|consistency)\s*:\s*(.*)$", entry)
+            if km:  # long syntax, first key on the dash line
+                item = {km.group(1): _scalar(km.group(2))}
+            else:
+                v = _scalar(entry)
+                if ":" in v:
+                    out.append(v.split(":", 1)[0])
+        elif item is not None:
+            km = re.match(r"(\w+)\s*:\s*(.*)$", body)
+            if km:
+                item[km.group(1)] = _scalar(km.group(2))
+    if item and item.get("source") and item.get("type", "bind") == "bind":
+        out.append(item["source"])
+    return out
+
+
+_FILE_LIKE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,4}$")
+
+
+def plan_binds(sources: list, project_real: str, share_path: str) -> tuple:
+    """([(File Station path, real path)] of folders to have, [(source, why)] left out)."""
+    want, skipped = [], []
+    for src in sources:
+        if "$" in src:
+            skipped.append((src, "uses a variable"))
+            continue
+        if src.startswith("~"):
+            skipped.append((src, "home-relative path"))
+            continue
+        if not src.startswith((".", "/")):
+            continue  # a named volume: Docker manages it
+        real = posixpath.normpath(posixpath.join(project_real, src))
+        if real != project_real and not real.startswith(project_real + "/"):
+            skipped.append((src, f"outside the project folder {project_real}"))
+            continue
+        if real == project_real:
+            continue
+        if _FILE_LIKE.search(posixpath.basename(real)):
+            skipped.append((src, "looks like a file (create it yourself)"))
+            continue
+        pair = (share_path.rstrip("/") + real[len(project_real):], real)
+        if pair not in want:
+            want.append(pair)
+    return want, skipped
+
+
+def _make_dirs(s, dirs: list, no_acl: bool) -> None:
+    """Create File Station folders: as the account (File Station, inheriting the share's ACL), or with no_acl as
+    root: mkdir -p, synoacltool -del (no ACL: plain Unix mode applies, as PostgreSQL-style permission checks
+    expect), chmod 755."""
+    from .fs import info
+    if not no_acl:
+        for fsp, _ in dirs:
+            parent, name = fsp.rsplit("/", 1)
+            need("SYNO.FileStation.CreateFolder", s.call("SYNO.FileStation.CreateFolder", "create", version=2, params={
+                "folder_path": [parent], "name": [name], "force_parent": True}))
+        return
+    import shlex
+    script = "".join(f"mkdir -p {shlex.quote(rp)} && {{ /usr/syno/bin/synoacltool -del {shlex.quote(rp)} >/dev/null "
+                     f"2>&1; chmod 755 {shlex.quote(rp)}; }}\n" for _, rp in dirs)
+    if s.backend_name == "local":
+        import subprocess
+        p = subprocess.run(["/bin/sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        if p.returncode:
+            raise NasError("creating the folders failed: " + clean(p.stdout.decode("utf-8", "replace"), 400))
+        return
+    from .selfmon import run_root_script
+
+    def done(s_):
+        got = info(s_, [f for f, _ in dirs])
+        return all(v is not None and v.get("isdir") and not ((v.get("additional") or {}).get("perm") or {})
+                   .get("is_acl_mode") for v in got.values())
+
+    if not run_root_script(s, "nas-docker-mkdir", script, done=done, timeout=60):
+        raise NasError("the root task did not create the folders without ACL within 60 s: "
+                       + ", ".join(f for f, _ in dirs))
+
+
+def project_create(s, args):
+    from .fs import fs_path, info
+    from .selfmon import share_real_path
+    name = args.ref
+    if not args.share_path or not args.compose:
+        raise NasError("usage: nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
+    share_path = fs_path(args.share_path)
+    try:
+        with open(os.path.expanduser(args.compose), encoding="utf-8") as f:
+            content = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise NasError(f"--compose {args.compose}: {getattr(e, 'strerror', None) or e}")
+    if any(r["name"] == name for r in _project_rows(s)):
+        raise NasError(f"a project named {name!r} exists (nas docker projects)")
+    lines, created_share = [], False
+    cur = info(s, [share_path])[share_path]
+    if cur is None:
+        parent, base = share_path.rsplit("/", 1)
+        if not parent:
+            raise NasError(f"--share-path {share_path} is a shared folder root: use a folder inside it")
+        need("SYNO.FileStation.CreateFolder", s.call("SYNO.FileStation.CreateFolder", "create", version=2, params={
+            "folder_path": [parent], "name": [base], "force_parent": True}))
+        created_share = True
+        lines.append(f"created {share_path}")
+    elif not cur.get("isdir"):
+        raise NasError(f"--share-path {share_path} is a file")
+    else:
+        si, _ = part(PRJ, s.call(PRJ, "get_share_info", version=1, params={"path": share_path}))
+        if (si or {}).get("is_docker_compose_yml_exist") and (si.get("content") or "") != content and not args.force:
+            raise NasError(f"{share_path} already has a compose file ({si.get('compose_path') or 'compose.yaml'}) "
+                           "with other content; creating the project replaces it: --force to do that")
+    real = share_real_path(s, share_path)
+    want, skipped = plan_binds(bind_sources(content), real, share_path)
+    have = info(s, [f for f, _ in want]) if want else {}
+    missing = [(f, rp) for f, rp in want if have.get(f) is None]
+    if missing:
+        _make_dirs(s, missing, args.no_acl)
+    r = need(PRJ, s.call(PRJ, "create", version=1, params={
+        "name": name, "content": content, "share_path": share_path, "enable_service_portal": False,
+        "service_portal_name": "", "service_portal_port": 0, "service_portal_protocol": ""})) or {}
+    pid = r.get("id")
+    lines.insert(0, f"created project {name} ({pid}) in {share_path}")
+    if missing:
+        lines.append("created bind-mount folders" + (" (no ACL, mode 755, owner root)" if args.no_acl else "")
+                     + ": " + ", ".join(f for f, _ in missing))
+    exist = [f for f, rp in want if (f, rp) not in missing]
+    if exist:
+        lines.append("bind-mount folders already there: " + ", ".join(exist))
+    for src, why in skipped:
+        lines.append(f"not created: {src}: {why}")
+    lines.append("Container Manager refuses to start a container whose bind-mount host folder does not exist"
+                 + (" (folders made through File Station inherit the shared folder's ACL, which permission checks "
+                    "such as PostgreSQL's reject: --no-acl makes them without ACL)" if missing and not args.no_acl
+                    else "") + f". Next: nas docker project build {name}")
+    return lines, {"id": pid, "name": name, "share_path": share_path, "created_share_path": created_share,
+                   "created_dirs": [f for f, _ in missing], "existing_dirs": exist, "no_acl": bool(args.no_acl),
+                   "skipped": [{"source": a, "reason": b} for a, b in skipped]}
+
+
+def project_stream(s, args, method: str):
+    p = _find_project(s, args.ref)
+    q = urllib.parse.urlencode({"api": PRJ, "version": "1", "method": method, "id": json.dumps(p["id"])})
+    live = sys.stderr.isatty() and not args.json
+
+    def show(line):
+        if not line.lstrip().startswith('{"error"'):
+            sys.stderr.write(line)
+            sys.stderr.flush()
+
+    st, _, body, _ = s.http_raw("/webapi/entry.cgi?" + q, timeout=args.timeout, progress=show if live else None)
+    text = body.replace("\r\n", "\n")
+    if text.lstrip().startswith("{"):
+        try:
+            err = json.loads(text)
+        except ValueError:
+            err = None
+        if isinstance(err, dict) and err.get("success") is False:
+            raise NasError(f"{PRJ} {method}: {describe_error(PRJ, {'error': err.get('error'), 'version': 1})}")
+    if st != 200:
+        raise NasError(f"{PRJ} {method}: HTTP {st}")
+    out = [l for l in text.split("\n")]
+    while out and not out[-1].strip():
+        out.pop()
+    m = _EXIT.search(out[-1]) if out else None
+    code = int(m.group(1)) if m else None
+    tail = [clean(l, 400) for l in out[-args.lines:]] if args.lines > 0 else []
+    verb = {"build_stream": "build", "start_stream": "start", "stop_stream": "stop"}[method]
+    now = next((r for r in _project_rows(s) if r["id"] == p["id"]), {})
+    summary = (f"project {p['name']}: {verb} " + ("ok" if code == 0 else f"failed (exit {code})" if code is not None
+                                                  else "ended without an exit code") + f"; status {now.get('status')}")
+    lines = ([] if live else tail) + [summary]
+    return lines, {"id": p["id"], "name": p["name"], "action": verb, "exit_code": code, "status": now.get("status"),
+                   "tail": tail}, (0 if code == 0 else 1)
+
+
+def project_delete(s, args):
+    p = _find_project(s, args.ref)
+    if p["status"] == "RUNNING":
+        raise NasError(f"project {p['name']} is running: nas docker project stop {p['name']} first")
+    if not args.yes:
+        raise InputRequired(f"`nas docker project delete` removes project {p['name']} and its stopped containers (the "
+                            f"files in {p['share_path']} stay): add --yes (or NAS_YES=1)")
+    need(PRJ, s.call(PRJ, "delete", version=1, params={"id": p["id"]}))
+    if any(r["id"] == p["id"] for r in _project_rows(s)):
+        raise NasError(f"DSM accepted the delete, but project {p['name']} is still listed")
+    # DSM removes the project's containers, but not one left in state "created" by a failed build
+    cts = (need(CT, s.call(CT, "list", version=1, params={"limit": -1, "offset": 0, "type": "all"})) or {})
+    left = [c.get("name") for c in cts.get("containers") or []
+            if (c.get("Labels") or {}).get("com.docker.compose.project") == p["name"]
+            and (c.get("State") or {}).get("Status") != "running"]
+    removed, failed = [], []
+    for n in left:
+        r = s.call(CT, "delete", version=1, params={"force": False, "preserve_profile": False, "name": n})
+        (removed if r.get("ok") else failed).append(n if r.get("ok") else f"{n} ({describe_error(CT, r)})")
+    lines = [f"deleted project {p['name']} ({p['id']}); files in {p['share_path']} kept"]
+    if removed:
+        lines.append("removed containers it left behind: " + ", ".join(removed))
+    if failed:
+        lines.append("WARNING: could not remove containers it left behind: " + ", ".join(failed))
+    return lines, {"id": p["id"], "name": p["name"], "deleted": True, "share_path": p["share_path"],
+                   "removed_containers": removed, "failed_containers": failed}
+
+
+def logs(s, args):
+    if not args.ref:
+        raise NasError("usage: nas docker logs CONTAINER [--lines N]")
+    d = need(LOG, s.call(LOG, "get", version=1, params={
+        "name": args.ref, "from": "", "to": "", "level": "", "keyword": "", "sort_dir": "DESC", "offset": 0,
+        "limit": max(1, args.lines)})) or {}
+    rows = [{"time": x.get("created"), "stream": x.get("stream"), "text": (x.get("text") or "").rstrip("\n")}
+            for x in reversed(d.get("logs") or [])]
+    lines = [f"{(r['time'] or '')[:19]} {_t(r['stream']):<6} {clean(r['text'], 2000)}" for r in rows]
+    return lines or [f"{args.ref}: no log lines"], {"container": args.ref, "total": d.get("total"), "logs": rows}
+
+
+def docker(s, args):
+    act = args.action
+    if args.lines is None:
+        args.lines = 100 if act == "logs" else 20
+    if act == "ps":
+        return ps(s, args)
+    if act == "images":
+        return images(s, args)
+    if act == "projects":
+        return projects(s, args)
+    if act == "logs":
+        return logs(s, args)
+    sub, args.ref = args.ref, args.name
+    if sub not in ("get", "create", "build", "start", "stop", "delete") or not args.ref:
+        raise NasError("usage: nas docker project {get|build|start|stop|delete} ID|NAME | "
+                       "project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
+    if sub == "get":
+        return project_get(s, args.ref)
+    if sub == "create":
+        return project_create(s, args)
+    if sub == "delete":
+        return project_delete(s, args)
+    return project_stream(s, args, sub + "_stream")

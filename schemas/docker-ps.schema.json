@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-ps",
+  "title": "nas --json docker ps",
+  "type": "object",
+  "required": [
+    "containers"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "containers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "id",
+          "image",
+          "state",
+          "status",
+          "ports"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "first 12 characters"
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "running, exited, created, ..."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "e.g. Up 31 minutes (healthy)"
+          },
+          "health": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "compose project"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "[HOSTIP:]HOSTPORT->PORT/PROTO from the port bindings, or 'host network'"
+          },
+          "cpu_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "mem_mb": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mem_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

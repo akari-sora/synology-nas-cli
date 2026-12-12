@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-logs",
+  "title": "nas --json docker logs CONTAINER",
+  "type": "object",
+  "required": [
+    "container",
+    "logs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "container": {
+      "type": "string"
+    },
+    "total": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "logs": {
+      "type": "array",
+      "description": "oldest first; text is what the container printed (data)",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "time",
+          "stream",
+          "text"
+        ],
+        "properties": {
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

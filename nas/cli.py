@@ -9,8 +9,8 @@ import re
 import sys
 import traceback
 
-from . import (__version__, alert, commands, config, discover, fs, incident, manage, onboard, rootexec, selfmon,
-               storage, upgrade)
+from . import (__version__, alert, commands, config, discover, docker, fs, incident, manage, onboard, rootexec,
+               selfmon, storage, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -37,6 +37,8 @@ COMMANDS = {
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
+    "docker": (docker.docker, "Container Manager: ps | images | projects | logs CONTAINER | project get|build|start|"
+                              "stop|delete ID|NAME | project create NAME --share-path P --compose FILE"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
@@ -172,6 +174,22 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("mode", nargs="?", choices=["noatime", "relatime"])
         if name == "beep":
             sp.add_argument("action", nargs="?", choices=["status", "off"], default="status")
+        if name == "docker":
+            sp.add_argument("action", choices=["ps", "images", "projects", "project", "logs"])
+            sp.add_argument("ref", nargs="?", metavar="SUB|CONTAINER",
+                            help="logs: container name; project: get, create, build, start, stop or delete")
+            sp.add_argument("name", nargs="?", metavar="ID|NAME", help="project id or exact name (create: the new name)")
+            sp.add_argument("--share-path", metavar="PATH",
+                            help="project create: File Station folder for the project, e.g. /docker/NAME "
+                                 "(created if missing)")
+            sp.add_argument("--compose", metavar="FILE", help="project create: local compose file")
+            sp.add_argument("--no-acl", action="store_true",
+                            help="project create: make missing bind-mount folders as root without ACL (mode 755), "
+                                 "for images that check folder permissions (PostgreSQL)")
+            sp.add_argument("--lines", type=int, metavar="N",
+                            help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
+            sp.add_argument("--timeout", type=int, default=3600,
+                            help="build/start/stop: longest wait for more output, seconds")
         if name == "fs":
             sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
             sp.add_argument("paths", nargs="*", metavar="PATH",
