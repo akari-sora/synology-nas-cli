@@ -84,13 +84,16 @@ def pkg(s, args):
             r = s.call("SYNO.Core.Package.Setting.Volume", "set", version=1, params={"default_vol": vol})
             if not r.get("ok") and (r.get("error") or {}).get("code") == 4502:
                 # Package Center's "space not ready" (pkgmgr_space_not_ready). Root (synowebapi) gets the same
-                # answer, so it is the volume's state, not a permission; seen while the volume was
-                # background_optimizing. Storage Manager's status is the clue to print.
+                # answer, so it is not a permission. Seen on a single-volume DS920+ while the volume was
+                # background_optimizing; the cause is not confirmed (the Settings dialog hides the field when
+                # there is one volume). Storage Manager's status is the clue to print.
                 st = vols[vol]["status"]
                 raise NasError(f"DSM refused {vol} as the default install volume: code 4502, Package Center's "
-                               f"\"space not ready\". Storage Manager reports {vol} as {st}"
-                               + ("; DSM answered 4502 while a volume was background_optimizing: run this again "
-                                  "when `nas storage` shows it normal" if st != "normal" else "")
+                               f"\"space not ready\" (also as root, so not a permission). Storage Manager reports "
+                               f"{vol} as {st}" + ("; try again when `nas storage` shows it normal" if st != "normal"
+                                                  else "")
+                               + (" (with one volume, Package Center may not use a default volume at all)"
+                                  if len(vols) == 1 else "")
                                + f". Installs still work with `nas pkg install ID --volume {vol}`.")
             need("SYNO.Core.Package.Setting.Volume", r)
         cur = _default_volume(s)
@@ -317,13 +320,17 @@ def _time_state(d: dict) -> dict:
 
 def time_cmd(s, args):
     """show: Control Panel > Regional Options > Time. set: what its Apply sends (SYNO.Core.Region.NTP set v3, as the UI, with
-    timezone, enable_ntp "ntp", server, date_format, time_format); unchanged fields are sent back as read."""
+    timezone, enable_ntp "ntp", server, date_format, time_format); unchanged fields are sent back as read. With NTP
+    off, only --ntp (which turns it on) is accepted: a manual clock needs fields this command does not send."""
     cur = _time_state(need(NTP, s.call(NTP, "get", version=3)))
     data = cur
     if args.action == "set":
         if not args.timezone and not args.ntp:
             raise NasError("usage: nas time set [--timezone ZONE] [--ntp SERVER] (zones: Control Panel names, e.g. "
                            "Taipei, Pacific, Amsterdam)")
+        if not args.ntp and not cur["ntp"]:
+            raise NasError(f"NTP is off on the NAS ({cur['enable_ntp']}): pass --ntp SERVER to turn it on with the "
+                           "time zone (a manual clock is set in Control Panel > Regional Options > Time)")
         if args.timezone:
             zones = [z.get("value") for z in (need(NTP, s.call(NTP, "listzone", version=1)) or {}).get("zonedata") or []]
             if zones and args.timezone not in zones:

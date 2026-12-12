@@ -12,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import shlex
+import urllib.parse
 
 from . import config
 from .backends import NasError
@@ -132,6 +133,15 @@ def change(s, args):
              + f"; wait {WAIT} s, {guard}."]
     if problems:  # only with --force
         lines.append("WARNING (--force): " + "; ".join(problems))
+    host = urllib.parse.urlsplit(getattr(s.backend, "origin", None) or "").hostname
+    moving = host == before["ip"] and (act == "dhcp" or after["ip"] != before["ip"])
+    if moving:
+        lines.append(f"NOTE: this computer reaches the NAS at {host}, "
+                     + (f"which this change gives up (new address {after['ip']})" if act == "static"
+                        else "which DHCP can replace")
+                     + ": then the result cannot be read back (expect a timeout); check with "
+                     + (f"`nas --lan-origin https://{after['ip']}:5001 net`" if act == "static" else "`nas discover`")
+                     + " and delete the leftover task nas-net and nas-net-* files in the staging folder.")
     if not args.yes:
         lines.append("Plan only: apply with --yes")
         return lines, data, 0
@@ -144,8 +154,13 @@ def change(s, args):
     try:
         res = run_as_root(s, script.encode(), timeout=3 * WAIT + 120, task="nas-net", tolerate_errors=True)
     except NasError as e:
+        where = (f"`nas --lan-origin https://{after['ip']}:5001 net`" if moving and act == "static"
+                 else "`nas discover`" if moving else "`nas net`")
         raise NasError(f"{e}. The NAS may have applied the change: its own check returns {iface} to DHCP within about "
-                       f"{2 * WAIT} s if the gateway does not answer. Look with `nas net` (or `nas discover`).")
+                       f"{2 * WAIT} s if the gateway does not answer. Look with {where}"
+                       + ("; then delete the temporary task nas-net (Control Panel > Task Scheduler) and the nas-net-* "
+                          "files in the staging folder, which could not be cleaned up over the old address" if moving
+                          else "") + ".")
     m = re.findall(r"^NET_RESULT (\w+)", res["output"], re.M)
     data.update(applied=True, result=m[-1] if m else "unknown", output=res["output"])
     try:

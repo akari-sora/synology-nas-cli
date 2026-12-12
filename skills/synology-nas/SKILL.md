@@ -105,6 +105,6 @@ Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all`
 - Applying a default-deny firewall profile drops sessions from addresses it does not allow, including your own if you connected through the public address.
 - The connection log keeps about the last 10,000 entries; under brute force that is a few hours.
 - Container Manager (Synology's Docker) refuses a bind mount whose host folder does not exist (`Bind mount failed: '/volume1/docker/x/config' does not exist`); `nas docker project create` makes them first. Folders created in a shared folder inherit its ACL, which PostgreSQL-style permission checks reject: `--no-acl` (or `synoacltool -del DIR; chmod 755 DIR` as root).
-- `SYNO.Core.Package.Setting.Volume set` answers 4502 ("space not ready") while the volume is not ready for packages, also as root (seen on a `background_optimizing` volume); install with `nas pkg install ID --volume /volumeN` meanwhile.
+- `SYNO.Core.Package.Setting.Volume set` answered 4502 ("space not ready") on a single-volume NAS whose volume was `background_optimizing`, also as root (not a permission; cause not confirmed); install with `nas pkg install ID --volume /volumeN`.
 - Root scripts (`root-exec`, `task create-root`, `incident --deep`) go through Task Scheduler: every DSM administrator can read their text while the task exists, so they never carry secrets.
 - Further reference: `docs/DSM-API-NOTES.md`, `docs/HARDENING.md`, `docs/TROUBLESHOOTING.md`, `docs/EXIT-CODES.md`.

@@ -607,8 +607,9 @@ def _kb_to_mb(v) -> int:
 
 def memory_state(m: dict) -> dict:
     """SYNO.Core.System.Utilization memory (KB) -> MB. avail_real is MemFree: page cache and buffers are
-    reclaimable, so "available" is free + cached + buffer (free -m's available is a little lower: not every
-    cached page can be dropped). real_usage already leaves the cache out."""
+    mostly reclaimable, so "available" is free + cached + buffer. It is an upper bound: `cached` includes shared
+    memory (tmpfs, shm) that cannot be dropped, so free -m's MemAvailable is lower (DS920+ with GitLab: 998 MB here,
+    760 MB in free -m, 185 MB shared). real_usage already leaves the cache out."""
     free, cached = _kb_to_mb(m.get("avail_real")), _kb_to_mb(m.get("cached")) + _kb_to_mb(m.get("buffer"))
     swap_total = _kb_to_mb(m.get("total_swap"))
     return {"total_mb": _kb_to_mb(m.get("total_real")), "installed_mb": _kb_to_mb(m.get("memory_size")) or None,

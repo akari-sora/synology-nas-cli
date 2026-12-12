@@ -103,6 +103,15 @@ raises(NasError, net, s, "static", "eth1", "192.168.31.5/24", want="usage: nas n
 forced = net(s, "--force", "static", "eth1", "10.0.0.5/24", "--gateway", "10.0.0.1", "--dns", "10.0.0.1")
 assert "WARNING (--force)" in forced[0][2] and not forced[1]["applied"], forced[0]
 
+# the address this computer uses goes away: the plan says what to expect and how to check
+s.backend.origin = "https://192.168.31.157:5001"
+note = [l for l in net(s, "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1", "--dns", "1.1.1.1")[0]
+        if l.startswith("NOTE:")]
+assert note and "new address 192.168.31.158" in note[0] and "--lan-origin https://192.168.31.158:5001" in note[0], note
+assert any("DHCP can replace" in l for l in net(s, "dhcp", "eth1")[0])
+assert not any(l.startswith("NOTE:") for l in net(s, *NOOP)[0]), "re-applying the same address keeps the session"
+s.backend.origin = "https://192.0.2.10:5001"
+
 # no staging folder: refused before anything runs
 _env.use_config({})
 raises(NasError, net, s, "--yes", *NOOP, want="nothing changed")
@@ -195,6 +204,13 @@ assert sets[-1]["server"] == "pool.ntp.org" and sets[-1]["timezone"] == "Taipei"
 raises(NasError, cli.COMMANDS["time"][0], ts, cli.parse_args(["time", "set", "--timezone", "taipe"]),
        want="did you mean Taipei")
 raises(NasError, cli.COMMANDS["time"][0], ts, cli.parse_args(["time", "set"]), want="usage: nas time set")
+NTP["enable_ntp"] = "manual"  # NTP off: --timezone alone would turn it on, so it is refused
+n_sets = len(sets)
+raises(NasError, cli.COMMANDS["time"][0], ts, cli.parse_args(["time", "set", "--timezone", "Pacific"]),
+       want="pass --ntp SERVER")
+assert len(sets) == n_sets
+cli.COMMANDS["time"][0](ts, cli.parse_args(["time", "set", "--timezone", "Taipei", "--ntp", "time.google.com"]))
+assert sets[-1]["enable_ntp"] == "ntp" and NTP["enable_ntp"] == "ntp"
 
 # --- task -----------------------------------------------------------------------------------------------------
 tk = FileStationSession(os.path.join(ROOT, "nas-task"))

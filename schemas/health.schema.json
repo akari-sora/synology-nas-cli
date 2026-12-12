@@ -107,7 +107,7 @@
     },
     "memory": {
       "type": "object",
-      "description": "MB from SYNO.Core.System.Utilization: avail_mb = free_mb (MemFree) + cached_mb (page cache and buffers, reclaimable); used_pct (real_usage) leaves the cache out",
+      "description": "MB from SYNO.Core.System.Utilization: avail_mb = free_mb (MemFree) + cached_mb (page cache and buffers): an upper bound, since the cache includes shared memory that cannot be dropped; used_pct (real_usage) leaves the cache out",
       "required": ["total_mb", "avail_mb", "free_mb", "cached_mb", "used_pct", "swap_total_mb", "swap_used_mb", "swap_used_pct"],
       "properties": {
         "total_mb": {"type": "integer"},

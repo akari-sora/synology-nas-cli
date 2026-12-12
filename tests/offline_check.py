@@ -379,9 +379,26 @@ try:
     raise AssertionError("4502 accepted")
 except NasError as e:
     assert "4502" in str(e) and "background_optimizing" in str(e) and "--volume /volume1" in str(e), e
+    assert "with one volume" in str(e) and "not a permission" in str(e), e
 _dv = _DefVolSession("normal")
 assert _manage.pkg(_dv, types.SimpleNamespace(action="default-volume", pkg_id="volume1"))[1] == {"default_volume": "/volume1"}
 assert ("SYNO.Core.Package.Setting.Volume", "set", {"default_vol": "/volume1"}) in _dv.sent
+class _InstallSession(_DefVolSession):
+    def call(self, api, method, params=None, version=None, timeout=None):
+        if api == "SYNO.Core.Package" and method == "list":
+            return {"ok": True, "data": {"packages": []}}
+        if api == "SYNO.Core.Package.Installation" and method == "install":
+            self.sent.append((api, method, params))
+            return {"ok": False, "error": {"code": 4500}, "version": 1}  # stop here: only the parameters matter
+        return super().call(api, method, params, version, timeout)
+
+
+_is = _InstallSession("normal")
+try:  # no default volume (4501) and one volume: install goes to that volume, not volume_path null
+    _manage.pkg(_is, types.SimpleNamespace(action="install", pkg_id="Git", volume=None, timeout=1))
+except NasError:
+    pass
+assert [p["volume_path"] for a, m, p in _is.sent if m == "install"] == ["/volume1"], _is.sent
 try:
     _manage.pkg(_DefVolSession("normal"), types.SimpleNamespace(action="default-volume", pkg_id="/volume9"))
     raise AssertionError("unknown volume accepted")
