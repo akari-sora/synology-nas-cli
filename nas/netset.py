@@ -138,6 +138,9 @@ def change(s, args):
     from .rootexec import run_as_root
     if args.stage_dir:
         config.get()["deploy"]["stage_dir"] = args.stage_dir  # this run only
+    if s.backend_name == "password" and not config.get()["deploy"]["stage_dir"]:
+        raise NasError("net static/dhcp runs a root script and needs a staging folder: --stage-dir "
+                       "/SHARE/.nas-cli-deploy, or deploy.stage_dir (nas setup --stage-dir PATH); nothing changed")
     try:
         res = run_as_root(s, script.encode(), timeout=3 * WAIT + 120, task="nas-net", tolerate_errors=True)
     except NasError as e:

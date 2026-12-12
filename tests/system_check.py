@@ -103,6 +103,12 @@ raises(NasError, net, s, "static", "eth1", "192.168.31.5/24", want="usage: nas n
 forced = net(s, "--force", "static", "eth1", "10.0.0.5/24", "--gateway", "10.0.0.1", "--dns", "10.0.0.1")
 assert "WARNING (--force)" in forced[0][2] and not forced[1]["applied"], forced[0]
 
+# no staging folder: refused before anything runs
+_env.use_config({})
+raises(NasError, net, s, "--yes", *NOOP, want="nothing changed")
+assert not s.ran
+_env.use_config({"deploy": {"stage_dir": "/docker/.nas-cli-deploy"}})
+
 # apply the no-op; the check passes; two failed reads of the result are retried
 s.fail = 2
 lines, data, rc = net(s, "--yes", *NOOP)
