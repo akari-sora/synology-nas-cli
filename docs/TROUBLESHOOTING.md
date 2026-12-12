@@ -14,6 +14,8 @@ Common issues encountered when hardening or operating a Synology NAS with `nas`,
 - [10. Crashed or degraded pools and volumes (`reuse_N` after a reinstall)](#10-crashed-or-degraded-pools-and-volumes-reuse_n-after-a-reinstall)
 - [11. DSM not running: Synology Web Assistant answers (`sys_migrat`, `sys_crash`)](#11-dsm-not-running-synology-web-assistant-answers-sys_migrat-sys_crash)
 - [12. macOS keychain over SSH (`-25308`, "User interaction is not allowed")](#12-macos-keychain-over-ssh--25308-user-interaction-is-not-allowed)
+- [13. Container Manager: "Bind mount failed", database permission errors, default volume 4502](#13-container-manager-bind-mount-failed-database-permission-errors-default-volume-4502)
+- [14. Root-script commands: no staging folder, unknown account, two `nas` runs at once](#14-root-script-commands-no-staging-folder-unknown-account-two-nas-runs-at-once)
 
 ---
 
@@ -342,4 +344,48 @@ Error codes come from two layers: common session/dispatcher codes (`100`–`150`
 1. Log in on the Mac's screen once (Screen Sharing is enough), then run the command over SSH again.
 2. Or use another source over SSH: `credentials.op_password` (1Password with a service-account token), or `NAS_PASSWORD_COMMAND` with a store that works without the GUI. A `password_command` that calls `security find-generic-password` itself fails over SSH the same way; use the `keychain` source (`nas login --save`) for the automatic route.
 3. Do not run `nas` itself as a LaunchAgent on macOS 15+: it cannot reach the NAS (Local Network privacy).
+
+---
+
+## 13. Container Manager: "Bind mount failed", database permission errors, default volume 4502
+
+### Symptoms
+
+- `nas docker project build` (or Container Manager's Build) ends with `Error response from daemon: Bind mount failed: '/volume1/docker/APP/config' does not exist` and `Exit Code: 1`.
+- A database container (PostgreSQL, or GitLab's bundled one) keeps restarting with "data directory has invalid permissions" or similar.
+- `nas pkg default-volume /volume1` answers DSM code 4502.
+
+### Cause
+
+- Synology's Docker does not create missing host folders for bind mounts, unlike stock Docker.
+- Folders created inside a shared folder inherit the share's Synology ACL. A database that checks its directory mode (for example 700) sees the ACL instead and refuses to start.
+- 4502 is "space not ready". It was seen on a single-volume NAS while the new pool was still in its parity check (`background_optimizing`). The Package Center dialog hides the default-volume field when there is only one volume.
+
+### Fix
+
+1. Create the project with `nas docker project create NAME --share-path /docker/NAME --compose FILE`. It creates the missing bind-mount folders first.
+2. For databases add `--no-acl` (it needs a staging folder; see section 14). Root then creates the folders with mode 755 and no ACL. Folders that already exist are left alone, and symlinks are refused.
+3. Install packages with `nas pkg install ID --volume /volume1` until DSM accepts a default volume.
+
+---
+
+## 14. Root-script commands: no staging folder, unknown account, two `nas` runs at once
+
+### Symptoms
+
+- `root-exec`, `docker project create --no-acl`, `net static|dhcp` or `incident --deep` stop with "needs a staging folder".
+- They stop with "the signed-in account is unknown".
+- On a Mac reached over SSH, one of two `nas` commands started at the same time hangs.
+
+### Cause
+
+- These commands run as root through a temporary Task Scheduler task. The script is uploaded to a folder in a shared folder the account can write, and the result comes back through File Station from a private folder owned by the signed-in account.
+- A session without a known account (for example `NAS_SID`) cannot read that private folder.
+- Over SSH the keychain is read through a one-shot LaunchAgent (section 12). Two runs at once can collide on it.
+
+### Fix
+
+1. Pass `--stage-dir /SHARE/.nas-cli-stage`, or set it once with `nas setup --stage-dir PATH` (`deploy.stage_dir`).
+2. Sign in with a user name (`--backend password`) instead of a bare session id.
+3. Run `nas` commands one at a time on that Mac.
 

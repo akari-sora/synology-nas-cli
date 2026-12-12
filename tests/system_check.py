@@ -33,8 +33,8 @@ os.makedirs(os.path.join(ETC, "network-scripts"))
 for name, body in {
     "synonet": 'echo "$*" >> "$FAKE_LOG"\n',
     "ping": 'exit "${FAKE_PING_RC:-0}"\n',
-    "ip": 'case "$*" in *route*) echo "default via ${FAKE_ROUTE_GW:-192.168.31.1} dev eth1";; '
-          '*) echo "3: eth1    inet 192.168.31.157/24 brd 192.168.31.255 scope global eth1";; esac\n',
+    "ip": 'case "$*" in *route*) echo "default via ${FAKE_ROUTE_GW:-192.0.2.1} dev eth1";; '
+          '*) echo "3: eth1    inet 192.0.2.157/24 brd 192.0.2.255 scope global eth1";; esac\n',
 }.items():
     path = os.path.join(BIN, name)
     with open(path, "w") as f:
@@ -43,7 +43,7 @@ for name, body in {
 with open(os.path.join(ETC, "network-scripts", "ifcfg-eth1"), "w") as f:
     f.write("DEVICE=eth1\nBOOTPROTO=static\n")
 with open(os.path.join(ETC, "network"), "w") as f:
-    f.write("GATEWAY=192.168.31.1\n")
+    f.write("GATEWAY=192.0.2.1\n")
 LOG = os.path.join(ROOT, "synonet.log")
 os.environ.update(PATH=BIN + os.pathsep + os.environ["PATH"], FAKE_LOG=LOG)
 netset.SYNONET = os.path.join(BIN, "synonet")
@@ -53,10 +53,10 @@ netset.WAIT = 0
 
 IFACES = [{"ifname": "eth0", "ip": "169.254.56.3", "mask": "255.255.0.0", "status": "disconnected", "type": "lan",
            "use_dhcp": True},
-          {"ifname": "eth1", "ip": "192.168.31.157", "mask": "255.255.255.0", "status": "connected", "type": "lan",
+          {"ifname": "eth1", "ip": "192.0.2.157", "mask": "255.255.255.0", "status": "connected", "type": "lan",
            "use_dhcp": False},
           {"ifname": "pppoe", "ip": "", "mask": "", "type": "pppoe", "use_dhcp": True}]
-NETWORK = {"gateway": "192.168.31.1", "dns_primary": "192.168.31.1", "gateway_info": {"ifname": "eth1"}}
+NETWORK = {"gateway": "192.0.2.1", "dns_primary": "192.0.2.1", "gateway_info": {"ifname": "eth1"}}
 
 
 def answers(api, method, p):
@@ -83,31 +83,31 @@ def net(s, *argv):
 
 
 s = Flaky(os.path.join(ROOT, "nas"), extra=answers)
-NOOP = ("static", "eth1", "192.168.31.157/24", "--gateway", "192.168.31.1", "--dns", "192.168.31.1")
+NOOP = ("static", "eth1", "192.0.2.157/24", "--gateway", "192.0.2.1", "--dns", "192.0.2.1")
 lines, data, rc = net(s, *NOOP)
 assert rc == 0 and not data["applied"] and lines[-1] == "Plan only: apply with --yes" and "[same as now" in lines[0]
-assert data["commands"] == [f"{netset.SYNONET} --manual eth1 192.168.31.157 255.255.255.0",
-                            f"{netset.SYNONET} --set_gateway 192.168.31.1", f"{netset.SYNONET} --set_dns 192.168.31.1"]
+assert data["commands"] == [f"{netset.SYNONET} --manual eth1 192.0.2.157 255.255.255.0",
+                            f"{netset.SYNONET} --set_gateway 192.0.2.1", f"{netset.SYNONET} --set_dns 192.0.2.1"]
 assert not s.ran and not os.path.exists(LOG), "a plan sends nothing"
 raises(NasError, net, s, "static", "eth1", "10.0.0.5/24", "--gateway", "10.0.0.1", "--dns", "10.0.0.1",
-       want="not in eth1's current subnet (192.168.31.0/24)")
-raises(NasError, net, s, "static", "eth1", "192.168.31.157/24", "--gateway", "10.0.0.1", "--dns", "1.1.1.1",
-       want="gateway 10.0.0.1 is not in 192.168.31.0/24")
-raises(NasError, net, s, "static", "eth1", "192.168.31.255/24", "--gateway", "192.168.31.1", "--dns", "1.1.1.1",
+       want="not in eth1's current subnet (192.0.2.0/24)")
+raises(NasError, net, s, "static", "eth1", "192.0.2.157/24", "--gateway", "10.0.0.1", "--dns", "1.1.1.1",
+       want="gateway 10.0.0.1 is not in 192.0.2.0/24")
+raises(NasError, net, s, "static", "eth1", "192.0.2.255/24", "--gateway", "192.0.2.1", "--dns", "1.1.1.1",
        want="broadcast")
-raises(NasError, net, s, "static", "eth9", "192.168.31.5/24", "--gateway", "192.168.31.1", "--dns", "1.1.1.1",
+raises(NasError, net, s, "static", "eth9", "192.0.2.5/24", "--gateway", "192.0.2.1", "--dns", "1.1.1.1",
        want="not a LAN interface (have: eth0, eth1)")
-raises(NasError, net, s, "static", "eth1", "192.168.31.5", "--gateway", "192.168.31.1", "--dns", "1.1.1.1",
+raises(NasError, net, s, "static", "eth1", "192.0.2.5", "--gateway", "192.0.2.1", "--dns", "1.1.1.1",
        want="with the prefix")
-raises(NasError, net, s, "static", "eth1", "192.168.31.5/24", want="usage: nas net static")
+raises(NasError, net, s, "static", "eth1", "192.0.2.5/24", want="usage: nas net static")
 forced = net(s, "--force", "static", "eth1", "10.0.0.5/24", "--gateway", "10.0.0.1", "--dns", "10.0.0.1")
 assert "WARNING (--force)" in forced[0][2] and not forced[1]["applied"], forced[0]
 
 # the address this computer uses goes away: the plan says what to expect and how to check
-s.backend.origin = "https://192.168.31.157:5001"
-note = [l for l in net(s, "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1", "--dns", "1.1.1.1")[0]
+s.backend.origin = "https://192.0.2.157:5001"
+note = [l for l in net(s, "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1", "--dns", "1.1.1.1")[0]
         if l.startswith("NOTE:")]
-assert note and "new address 192.168.31.158" in note[0] and "--lan-origin https://192.168.31.158:5001" in note[0], note
+assert note and "new address 192.0.2.158" in note[0] and "--lan-origin https://192.0.2.158:5001" in note[0], note
 assert any("DHCP can replace" in l for l in net(s, "dhcp", "eth1")[0])
 assert not any(l.startswith("NOTE:") for l in net(s, *NOOP)[0]), "re-applying the same address keeps the session"
 s.backend.origin = "https://192.0.2.10:5001"
@@ -122,12 +122,12 @@ _env.use_config({"deploy": {"stage_dir": "/docker/.nas-cli-deploy"}})
 s.fail = 2
 lines, data, rc = net(s, "--yes", *NOOP)
 assert rc == 0 and data["applied"] and data["result"] == "ok" and s.fail == 0, (rc, data["result"], data["output"])
-assert open(LOG).read().splitlines() == ["--manual eth1 192.168.31.157 255.255.255.0", "--set_gateway 192.168.31.1",
-                                         "--set_dns 192.168.31.1"]
+assert open(LOG).read().splitlines() == ["--manual eth1 192.0.2.157 255.255.255.0", "--set_gateway 192.0.2.1",
+                                         "--set_dns 192.0.2.1"]
 backups = os.listdir(netset.BACKUP_DIR)
 assert len(backups) == 1 and sorted(os.listdir(os.path.join(netset.BACKUP_DIR, backups[0]))) == ["ifcfg-eth1", "network"]
-assert data["now"]["ip"] == "192.168.31.157" and lines[-1].startswith("result: ok; eth1 now static 192.168.31.157")
-assert "before: 192.168.31.157/24 default via 192.168.31.1" in data["output"], data["output"]
+assert data["now"]["ip"] == "192.0.2.157" and lines[-1].startswith("result: ok; eth1 now static 192.0.2.157")
+assert "before: 192.0.2.157/24 default via 192.0.2.1" in data["output"], data["output"]
 assert s.tasks == {} and "NET_RESULT" not in "\n".join(lines)
 
 # the gateway does not answer: the script restores the static setup from before; exit 1
@@ -136,15 +136,15 @@ os.environ["FAKE_PING_RC"] = "1"
 lines, data, rc = net(s, "--yes", *NOOP)
 os.environ.pop("FAKE_PING_RC")
 assert rc == 1 and data["result"] == "reverted", data["output"]
-assert data["revert_to"] == {"dhcp": False, "ip": "192.168.31.157", "mask": "255.255.255.0", "gateway": "192.168.31.1",
-                             "dns": "192.168.31.1"}, data["revert_to"]
-assert open(LOG).read().splitlines()[-3:] == ["--manual eth1 192.168.31.157 255.255.255.0", "--set_gateway 192.168.31.1",
-                                              "--set_dns 192.168.31.1"]
-assert "gateway 192.168.31.1 does not answer ping" in data["output"] and "--dhcp" not in open(LOG).read()
+assert data["revert_to"] == {"dhcp": False, "ip": "192.0.2.157", "mask": "255.255.255.0", "gateway": "192.0.2.1",
+                             "dns": "192.0.2.1"}, data["revert_to"]
+assert open(LOG).read().splitlines()[-3:] == ["--manual eth1 192.0.2.157 255.255.255.0", "--set_gateway 192.0.2.1",
+                                              "--set_dns 192.0.2.1"]
+assert "gateway 192.0.2.1 does not answer ping" in data["output"] and "--dhcp" not in open(LOG).read()
 
 # the default route goes elsewhere: reverted too
 os.remove(LOG)
-os.environ["FAKE_ROUTE_GW"] = "192.168.31.254"
+os.environ["FAKE_ROUTE_GW"] = "192.0.2.254"
 assert net(s, "--yes", *NOOP)[1]["result"] == "reverted"
 os.environ.pop("FAKE_ROUTE_GW")
 

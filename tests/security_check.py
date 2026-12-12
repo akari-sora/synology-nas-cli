@@ -229,14 +229,14 @@ printf '%s\n%s\n' "$addr" "$gw" > "$FAKE_STATE"
     "ip": r'''addr=$(sed -n 1p "$FAKE_STATE"); gw=$(sed -n 2p "$FAKE_STATE")
 case "$*" in
   *route*) [ -n "$gw" ] && echo "default via $gw dev eth1";;
-  *) [ -n "$addr" ] && echo "3: eth1    inet $addr brd 192.168.31.255 scope global eth1";;
+  *) [ -n "$addr" ] && echo "3: eth1    inet $addr brd 192.0.2.255 scope global eth1";;
 esac
 ''',
 }.items():
     with open(os.path.join(NB, name), "w") as f:
         f.write("#!/bin/sh\n" + body)
     os.chmod(os.path.join(NB, name), 0o755)
-for rel, text in (("network-scripts/ifcfg-eth1", "DEVICE=eth1\n"), ("network", "GATEWAY=192.168.31.1\n")):
+for rel, text in (("network-scripts/ifcfg-eth1", "DEVICE=eth1\n"), ("network", "GATEWAY=192.0.2.1\n")):
     with open(os.path.join(ETC, rel), "w") as f:
         f.write(text)
 os.environ.update(PATH=NB + os.pathsep + os.environ["PATH"], FAKE_LOG=LOG, FAKE_STATE=STATE)
@@ -244,9 +244,9 @@ netset.SYNONET = os.path.join(NB, "synonet")
 netset.IFCFG_DIR, netset.NETWORK_FILE = os.path.join(ETC, "network-scripts"), os.path.join(ETC, "network")
 netset.BACKUP_DIR = os.path.join(BASE, "netbackup")
 netset.WAIT = 0
-IFACES = [{"ifname": "eth1", "ip": "192.168.31.157", "mask": "255.255.255.0", "status": "connected", "type": "lan",
+IFACES = [{"ifname": "eth1", "ip": "192.0.2.157", "mask": "255.255.255.0", "status": "connected", "type": "lan",
            "use_dhcp": False}]
-NETWORK = {"gateway": "192.168.31.1", "dns_primary": "192.168.31.1", "gateway_info": {"ifname": "eth1"}}
+NETWORK = {"gateway": "192.0.2.1", "dns_primary": "192.0.2.1", "gateway_info": {"ifname": "eth1"}}
 
 
 def net_session():
@@ -282,7 +282,7 @@ def following_net_session():
 
 def net_run(s, *argv, env=None):
     with open(STATE, "w") as f:
-        f.write("192.168.31.157/24\n192.168.31.1\n")
+        f.write("192.0.2.157/24\n192.0.2.1\n")
     if os.path.exists(LOG):
         os.remove(LOG)
     old = {k: os.environ.get(k) for k in (env or {})}
@@ -303,20 +303,20 @@ def synonet_calls():
 
 @check
 def m3_static_failure_reverts_to_the_previous_static_setup():
-    lines, data, rc = net_run(net_session(), "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1",
-                              "--dns", "192.168.31.1", env={"FAKE_PING_RC": "1"})
+    lines, data, rc = net_run(net_session(), "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1",
+                              "--dns", "192.0.2.1", env={"FAKE_PING_RC": "1"})
     calls = synonet_calls()
     assert rc == 1 and data["result"] == "reverted", (data["result"], data["output"])
     assert "--dhcp eth1" not in calls, calls
-    assert calls[-3:] == ["--manual eth1 192.168.31.157 255.255.255.0", "--set_gateway 192.168.31.1",
-                          "--set_dns 192.168.31.1"], calls
+    assert calls[-3:] == ["--manual eth1 192.0.2.157 255.255.255.0", "--set_gateway 192.0.2.1",
+                          "--set_dns 192.0.2.1"], calls
 
 
 @check
 def m3_new_address_must_be_on_the_interface():
-    lines, data, rc = net_run(net_session(), "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1",
-                              "--dns", "192.168.31.1", env={"FAKE_MANUAL_IGNORE": "1"})
-    assert rc == 1 and data["result"] == "reverted" and "192.168.31.158" in data["output"], (data["result"],
+    lines, data, rc = net_run(net_session(), "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1",
+                              "--dns", "192.0.2.1", env={"FAKE_MANUAL_IGNORE": "1"})
+    assert rc == 1 and data["result"] == "reverted" and "192.0.2.158" in data["output"], (data["result"],
                                                                                               data["output"])
 
 
@@ -325,8 +325,8 @@ def m3_dhcp_without_a_lease_reverts_to_the_previous_static_setup():
     lines, data, rc = net_run(net_session(), "dhcp", "eth1", env={"FAKE_DHCP_ADDR": "", "FAKE_DHCP_GW": ""})
     calls = synonet_calls()
     assert rc == 1 and data["result"] == "reverted", (data["result"], data["output"])
-    assert calls[0] == "--dhcp eth1" and calls[-3:] == ["--manual eth1 192.168.31.157 255.255.255.0",
-                                                        "--set_gateway 192.168.31.1", "--set_dns 192.168.31.1"], calls
+    assert calls[0] == "--dhcp eth1" and calls[-3:] == ["--manual eth1 192.0.2.157 255.255.255.0",
+                                                        "--set_gateway 192.0.2.1", "--set_dns 192.0.2.1"], calls
 
 
 @check
@@ -335,10 +335,10 @@ def m3_revert_from_dhcp_goes_back_to_dhcp():
     saved = IFACES
     IFACES = [dict(IFACES[0], use_dhcp=True)]
     try:
-        lines, data, rc = net_run(net_session(), "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1",
-                                  "--dns", "192.168.31.1",
-                                  env={"FAKE_PING_RC": "1", "FAKE_DHCP_ADDR": "192.168.31.157/24",
-                                       "FAKE_DHCP_GW": "192.168.31.1"})
+        lines, data, rc = net_run(net_session(), "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1",
+                                  "--dns", "192.0.2.1",
+                                  env={"FAKE_PING_RC": "1", "FAKE_DHCP_ADDR": "192.0.2.157/24",
+                                       "FAKE_DHCP_GW": "192.0.2.1"})
     finally:
         IFACES = saved
     assert data["result"] == "reverted" and synonet_calls()[-1] == "--dhcp eth1", synonet_calls()
@@ -366,7 +366,7 @@ def m3_previous_values_are_validated_before_they_go_into_the_script():
     global IFACES, NETWORK
     saved = IFACES, NETWORK
     try:
-        IFACES = [dict(saved[0][0], ip="192.168.31.157; touch /tmp/x", mask="255.255.255.0")]
+        IFACES = [dict(saved[0][0], ip="192.0.2.157; touch /tmp/x", mask="255.255.255.0")]
         try:
             net_run(net_session(), "dhcp", "eth1")
             raise AssertionError("an unparsable current address was accepted for the revert")
@@ -377,31 +377,31 @@ def m3_previous_values_are_validated_before_they_go_into_the_script():
                                                                                  "FAKE_DHCP_GW": ""})
         assert data["revert_to"] == {"dhcp": True} and synonet_calls()[-1] == "--dhcp eth1", data["revert_to"]
         IFACES, NETWORK = saved[0], dict(saved[1], gateway="", dns_primary="")
-        lines, data, rc = net_run(net_session(), "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1",
-                                  "--dns", "192.168.31.1", env={"FAKE_PING_RC": "1"})
-        assert data["revert_to"] == {"dhcp": False, "ip": "192.168.31.157", "mask": "255.255.255.0", "gateway": None,
+        lines, data, rc = net_run(net_session(), "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1",
+                                  "--dns", "192.0.2.1", env={"FAKE_PING_RC": "1"})
+        assert data["revert_to"] == {"dhcp": False, "ip": "192.0.2.157", "mask": "255.255.255.0", "gateway": None,
                                      "dns": None}, data["revert_to"]
-        assert synonet_calls()[-1] == "--manual eth1 192.168.31.157 255.255.255.0", synonet_calls()  # no '' gateway
+        assert synonet_calls()[-1] == "--manual eth1 192.0.2.157 255.255.255.0", synonet_calls()  # no '' gateway
     finally:
         IFACES, NETWORK = saved
 
 
 @check
 def l2_a_change_dsm_then_reports_is_ok():
-    lines, data, rc = net_run(following_net_session(), "static", "eth1", "192.168.31.158/24", "--gateway",
-                              "192.168.31.1", "--dns", "192.168.31.2")
+    lines, data, rc = net_run(following_net_session(), "static", "eth1", "192.0.2.158/24", "--gateway",
+                              "192.0.2.1", "--dns", "192.0.2.2")
     assert rc == 0 and data["result"] == "ok", (data["result"], data["output"])
-    assert data["now"]["ip"] == "192.168.31.158" and data["now"]["dns"] == "192.168.31.2", data["now"]
-    lines, data, rc = net_run(following_net_session(), "dhcp", "eth1", env={"FAKE_DHCP_ADDR": "192.168.31.50/24",
-                                                                           "FAKE_DHCP_GW": "192.168.31.1"})
+    assert data["now"]["ip"] == "192.0.2.158" and data["now"]["dns"] == "192.0.2.2", data["now"]
+    lines, data, rc = net_run(following_net_session(), "dhcp", "eth1", env={"FAKE_DHCP_ADDR": "192.0.2.50/24",
+                                                                           "FAKE_DHCP_GW": "192.0.2.1"})
     assert rc == 0 and data["result"] == "ok" and data["now"]["dhcp"], (data["result"], data["now"])
 
 
 @check
 def l2_result_must_match_the_read_back():
     # the NAS reports success, but the interface still has the old address (the fake API never changes)
-    lines, data, rc = net_run(net_session(), "static", "eth1", "192.168.31.158/24", "--gateway", "192.168.31.1",
-                              "--dns", "192.168.31.1")
+    lines, data, rc = net_run(net_session(), "static", "eth1", "192.0.2.158/24", "--gateway", "192.0.2.1",
+                              "--dns", "192.0.2.1")
     assert rc == 1 and data["result"] != "ok", (rc, data["result"])
 
 

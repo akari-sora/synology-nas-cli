@@ -381,7 +381,7 @@ class FileStationSession:
         return 404, {}, "", {}
 
 
-GITLAB_ID = "d3c5f9ef-88ae-40a6-8f4d-7f86cb68733b"
+GITLAB_ID = "0f3a2c1e-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
 
 
 class DockerSession(FileStationSession):
