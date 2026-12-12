@@ -489,6 +489,10 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
             return False
         if body and body.rstrip().endswith("}"):
             try:
+                json.loads(body)
+            except ValueError:
+                return False  # still being written
+            try:
                 got["data"] = _parse(body, token, what)
             except NasError as e:
                 got["error"] = str(e)
