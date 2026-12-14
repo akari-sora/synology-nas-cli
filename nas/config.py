@@ -108,6 +108,10 @@ DEFAULTS = {
         "dsm_webhook_template": "Warning",
     },
     "upgrade": {"lang": "enu", "cache_dir": "~/.cache/synology-nas-cli/pat"},
+    "mcp": {
+        # `nas mcp` tool fs_get writes downloads only into this folder (created with mode 700 when missing).
+        "download_dir": "~/Downloads/nas-cli",
+    },
     "incident": {
         # `incident fix`: retention for snapshot schedules it creates, and their time of day.
         "snapshot_retain_days": 14,

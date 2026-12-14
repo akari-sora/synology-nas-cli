@@ -64,18 +64,28 @@ def _call_line(c: dict) -> str:
             + (f"  ({c['note']})" if c.get("note") else ""))
 
 
-def _send(s, calls: list, timeouts: dict | None = None) -> list:
-    """Send the calls in order; a failure names the step and what went through before it."""
+def _step(c: dict) -> str:
+    return (c["api"][len(MP):] if c["api"].startswith(MP) else c["api"]) + " " + c["method"]
+
+
+def _send(s, calls: list, timeouts: dict | None = None, before: list = (), hint: str = "", after: list = ()) -> list:
+    """Send the calls in order. A failure names the step, every call that went through before it (`before`: calls
+    an earlier _send of the same change sent), the ones not sent (with `after`: the later stages), and `hint` (how
+    to finish or undo)."""
     done = []
-    for c in calls:
+    for n, c in enumerate(calls):
         r = s.call(c["api"], c["method"], params=c["params"], version=c["version"],
                    timeout=(timeouts or {}).get(c["method"]))
         try:
             d = _need(c["api"], r)
         except NasError as e:
-            raise NasError(f"{c['api']} {c['method']} failed: {e}"
-                           + (f" (sent before it: {', '.join(x['api'].rsplit('.', 1)[-1] + ' ' + x['method'] for x in done)})"
-                              if done else " (nothing else was sent)"))
+            sent = list(before) + done
+            raise NasError(f"{_step(c)} failed: {e}"
+                           + (f" (sent before it: {', '.join(_step(x) for x in sent)}" if sent else
+                              " (nothing else was sent")
+                           + (f"; not sent: {', '.join(_step(x) for x in list(calls[n + 1:]) + list(after))})"
+                              if list(calls[n + 1:]) + list(after) else ")")
+                           + (f". {hint}" if hint else ""))
         done.append(dict(c, answer=d))
     return done
 
@@ -85,12 +95,16 @@ def _plan(title: str, calls: list) -> list:
 
 
 def _write(s, args, question: str, title: str, calls: list, data: dict, verify, timeouts: dict | None = None,
-           lines_extra: list | None = None) -> tuple:
+           lines_extra: list | None = None, refresh=None) -> tuple:
+    """refresh(): the calls built again from a fresh read, right before sending (read-modify-write: the settings
+    may have changed while the plan waited for a yes)."""
     data.update(calls=calls)
     lines = _plan(title, calls) + list(lines_extra or [])
 
     def send():
-        data["answers"] = [scrub(x.get("answer")) for x in _send(s, calls, timeouts)]
+        now = refresh() if refresh else calls
+        data["calls"] = now
+        data["answers"] = [scrub(x.get("answer")) for x in _send(s, now, timeouts)]
 
     return _apply(args, question, lines, data, send, verify)
 
@@ -118,19 +132,33 @@ def setup_values(domain: str, hostname: str) -> dict:
             "name": domain, "desc": "", "default_alias_pattern": "<a>", "is_automatically_adding_users": True}
 
 
+def _env_problem(answer) -> str | None:
+    """CreateWizard env_check: the UI only looks at success / the error code; an answer that names a failure
+    anyway (has_fail, success false, a non-empty fail/error list) stops the setup here too."""
+    if not isinstance(answer, dict):
+        return None
+    bad = [k for k in ("has_fail", "fail", "failed", "fail_list", "error", "errors") if answer.get(k)]
+    if answer.get("success") is False:
+        bad.append("success: false")
+    return ", ".join(bad) or None
+
+
 def setup(s, args):
     from .manage import _packages
     if args.rest:
         raise NasError("usage: nas mail setup --domain example.com [--hostname mail.example.com] [--volume /volume1] "
-                       "[--ip IP]")
+                       "[--ip IP] [--resume]")
     if not args.domain:
         raise NasError("nas mail setup needs --domain (the primary mail domain, e.g. example.com); nothing was sent")
     domain = _fqdn(args.domain, "--domain")
     hostname = _fqdn(args.hostname or "mail." + domain, "--hostname")
+    if args.resume:
+        return _setup_resume(s, args, domain, hostname)
     init = _need(MP + "Util", s.call(MP + "Util", "initial_check", version=2))
     if init.get("plusserver_initialized"):
         raise NasError("MailPlus Server is set up already (Util initial_check: plusserver_initialized true); "
-                       "nothing was sent (nas mail status; nas mail domain add NAME for another domain)")
+                       "nothing was sent (nas mail status; nas mail domain add NAME for another domain; after a "
+                       "setup that stopped past Cluster setup: nas mail setup --domain D --resume)")
     if args.ip:
         ip = _ip(args.ip, "--ip")
     else:
@@ -163,16 +191,33 @@ def setup(s, args):
     calls = first + [cluster] + rest
     data = {"action": "setup", "domain": domain, "hostname": hostname, "ip": ip, "volume": "/" + vol}
 
+    resume = f"nas mail setup --domain {domain} --hostname {hostname} --resume --yes"
+
     def send():
-        done = _send(s, first)
+        done = _send(s, first, hint="Only checks were sent: fix the cause, then run nas mail setup again.",
+                     after=[cluster] + rest)
+        bad = _env_problem(done[0].get("answer"))
+        if bad:
+            raise NasError(f"CreateWizard env_check answered {bad}; only checks were sent (nas mail status)")
         weight = (done[1].get("answer") or {}).get("weight")
-        if weight is None:
+        if weight is None or isinstance(weight, (bool, dict, list)):
             raise NasError("CreateWizard get_node_weight gave no weight; only the checks were sent")
         cluster["params"]["mailer_info"][0]["weight"] = weight
-        _send(s, [cluster], {"setup": 300})
-        _send(s, rest)
         data["weight"] = weight
+        _send(s, [cluster], {"setup": 300}, before=first, after=rest,
+              hint="MailPlus Server's wizard undoes a failed setup with Cluster cleanup before the next try: "
+                   "nas api SYNO.MailPlusServer.Cluster cleanup --version 1 --allow-write, then nas mail setup again.")
+        _send(s, rest, before=first + [cluster],
+              hint=f"The cluster is set up; send the remaining steps with: {resume}")
 
+    data["calls"] = calls
+    lines = _plan(f"set up MailPlus Server on {ip} (single server, mail data on /{vol}) with primary domain {domain}, "
+                  f"host name {hostname}", calls) + [
+        f"If a step after Cluster setup fails, the error names the rest; {resume} sends it."]
+    return _apply(args, "Set up MailPlus Server", lines, data, send, _setup_verify(s, data, domain, hostname))
+
+
+def _setup_verify(s, data: dict, domain: str, hostname: str):
     def verify():
         ok = bool(_need(MP + "Util", s.call(MP + "Util", "initial_check", version=2)).get("plusserver_initialized"))
         prim = [d for d in _domains(s) if d["is_primary"]]
@@ -181,11 +226,39 @@ def setup(s, args):
                  f"{clean(_t(data['primary_domain']), 80)}; host name {hostname}",
                  f"Next: nas mail dkim {domain} --generate --enable --yes; nas mail dns {domain} --public-ip IP; "
                  "nas mail license activate USER --yes"], ok and data["primary_domain"] == domain)
+    return verify
 
-    data["calls"] = calls
-    lines = _plan(f"set up MailPlus Server on {ip} (single server, mail data on /{vol}) with primary domain {domain}, "
-                  f"host name {hostname}", calls)
-    return _apply(args, "Set up MailPlus Server", lines, data, send, verify)
+
+def _setup_resume(s, args, domain: str, hostname: str):
+    """The steps after Cluster setup (SMTP, SMTP.General, IMAP/POP3, primary domain), for a setup that stopped
+    there: refused when no MailPlus server is listed (Cluster setup did not run) or a primary domain exists."""
+    for opt in ("volume", "ip"):
+        if getattr(args, opt, None):
+            raise NasError(f"--resume does not take --{opt} (Cluster setup is done already)")
+    servers = (_need(MP + "ServerList", s.call(MP + "ServerList", "list", version=1)) or {}).get("server_list") or []
+    if not servers:
+        raise NasError("--resume: no MailPlus server is listed (ServerList), so Cluster setup has not run: "
+                       "nas mail setup without --resume; nothing was sent")
+    doms = _domains(s)
+    prim = [d for d in doms if d["is_primary"]]
+    if prim:
+        raise NasError(f"--resume: {clean(prim[0]['name'], 80)} is the primary domain already, so the setup is "
+                       "complete; nothing was sent (nas mail status)")
+    if any((d["name"] or "").lower() == domain for d in doms):
+        raise NasError(f"--resume: {domain} exists but is not primary: nas mail domain primary {domain}; "
+                       "nothing was sent")
+    values = setup_values(domain, hostname)
+    calls = [_call(MP + "Service.SMTP", "set", 1, values), _call(GENERAL, "set", 3, values),
+             _call(MP + "IMAP_POP3", "set", 1, values), _call(DOMAIN, "create_primary", 1, values)]
+    data = {"action": "setup", "resume": True, "domain": domain, "hostname": hostname, "calls": calls}
+    lines = _plan(f"finish the MailPlus Server setup: SMTP, IMAP/POP3 and primary domain {domain}, host name "
+                  f"{hostname} (Cluster setup went through before)", calls)
+
+    def send():
+        _send(s, calls, hint=f"Run {' '.join(['nas mail setup --domain', domain, '--hostname', hostname])} "
+                             "--resume --yes again once the cause is fixed.")
+
+    return _apply(args, "Finish the MailPlus Server setup", lines, data, send, _setup_verify(s, data, domain, hostname))
 
 
 # --- domains and host name --------------------------------------------------------------------------------------
@@ -242,7 +315,7 @@ def hostname_cmd(s, args):
     if len(args.rest) != 1:
         raise NasError("usage: nas mail hostname mail.example.com")
     new = _fqdn(args.rest[0], "host name")
-    cur = _need(GENERAL, s.call(GENERAL, "get", version=3))
+    cur = _read_settings(s, GENERAL, "get", 3, GENERAL_KEYS)
     data = {"action": "hostname", "before": cur.get("hostname"), "hostname": new}
     if (cur.get("hostname") or "").lower() == new:
         return [f"host name is {new} already; nothing to do"], dict(data, calls=[], applied=False,
@@ -254,10 +327,14 @@ def hostname_cmd(s, args):
         data["after"] = now
         return [f"host name {clean(_t(cur.get('hostname')), 120)} -> {clean(_t(now), 120)}"], now == new
 
+    def refresh():
+        return [_call(GENERAL, "set", 3, dict(_read_settings(s, GENERAL, "get", 3, GENERAL_KEYS), hostname=new),
+                      "every field as read, host name changed")]
+
     return _write(s, args, f"Change the host name to {new}", f"change the SMTP host name "
                   f"{clean(_t(cur.get('hostname')), 120)} -> {new}", calls, data, verify,
                   lines_extra=["The A record of the host name, the MX records and the PTR of the public address "
-                               "should name it too (nas mail dns DOMAIN --public-ip IP)."])
+                               "should name it too (nas mail dns DOMAIN --public-ip IP)."], refresh=refresh)
 
 
 # --- DKIM ---------------------------------------------------------------------------------------------------------
@@ -310,9 +387,9 @@ def dkim(s, args):
         raise NasError("--enable or --disable, not both")
     if args.bits and not args.generate:
         raise NasError("--bits goes with --generate")
-    selector = args.selector or st["selector"] or "mail"
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", selector):
-        raise NasError(f"--selector {clean(selector, 60)!r}: letters, digits and '-' only")
+    if args.selector and (len(args.selector) > 200 or not _SELECTOR.fullmatch(args.selector)):
+        raise NasError(f"--selector {clean(args.selector, 60)!r}: DNS labels (letters, digits, '-') joined by '.'")
+    selector = args.selector or st["selector"] or "mail"  # an existing selector is kept as MailPlus Server has it
     if args.enable and not st["public_key"] and not args.generate:
         raise NasError(f"{d['name']} has no DKIM key yet: add --generate; nothing was sent")
     calls = []
@@ -343,6 +420,9 @@ def dkim(s, args):
 
 
 # --- DNS records -----------------------------------------------------------------------------------------------------
+
+_SELECTOR = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+
 
 def _ptr_generic(ptr: str, ip: str) -> bool:
     o = ip.split(".")
@@ -435,32 +515,46 @@ def dns(s, args):
 
 # --- anti-spam, anti-virus, postscreen ------------------------------------------------------------------------------
 
-def _scalars(d: dict, drop=()) -> dict:
-    """The fields of a settings object a form sends back: values that are not objects, without `drop`."""
-    return {k: v for k, v in d.items() if not isinstance(v, dict) and k not in drop}
+# Keys a settings answer must have before nas sends it back changed (an answer without them is not the object this
+# tool knows: sending it back could reset what is missing).
+GENERAL_KEYS = ("hostname", "message_size_limit", "max_recipients", "enable_smtp_auth")
+SPAM_KEYS = ("enable", "enable_postscreen", "enable_greylist", "spam_engine", "required_score")
+AV_KEYS = ("enable", "anti_virus_engine", "virus_action")
+
+
+def _read_settings(s, api: str, method: str, version: int, keys: tuple) -> dict:
+    cur = _need(api, s.call(api, method, version=version))
+    missing = [k for k in keys if not isinstance(cur, dict) or k not in cur]
+    if missing:
+        raise NasError(f"{_step({'api': api, 'method': method})} v{version} answered without "
+                       f"{', '.join(missing)}: not sending those settings back; nothing was sent")
+    return cur
+
+
+def _toggle_call(what: str, cur: dict, want: bool) -> dict:
+    """The call MailPlus Server's UI sends: its settings dialogs send the whole object they read (engine objects
+    included) with their changes applied; the postscreen switch sends only its two flags."""
+    if what == "antivirus":
+        return _call(SECURITY, "set_antivirus", 3, {"anti_virus": dict(cur, enable=want)},
+                     "the anti-virus settings as read, enable changed")
+    if what == "antispam":
+        return _call(SECURITY, "set_spam", 4, {"spamassassin": dict(cur, enable=want),
+                                               "enable_postscreen": cur["enable_postscreen"],
+                                               "enable_greylist": cur["enable_greylist"]},
+                     "the anti-spam settings as read, enable changed")
+    return _call(SECURITY, "set_spam", 4, {"enable_postscreen": want, "enable_greylist": cur["enable_greylist"]},
+                 "without spamassassin, as the UI sends it while the engine status is checked")
 
 
 def toggle(s, args, what: str):
     if len(args.rest) != 1 or args.rest[0] not in ("on", "off"):
         raise NasError(f"usage: nas mail {what} on|off")
     want = args.rest[0] == "on"
-    if what == "antivirus":
-        cur = _need(SECURITY, s.call(SECURITY, "get_antivirus", version=3))
-        field = "enable"
-        calls = [_call(SECURITY, "set_antivirus", 3, {"anti_virus": dict(_scalars(cur, ("status",)), enable=want)},
-                       "the anti-virus settings as read, enable changed")]
-    else:
-        cur = _need(SECURITY, s.call(SECURITY, "get_spam", version=4))
-        field = "enable" if what == "antispam" else "enable_postscreen"
-        if what == "antispam":
-            spam = dict(_scalars(cur, ("status", "enable_postscreen", "enable_greylist")), enable=want)
-            params = {"spamassassin": spam, "enable_postscreen": cur.get("enable_postscreen"),
-                      "enable_greylist": cur.get("enable_greylist")}
-            note = "the anti-spam settings as read, enable changed"
-        else:
-            params = {"enable_postscreen": want, "enable_greylist": cur.get("enable_greylist")}
-            note = "without spamassassin, as the UI sends it while the engine status is checked"
-        calls = [_call(SECURITY, "set_spam", 4, params, note)]
+    read = (lambda: _read_settings(s, SECURITY, "get_antivirus", 3, AV_KEYS)) if what == "antivirus" else (
+        lambda: _read_settings(s, SECURITY, "get_spam", 4, SPAM_KEYS))
+    field = "enable_postscreen" if what == "postscreen" else "enable"
+    cur = read()
+    calls = [_toggle_call(what, cur, want)]
     label = {"antispam": "anti-spam", "antivirus": "anti-virus", "postscreen": "postscreen"}[what]
     data = {"action": what, "before": cur.get(field), "want": want}
     if bool(cur.get(field)) == want:
@@ -468,14 +562,13 @@ def toggle(s, args, what: str):
             data, calls=[], applied=False, dry_run=bool(args.dry_run)), 0
 
     def verify():
-        now = _need(SECURITY, s.call(SECURITY, "get_antivirus", version=3) if what == "antivirus" else
-                    s.call(SECURITY, "get_spam", version=4))
+        now = read()
         data.update(after=now.get(field), status=now.get("status"))
         return [f"{label}: {'on' if now.get(field) else 'off'}" + (f" (engine {clean(now['status'], 40)})"
                                                                   if now.get("status") else "")], bool(now.get(field)) == want
 
     return _write(s, args, f"Turn {label} {'on' if want else 'off'}", f"turn {label} {'on' if want else 'off'}",
-                  calls, data, verify)
+                  calls, data, verify, refresh=lambda: [_toggle_call(what, read(), want)])
 
 
 # --- licenses ----------------------------------------------------------------------------------------------------------
@@ -587,7 +680,7 @@ def send_test(s, args):
         prim = [d for d in _domains(s) if d["is_primary"]]
         if not prim:
             raise NasError("no primary mail domain to send from: pass --from ADDR; nothing was sent")
-        sender = f"postmaster@{prim[0]['name']}"
+        sender = _addr(f"postmaster@{prim[0]['name']}", "the default sender (postmaster@ the primary domain)")
     if getattr(args, "stage_dir", None):
         config.get()["deploy"]["stage_dir"] = args.stage_dir  # this run only
     if s.backend_name == "password" and not config.get()["deploy"]["stage_dir"]:

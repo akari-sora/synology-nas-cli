@@ -130,7 +130,7 @@ for n, x in tools.items():  # every mail tool says whether it writes; writes tak
         assert ("confirm" in x["inputSchema"]["properties"]) == (n in MAIL_WRITES), n
 assert tools["docker_project_update"]["annotations"] == mcp.WRITE and "confirm" in tools["docker_project_update"][
     "inputSchema"]["properties"]
-assert tools["fs_get"]["annotations"] == mcp.LOCAL_WRITE and not tools["fs_get"]["annotations"]["readOnlyHint"]
+assert tools["fs_get"]["annotations"] == mcp.WRITE and "confirm" in tools["fs_get"]["inputSchema"]["properties"]
 assert tools["api_read_batch"]["annotations"] == mcp.READ
 for x in tools.values():
     low = x["description"].lower()
@@ -261,6 +261,35 @@ assert r["error"]["code"] == -32602 and "does not start with" in r["error"]["mes
 assert rpc("tools/call", {"name": "mail_quarantine_delete", "arguments": {"kind": "virus"}})["error"]["code"] == -32602
 assert rpc("tools/call", {"name": "mail_queue", "arguments": {"limit": mcp.MAX_LIMIT + 1}})["error"]["code"] == -32602
 assert rpc("tools/call", {"name": "mail_log", "arguments": {"limit": mcp.MAX_LIMIT + 1}})["error"]["code"] == -32602
+# an integer enum outside its values is -32602 and the server keeps answering; so is an unexpected check failure
+r = rpc("tools/call", {"name": "mail_dkim_set", "arguments": {"domain": "example.com", "bits": 3072}})
+assert r["error"]["code"] == -32602 and "1024, 2048, 4096" in r["error"]["message"], r
+_real_check = mcp._check_args
+mcp._check_args = lambda *a: 1 / 0
+_err = sys.stderr
+sys.stderr = io.StringIO()
+try:
+    assert rpc("tools/call", {"name": "status", "arguments": {}})["error"]["code"] == -32602
+finally:
+    sys.stderr = _err
+    mcp._check_args = _real_check
+assert rpc("ping")["result"] == {}, "the server is still up"
+# parameter names that are the request's own fields are refused before anything is sent
+before = len(sessions[0].sent)
+for a in ({"api": "SYNO.Core.System", "method": "info", "params": {"api": "SYNO.Core.FileServ.SMB"}},
+          {"api": "SYNO.Core.System", "method": "info", "params": {"method": "set"}},
+          {"api": "SYNO.Core.System", "method": "info", "params": {"Version": 1}},
+          {"api": "SYNO.Core.System", "method": "info", "params": {"_sid": "x"}},
+          {"api": "SYNO.Core.System", "method": "info", "params": {"SynoToken": "x"}}):
+    r = rpc("tools/call", {"name": "api_read", "arguments": a})
+    assert r["error"]["code"] == -32602 and "request's own fields" in r["error"]["message"], (a, r)
+r = rpc("tools/call", {"name": "api_read_batch", "arguments": {"calls": [
+    {"api": "SYNO.Core.System", "method": "info", "params": {"method": "set"}}]}})
+assert r["error"]["code"] == -32602 and "request's own fields" in r["error"]["message"], r
+r = rpc("tools/call", {"name": "api_read_batch", "arguments": {"calls": [{"api": "SYNO.Core.System", "method": "info",
+                                                                           "extra": 1}]}})
+assert r["error"]["code"] == -32602, r
+assert len(sessions[0].sent) == before, "nothing was sent"
 # a string that becomes a positional CLI argument may not start with '-' (it would read as an option)
 for tool, a in (("fs_ls", {"path": "--help"}), ("docker_logs", {"container": "-h"}),
                 ("docker_project", {"project": "--yes"}), ("api_read", {"api": "SYNO.Core.System", "method": "-h"}),
@@ -304,12 +333,12 @@ assert not rb["isError"] and rb["_meta"]["exit_code"] == 1 and body["failed"] ==
 assert [x["ok"] for x in body["results"]] == [True, True, False] and body["results"][0]["data"]["model"] == "DS000"
 assert sessions[0].sent[before:] == [("SYNO.Core.System", "info"), ("SYNO.Core.FileServ.SMB", "get"), ("SYNO.Nope", "list")]
 before = len(sessions[0].sent)
-for calls in ([{"api": "SYNO.Core.System", "method": "info"}, {"api": "SYNO.Core.FileServ.SMB", "method": "set",
-                                                               "params": {"smb_min_protocol": 0}}],
-              [{"api": "SYNO.Core.System"}]):
-    wr = call("api_read_batch", calls=calls)
-    assert wr["isError"] and "not read methods" in wr["content"][0]["text"] and len(sessions[0].sent) == before, wr
-assert rpc("tools/call", {"name": "api_read_batch", "arguments": {"calls": ["x"]}})["error"]["code"] == -32602
+wr = call("api_read_batch", calls=[{"api": "SYNO.Core.System", "method": "info"},
+                                   {"api": "SYNO.Core.FileServ.SMB", "method": "set", "params": {"smb_min_protocol": 0}}])
+assert wr["isError"] and "not read methods" in wr["content"][0]["text"] and len(sessions[0].sent) == before, wr
+for calls in (["x"], [{"api": "SYNO.Core.System"}], [{"api": "SYNO.Core.System", "method": 3}]):
+    assert rpc("tools/call", {"name": "api_read_batch", "arguments": {"calls": calls}})["error"]["code"] == -32602
+assert len(sessions[0].sent) == before
 tempfile.mkstemp = _mkstemp
 assert made and not any(os.path.exists(f) for f in made), made
 
@@ -402,22 +431,50 @@ with open(newc, "w") as f:
     f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n    environment:\n      - GITLAB_ROOT_PASSWORD=hunter2\n")
 body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc}))
 assert body["dry_run"] and body["changed"] and ds.projects[GITLAB_ID]["content"] != open(newc).read(), body
-assert "+    image: gitlab/gitlab-ce:19.7" in body["diff"] and "hunter2" not in json.dumps(body), body  # the plan, redacted
+# MCP gets counts and image: lines only, never other lines of the local file (the CLI prints the redacted diff)
+assert "diff" not in body and body["image_lines"] == ["-    image: gitlab/gitlab-ce", "+    image: gitlab/gitlab-ce:19.7"]
+assert (body["hunks"], body["added"], body["removed"]) == (1, 3, 1) and "hunter2" not in json.dumps(body), body
+assert "GITLAB_ROOT_PASSWORD" not in json.dumps(body), body
+key = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "id_ed25519")
+with open(key, "w") as f:
+    f.write("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA-secret-body\n-----END OPENSSH PRIVATE KEY-----\n")
+for local in (key, "/etc/hosts" if os.path.exists("/etc/hosts") else key):
+    r = dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": local})
+    assert r["isError"] and "not a compose file" in r["content"][0]["text"], r
+    assert "secret-body" not in r["content"][0]["text"] and "localhost" not in r["content"][0]["text"], r
 body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc, "confirm": True}))
 assert body["applied"] and ds.projects[GITLAB_ID]["content"] == open(newc).read(), body
-# fs_get: the file goes to the local path (mode 600 with secret), never into the result
+# fs_get: only into mcp.download_dir (made with mode 700), a plain file name, never into the result; an existing
+# file only with force and confirm: true
 fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP), shares=("docker",))
 os.makedirs(fss.real("/docker/app"))
 with open(fss.real("/docker/app/.env"), "w") as f:
     f.write("TOKEN=not-in-the-result\n")
-dest = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "app.env")
-r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest, "secret": True})
-assert not r["isError"] and "not-in-the-result" not in r["content"][0]["text"], r
+from nas import config as _c2  # noqa: E402
+dl = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "downloads")
+_c2.get()["mcp"]["download_dir"] = dl
+fsrv = mcp.Server(lambda: fss)
+r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env", "secret": True})
+dest = os.path.join(dl, "app.env")
+assert not r["isError"] and "not-in-the-result" not in r["content"][0]["text"] and J(r)["output"] == dest, r
 assert open(dest).read() == "TOKEN=not-in-the-result\n" and oct(os.stat(dest).st_mode & 0o777) == "0o600"
-r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest})
-assert r["isError"] and r["_meta"]["exit_code"] != 0, "an existing file needs force"
-r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest, "force": True})
-assert not r["isError"], r
+assert oct(os.stat(dl).st_mode & 0o777) == "0o700", "the download folder is made with mode 700"
+for a in ({}, {"force": True}, {"force": True, "confirm": False}, {"confirm": True}):
+    r = fsrv.call_tool("fs_get", dict({"path": "/docker/app/.env", "local": "app.env"}, **a))
+    assert r["isError"] and "force: true with confirm: true" in r["content"][0]["text"], (a, r)
+os.chmod(dest, 0o644)
+r = mcp.Server(lambda: fss, auto_confirm=True).call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env",
+                                                                       "force": True})
+assert r["isError"], "--auto-confirm does not replace a file: confirm: true in the call"
+r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env", "force": True, "confirm": True})
+assert not r["isError"] and J(r)["mode"] != "600", r  # replaced, without secret: the usual mode
+assert J(fsrv.call_tool("fs_get", {"path": "/docker/app/.env"}))["output"] == os.path.join(dl, ".env")
+for bad in ("../escape", "sub/file", "..", "/etc/passwd", "a\\b"):
+    r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": bad})
+    assert r["isError"] and "a file name in the download folder" in r["content"][0]["text"], (bad, r)
+assert not os.path.exists(os.path.join(os.path.dirname(dl), "escape"))
+assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.env", "local": ""}})["error"][
+    "code"] == -32602, "an empty local is refused (it would mean standard output)"
 
 # --auto-confirm: incident_fix applies without confirm; confirm: false stays a dry run (also with NAS_YES=1)
 auto = mcp.Server(factory, auto_confirm=True)

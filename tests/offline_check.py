@@ -590,4 +590,38 @@ for argv, want in ((["--batch", _f, "SYNO.A", "get"], "no NAME, METHOD"), ([], "
         raise AssertionError(argv)
     except NasError as e:
         assert want in str(e), (want, str(e))
+# parameter names that are the request's own fields (api, method, version, _sid, SynoToken) never reach DSM: refused
+# by nas api, --batch, every backend's call_many (Session), and the password backend sets its own fields last
+from nas import backends  # noqa: E402
+for kv in ("api=SYNO.Core.FileServ.SMB", "method=set", "Version=2", "_sid=x", "SynoToken=x", "synotoken=x"):
+    _r = _Raw()
+    try:
+        _api(_r, "SYNO.Core.System", "info", kv)
+        raise AssertionError(kv)
+    except NasError as e:
+        assert "request's own fields" in str(e) and _r.sent == [], (kv, e)
+try:
+    _api(_Raw(), "--batch", _batch_file([{"api": "SYNO.A", "method": "get", "params": {"method": "set"}}]))
+    raise AssertionError("batch with params.method")
+except NasError as e:
+    assert "entry 1: parameter name(s) method" in str(e), e
+_inner = types.SimpleNamespace(name="password", call_many=lambda calls: [{"ok": True, "data": None, "version": 1}])
+_sess = backends.Session(_inner)
+assert _sess.call("SYNO.A", "get", params={"x": 1})["ok"]
+try:
+    _sess.call("SYNO.A", "get", params={"api": "SYNO.B"})
+    raise AssertionError("Session sent a reserved parameter")
+except NasError as e:
+    assert "request's own fields" in str(e), e
+_pb = object.__new__(backends.PasswordBackend)
+_pb._sid, _pb.session_kind, _seen = "SID", "login", []
+_pb._api_info = lambda: {"SYNO.A": {"path": "entry.cgi", "minVersion": 1, "maxVersion": 1, "requestFormat": "JSON"}}
+_pb._http = lambda path, fields, timeout=60: _seen.append(dict(fields)) or {"success": True, "data": {}}
+assert _pb.call_many([{"api": "SYNO.A", "method": "get", "version": 1, "params": {"x": 1}}])[0]["ok"]
+assert (_seen[0]["api"], _seen[0]["method"], _seen[0]["version"], _seen[0]["_sid"]) == ("SYNO.A", "get", "1", "SID")
+try:
+    _pb.call_many([{"api": "SYNO.A", "method": "get", "version": 1, "params": {"_sid": "OTHER"}}])
+    raise AssertionError("the password backend sent a reserved parameter")
+except NasError:
+    assert len(_seen) == 1
 print(f"offline checks ok (python {sys.version.split()[0]})")

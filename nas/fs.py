@@ -105,8 +105,11 @@ def _fetch(s, path: str, dest: str) -> int:
 
 
 def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bool = False) -> tuple:
-    """Download one file. secret: the local file is created with mode 600 (never wider, also when it replaces one)
-    and its content is not printed; stdout is refused."""
+    """Download one file. The local file gets the usual mode for a new file (0666 minus the umask); secret: mode 600
+    and stdout is refused. Without force an existing LOCAL is never replaced, also when it appears during the
+    download (the file is linked into place, which fails when the name exists)."""
+    if output is not None and not output.strip():
+        raise NasError("LOCAL / -o is empty: give a local file or folder (leave both out for standard output)")
     if secret and not output:
         raise NasError("--secret writes the file with mode 600 and prints nothing: give LOCAL (or -o FILE)")
     cur = info(s, [path])[path]
@@ -130,13 +133,14 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bo
             tmpdir = tempfile.mkdtemp(prefix=".nas-get-", dir=os.path.dirname(out))  # mode 700
             tmp = os.path.join(tmpdir, "file")
             n = _fetch(s, path, tmp)  # created O_EXCL with mode 600 inside the mode-700 temporary folder
-            if secret:
-                os.chmod(tmp, 0o600)
-            os.replace(tmp, out)
-            data = {"path": path, "output": out, "bytes": n}
-            if secret:
-                data["mode"] = "600"
-            return [f"{path} -> {out} ({n} bytes" + (", mode 600" if secret else "") + ")"], data
+            mode = 0o600 if secret else 0o666 & ~_umask()
+            os.chmod(tmp, mode)
+            if force:
+                os.replace(tmp, out)
+            else:
+                _place_new(tmp, out, mode)
+            data = {"path": path, "output": out, "bytes": n, "mode": format(mode, "03o")}
+            return [f"{path} -> {out} ({n} bytes, mode {data['mode']})"], data
         if as_json:
             raise NasError("--json prints the result as JSON: give the file a place with -o FILE")
         tmpdir = tempfile.mkdtemp(prefix="nas-get-")
@@ -148,6 +152,33 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bo
     finally:
         if tmpdir:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _umask() -> int:
+    um = os.umask(0o077)
+    os.umask(um)
+    return um
+
+
+def _place_new(tmp: str, out: str, mode: int) -> None:
+    """Move tmp to out only if out does not exist: a hard link fails with EEXIST; where links are not supported,
+    an O_EXCL|O_NOFOLLOW create and a copy."""
+    import errno
+    try:
+        os.link(tmp, out)
+        return
+    except FileExistsError:
+        raise NasError(f"{out} exists (use --force to overwrite)")
+    except OSError as e:
+        if e.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+            raise NasError(f"{out}: {e.strerror}")
+    try:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    except FileExistsError:
+        raise NasError(f"{out} exists (use --force to overwrite)")
+    with os.fdopen(fd, "wb") as f, open(tmp, "rb") as src:
+        os.fchmod(f.fileno(), mode)
+        shutil.copyfileobj(src, f)
 
 
 def put(s, local: str, dest: str, force: bool) -> tuple:

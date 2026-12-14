@@ -9,6 +9,7 @@
     "path": {"type": "string", "description": "File Station path read"},
     "output": {"type": "string", "description": "local file written ('-': standard output)"},
     "bytes": {"type": "integer", "minimum": 0},
-    "mode": {"type": "string", "enum": ["600"], "description": "--secret: the local file's mode"}
+    "mode": {"type": "string", "pattern": "^[0-7]{3}$",
+             "description": "the local file's mode: 600 with --secret, else 0666 minus the umask (e.g. 644)"}
   }
 }

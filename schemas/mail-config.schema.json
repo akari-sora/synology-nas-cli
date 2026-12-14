@@ -33,6 +33,7 @@
     "domain_id": {"type": ["integer", "null"]},
     "hostname": {"type": "string", "description": "setup / hostname: the SMTP host name"},
     "ip": {"type": "string", "description": "setup: the NAS address the cluster uses"},
+    "resume": {"type": "boolean", "description": "setup --resume: only the steps after Cluster setup"},
     "volume": {"type": "string", "description": "setup: /volumeN for the mail data"},
     "weight": {"type": ["integer", "null"], "description": "setup: from CreateWizard get_node_weight"},
     "initialized": {"type": "boolean", "description": "setup: MailPlus Server reports itself set up afterwards"},

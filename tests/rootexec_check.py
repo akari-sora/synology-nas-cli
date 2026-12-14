@@ -157,6 +157,35 @@ try:
     raise AssertionError("an account DSM cannot name must still stop the run")
 except NasError as e:
     assert "signed-in account is unknown" in str(e), e
+# the account current_account() returns is the result folder's owner, also when the backend keeps no account field
+s6 = FileStationSession(os.path.join(ROOT, "nas6"), shares=("files",), extra=lambda api, method, p: (
+    ok({"Session": {"user": "ops", "is_admin": True}})
+    if (api, method) == ("SYNO.Core.Desktop.Initdata", "get") else None))
+
+
+class _NoAccount:
+    origin = s6.backend.origin
+    account = property(lambda self: None)  # read-only: current_account() cannot store what DSM answered
+
+
+s6.backend = _NoAccount()
+owners, real_program = [], ioc.root_program
+
+
+def _spy(code, token, cfg_s, out, owner):
+    owners.append(owner)
+    raise NasError("stopped after root_program")
+
+
+ioc.root_program = _spy
+try:
+    ioc.run_root_python(s6, "print(1)", {}, "nas-t", "the test", timeout=5)
+    raise AssertionError("root_program was not reached")
+except NasError as e:
+    assert "stopped after root_program" in str(e), e
+finally:
+    ioc.root_program = real_program
+assert owners == ["ops"], owners
 
 a = cli.parse_args(["root-exec", "--script", "-", "--force", "--json"])
 assert a.script == "-" and a.force and a.json and a.timeout == 300

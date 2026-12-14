@@ -489,7 +489,8 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
         raise NasError(f"{what}: runs with --backend password (a temporary root task) or --backend local on the NAS")
     from .selfmon import _read_stage_file, _stage, run_root_script
     from .incident import current_account
-    if not current_account(s):  # a cached session may lack the name: asks DSM, as `nas whoami` does
+    owner = current_account(s)  # a cached session may lack the name: asks DSM, as `nas whoami` does
+    if not owner:
         raise NasError(f"{what}: the signed-in account is unknown (for example a NAS_SID session), so File Station "
                        "could not read the private result folder; sign in with a user name (--backend password)")
     stage, stage_fs = _stage(s)
@@ -497,8 +498,7 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
         "folder_path": json.dumps([stage.rsplit("/", 1)[0] or "/"]), "name": json.dumps([stage.rsplit("/", 1)[1]]),
         "force_parent": True})
     folder = f"{task}-{secrets.token_hex(8)}"  # its own random id: never the marker
-    script = task_script(stage_fs, folder, root_program(code, token, cfg_s, f"{stage_fs}/{folder}",
-                                                        getattr(s.backend, "account", None)))
+    script = task_script(stage_fs, folder, root_program(code, token, cfg_s, f"{stage_fs}/{folder}", owner))
     got = {}
 
     def done(s_):

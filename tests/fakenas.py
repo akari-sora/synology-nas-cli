@@ -497,7 +497,8 @@ class MailSession:
             "Security.MCPQuarantine": [], "Security.ModerationQuarantine": []}
         self.spam_update = "none"
         self.update_polls = 0
-        self.initialized = True
+        self.initialized = self.clustered = True
+        self.env_check_answer = {}
         self.domains = [{"domain_id": 1, "name": "example.com", "is_primary": True, "user_num": 2, "desc": "",
                          "default_alias_pattern": "<a>", "domain_admin": False, "sharing_peer_count": 0}]
         self.users = {1: [{"id": 1026, "name": "alice", "is_activated": True, "role": "user", "aliases": [{"alias": "info"}],
@@ -511,7 +512,8 @@ class MailSession:
         self.spam = {"enable": False, "enable_auto_update": True, "enable_auto_learn": False, "enable_greylist": False,
                      "enable_postscreen": False, "move_spam_into_junk": True, "report_spam_account": "alice",
                      "primary_domain": "example.com", "required_score": 5, "bitdefender": {},
-                     "bitdefender_spam_types": ["spam"], "rspamd": {"db_version": 1}}
+                     "bitdefender_spam_types": ["spam"], "rspamd": {"db_version": 1}, "spam_engine": "rspamd",
+                     "status": "none"}
         self.av = {"enable": False, "anti_virus_engine": "clamav", "status": "stop", "virus_action": "reject",
                    "virus_auto_update": True, "frequency": 15, "clamav": {"engine_version": ""}}
         self.dkim = {1: {"dkim_public_key": "", "dkim_selector": "", "dkim_sign_key_length": -1,
@@ -525,13 +527,14 @@ class MailSession:
             return ok({"host_ip_list": ["192.0.2.10"]})
         if key == ("CreateWizard", "env_check", 7):
             assert p == {"peer_info": [{"server": "192.0.2.10", "account": "", "password": ""}]}, p
-            return ok({})
+            return ok(self.env_check_answer)
         if key == ("CreateWizard", "get_node_weight", 1):
             assert p == {"server": "192.0.2.10", "account": "", "password": ""}, p
             return ok({"weight": 42})
         if key == ("Cluster", "setup", 3):
             assert p["mailer_info"] == [{"ip": "192.0.2.10", "weight": 42}], p
             self.setup_params = p
+            self.clustered = True
             return ok(None)
         if key in (("Service.SMTP", "set", 1), ("IMAP_POP3", "set", 1)):
             return ok(None)
@@ -574,17 +577,18 @@ class MailSession:
             return ok(None)
         if key == ("Security", "set_spam", 4):
             assert set(p) <= {"spamassassin", "enable_postscreen", "enable_greylist"}, p
-            assert "spamassassin" not in p or not any(isinstance(v, dict) for v in p["spamassassin"].values()), p
+            # the settings dialogs send the whole get_spam object back (engine objects included), as read
+            assert "spamassassin" not in p or set(p["spamassassin"]) == set(self.spam), p
             if "spamassassin" in p:
-                self.spam.update(p["spamassassin"])
+                self.spam.update({k: v for k, v in p["spamassassin"].items() if k != "status"})
             self.spam.update(enable_postscreen=p["enable_postscreen"], enable_greylist=p["enable_greylist"])
             self.set_spam_params = p
             return ok(None)
         if key == ("Security", "get_antivirus", 3):
             return ok(copy.deepcopy(self.av))
         if key == ("Security", "set_antivirus", 3):
-            assert set(p) == {"anti_virus"} and "status" not in p["anti_virus"], p
-            self.av.update(p["anti_virus"])
+            assert set(p) == {"anti_virus"} and set(p["anti_virus"]) == set(self.av), p  # the whole object
+            self.av.update({k: v for k, v in p["anti_virus"].items() if k != "status"})
             self.av["status"] = "starting" if self.av["enable"] else "stop"
             return ok(None)
         if key == ("License", "edit_activate_member", 1):
@@ -630,7 +634,7 @@ class MailSession:
                                                     "is_migrating": False, "is_account_type_migrating": False,
                                                     "is_sha_running": False}),
             ("ServerList", "list", 1): lambda: ok({"server_list": [{"ip": "192.0.2.10", "server_name": "nas",
-                                                                   "deletable": False}],
+                                                                   "deletable": False}] if self.clustered else [],
                                                   "balancer_enabled": False, "cluster_syncing": False}),
             ("Cluster", "check_health", 1): lambda: ok({"cluster_is_health": True}),
             ("Version", "check", 1): lambda: ok({"need_upgrade": False}),

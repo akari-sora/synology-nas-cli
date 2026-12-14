@@ -18,7 +18,7 @@ import time
 import urllib.parse
 
 from . import advisories, config
-from .backends import NasError, describe_error
+from .backends import NasError, check_params, describe_error, reserved_params
 from .ioc import clean
 
 _SECRET_KEY = re.compile(r"(passwd|password|username|serial|token|^sid$|secret|private_key)", re.I)
@@ -898,6 +898,10 @@ def _batch(path: str) -> list:
                 and (c.get("version") is None or isinstance(c["version"], int) and not isinstance(c["version"], bool))
                 and (c.get("params") is None or isinstance(c["params"], dict))):
             raise NasError(f"--batch {path}: entry {i} is not {{api, method, version (int), params (object)}}")
+        bad = reserved_params(c.get("params"))
+        if bad:
+            raise NasError(f"--batch {path}: entry {i}: parameter name(s) {', '.join(bad)} are the request's own "
+                           "fields; nothing was sent")
         out.append({"api": c["api"], "method": c["method"], "version": c.get("version"), "params": c.get("params")})
     return out
 
@@ -948,6 +952,7 @@ def raw_api(s, args):
             raise NasError(f"parameter {kv!r} is not k=v")
         k, v = kv.split("=", 1)
         params[k] = v
+    check_params(args.api_name, args.method, params)  # api=, method=, version=, _sid=, SynoToken= are refused
     r = s.call(args.api_name, args.method, params=params, version=args.version)
     if not r.get("ok"):
         raise NasError(f"{args.api_name}.{args.method}: {describe_error(args.api_name, r)}")

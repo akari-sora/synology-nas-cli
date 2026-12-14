@@ -187,5 +187,26 @@ assert "Next: nas docker project build gitlab" in lines[-1], lines
 lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new)
 assert rc == 0 and not data["changed"] and "nothing to do" in lines[0]
 raises(NasError, run, s, "project", "update", "gitlab", want="usage: nas docker project update")
+# a local file that is not a compose file is refused before anything is read or sent, its content not echoed
+for body in ("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAsecretbody\n-----END OPENSSH PRIVATE KEY-----\n",
+             "hunter2\n", "  services:\n    x: 1\n", "services: " + "x" * (docker.COMPOSE_MAX + 1)):
+    bad = os.path.join(ROOT, "not-compose")
+    with open(bad, "w") as f:
+        f.write(body)
+    n = len(s.sent)
+    e = raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a compose file")
+    assert "secretbody" not in str(e) and "hunter2" not in str(e) and len(s.sent) == n, (e, s.sent[n:])
+with open(bad, "wb") as f:
+    f.write(b"\xff\xfe services:\n")
+raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a UTF-8 text file")
+# --summary (what nas mcp passes): counts and image: lines, no diff lines
+with open(new, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.8 # pinned\n    environment:\n      - TOKEN=abc123\n")
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new, "--summary", "--dry-run")
+assert rc == 0 and "diff" not in data and data["image_lines"] == ["-    image: gitlab/gitlab-ce:19.7",
+                                                                  "+    image: gitlab/gitlab-ce:19.8 # pinned"], data
+assert "abc123" not in "\n".join(lines) + json.dumps(data) and "TOKEN" not in "\n".join(lines), lines
+assert any(l.startswith("1 hunk(s), +") for l in lines), lines
+raises(NasError, run, s, "project", "get", "gitlab", "--summary", want="--summary goes with nas docker project update")
 raises(NasError, run, s, "project", "build", "gitlab", "--dry-run", want="--dry-run goes with nas docker project update")
 print(f"docker checks ok (python {sys.version.split()[0]})")

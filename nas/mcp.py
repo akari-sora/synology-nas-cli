@@ -24,6 +24,7 @@ import sys
 import traceback
 
 from . import __version__, commands, config, discover, incident
+from .backends import reserved_params
 from .errors import NasError, set_no_input
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -51,7 +52,6 @@ INSTRUCTIONS = (
 READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 WRITE = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
 LAN = dict(READ, openWorldHint=True)  # talks to other devices on the network, not only the configured NAS
-LOCAL_WRITE = dict(WRITE, destructiveHint=False, idempotentHint=True)  # writes a file on this computer, not the NAS
 
 
 def _obj(props: dict | None = None, required: list | None = None) -> dict:
@@ -354,15 +354,19 @@ TOOLS = {
                               _obj({"project": {"type": "string", "description": "project id or exact name"},
                                     "compose": {"type": "string", "description": "local compose file"},
                                     "confirm": _CONFIRM}, ["project", "compose"]), WRITE,
-                              lambda a: ["docker", "project", "update", a["project"], "--compose", a["compose"]]
-                              + _apply(a)),
-    "fs_get": ("Download one File Station file to a local file (the content stays out of the result). secret: mode "
-               "600. Returns path, output and bytes.",
+                              lambda a: ["docker", "project", "update", a["project"], "--compose", a["compose"],
+                                         "--summary"] + _apply(a)),
+    "fs_get": ("Download one File Station file into the download folder on this computer (config mcp.download_dir, "
+               "default ~/Downloads/nas-cli, created with mode 700); the content stays out of the result. local: a "
+               "file name in that folder (default: the NAS file's name). secret: mode 600. A file that exists is "
+               "replaced only with force: true and confirm: true in the call. Returns path, output, bytes, mode.",
                _obj({"path": {"type": "string", "description": "File Station path, e.g. /docker/app/.env"},
-                     "local": {"type": "string", "description": "local file or folder"},
-                     "secret": {"type": "boolean"}, "force": {"type": "boolean", "description": "overwrite"}},
-                    ["path", "local"]), LOCAL_WRITE,
-               lambda a: ["fs", "get", a["path"], a["local"]] + _flag(a, "secret") + _flag(a, "force")),
+                     "local": {"type": "string", "minLength": 1,
+                               "description": "file name in the download folder (no '/' or '..')"},
+                     "secret": {"type": "boolean"}, "force": {"type": "boolean", "description": "replace a file"},
+                     "confirm": _CONFIRM}, ["path"]), WRITE,
+               lambda a: ["fs", "get", a["path"], a["_local"]] + _flag(a, "secret")
+               + (["--force"] if a.get("force") and a.get("confirm") is True else [])),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
                        _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,
@@ -431,12 +435,45 @@ def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:
                 props[k].get("minimum", v) <= v <= props[k].get("maximum", v)):
             return f"argument {k!r} out of range"
         if "enum" in props[k] and v not in props[k]["enum"]:
-            return f"argument {k!r} must be one of {', '.join(props[k]['enum'])}"
+            return f"argument {k!r} must be one of {', '.join(map(str, props[k]['enum']))}"
+        if isinstance(v, str) and len(v) < props[k].get("minLength", 0):
+            return f"argument {k!r} must not be empty"
         if k in positional and any(x.startswith("-") for x in (v if isinstance(v, list) else [v])):
             return f"argument {k!r}: a value does not start with '-'"
         if k == "params" and isinstance(v, dict) and any(str(x).startswith("-") for x in v):
             return "argument 'params': a parameter name does not start with '-'"
+        if k == "params" and isinstance(v, dict) and reserved_params(v):
+            return f"argument 'params': {', '.join(reserved_params(v))} are the request's own fields"
+        if k == "calls" and isinstance(v, list):
+            for n, c in enumerate(v, 1):
+                if not (isinstance(c.get("api"), str) and isinstance(c.get("method"), str)
+                        and set(c) <= {"api", "method", "version", "params"}
+                        and (c.get("params") is None or isinstance(c["params"], dict))):
+                    return f"argument 'calls': entry {n} is not {{api, method, version, params}}"
+                if reserved_params(c.get("params")):
+                    return (f"argument 'calls': entry {n}: {', '.join(reserved_params(c['params']))} are the "
+                            "request's own fields")
     return None
+
+
+def download_target(a: dict) -> str:
+    """fs_get: the local file, always a plain name inside mcp.download_dir (made with mode 700 when missing); an
+    existing file only with force and confirm: true."""
+    d = os.path.expanduser(config.get()["mcp"]["download_dir"] or "")
+    if not os.path.isabs(d):
+        raise NasError(f"mcp.download_dir {d!r} must be an absolute path (or start with ~)")
+    name = a.get("local") or a["path"].rstrip("/").rsplit("/", 1)[-1]
+    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
+        raise NasError(f"local {name!r}: a file name in the download folder {d} (no '/' or '..')")
+    if not os.path.isdir(d):
+        os.makedirs(d, mode=0o700)
+        os.chmod(d, 0o700)
+    if os.path.islink(d):
+        raise NasError(f"mcp.download_dir {d} is a symbolic link; point the setting at the folder itself")
+    target = os.path.join(d, name)
+    if os.path.lexists(target) and not (a.get("force") and a.get("confirm") is True):
+        raise NasError(f"{target} exists: force: true with confirm: true in the call replaces it")
+    return target
 
 
 SETUP_FLAGS = {"origin": "--origin", "user": "--user", "password_source": "--password-source",
@@ -552,6 +589,11 @@ class Server:
                                    + ", environment or the server's --lan-origin)"
                                    + ". Change them with `nas setup` on the command line (e.g. `nas setup "
                                    + " ".join(SETUP_FLAGS[k] + " ..." for k in changed) + "`).", 2)
+        if name == "fs_get":
+            try:
+                args = dict(args, _local=download_target(args))
+            except NasError as e:
+                return self._error(str(e), e.exit_code)
         batch_file = None
         if name == "api_read_batch":
             bad = [c for c in args["calls"] if not isinstance(c.get("method"), str)
@@ -629,7 +671,11 @@ class Server:
             name, args = params.get("name"), params.get("arguments") or {}
             if name not in TOOLS:
                 return _rpc_error(mid, -32602, f"unknown tool {name!r}")
-            bad = _check_args(TOOLS[name][1], args, POSITIONAL.get(name, ()))
+            try:
+                bad = _check_args(TOOLS[name][1], args, POSITIONAL.get(name, ()))
+            except Exception as e:  # an argument the checks did not expect: still an invalid-params answer
+                traceback.print_exc(file=sys.stderr)
+                bad = f"invalid arguments ({type(e).__name__})"
             if bad:
                 return _rpc_error(mid, -32602, bad)
             try:

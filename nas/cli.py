@@ -112,7 +112,8 @@ without --yes exits 3; IDs are looked up in a fresh list first, an unknown one s
   nas mail setup --domain D [--hostname mail.D] [--volume /volumeN] [--ip A]
                                                        first setup on this NAS (single server): CreateWizard
                                                        env_check, get_node_weight, Cluster setup (~25 s), SMTP,
-                                                       IMAP/POP3, primary domain; refused when set up already
+                                                       IMAP/POP3, primary domain; refused when set up already;
+                                                       --resume: only the steps after Cluster setup
   nas mail domain add NAME [--desc TEXT] | domain primary NAME|ID | domain delete NAME|ID (not the primary)
   nas mail hostname mail.example.com                   SMTP host name (every other SMTP setting kept)
   nas mail dkim DOMAIN [--generate [--bits 2048]] [--enable|--disable] [--selector mail]
@@ -259,6 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--show-compose", action="store_true",
                             help="project get / update: print lines that look like secrets too (redacted by default)")
             sp.add_argument("--dry-run", action="store_true", help="project update: print the plan (the diff); send nothing")
+            sp.add_argument("--summary", action="store_true",
+                            help="project update: counts and image: lines only, no diff lines (what nas mcp returns)")
             sp.add_argument("--lines", type=int, metavar="N",
                             help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
             sp.add_argument("--timeout", type=int, default=3600,
@@ -284,7 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("paths", nargs="*", metavar="PATH",
                             help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR")
             sp.add_argument("--secret", action="store_true",
-                            help="get: write LOCAL with mode 600 and print nothing of its content (needs LOCAL)")
+                            help="get: write LOCAL with mode 600 (other downloads: 0666 minus the umask); not to stdout")
             sp.add_argument("-o", "--output", metavar="FILE",
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")
@@ -312,6 +315,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                                 "package's volume)")
             c.add_argument("--ip", metavar="IP", help="setup: the NAS address MailPlus Server uses (default: the only "
                                                       "one CreateWizard get_node_ip_list reports)")
+            c.add_argument("--resume", action="store_true",
+                           help="setup: send only the steps after Cluster setup (SMTP, IMAP/POP3, primary domain), "
+                                "for a setup that stopped there")
             c.add_argument("--desc", metavar="TEXT", help="domain add: description")
             c.add_argument("--generate", action="store_true", help="dkim: generate a new key pair")
             c.add_argument("--bits", type=int, choices=[1024, 2048, 4096], help="dkim --generate: key length "

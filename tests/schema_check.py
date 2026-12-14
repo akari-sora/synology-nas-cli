@@ -168,6 +168,8 @@ with open(_compose, "w") as f:
 check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
                                                                   _compose, "--dry-run"]))[1])
 check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
+                                                                  _compose, "--summary", "--dry-run"]))[1])
+check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
                                                                   _compose, "--yes"]))[1])
 check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
                                                                   _compose]))[1])  # the same: nothing to do
@@ -213,6 +215,9 @@ ms = MailSession()
 ms.initialized = False
 check("mail-config", mj("setup", "--domain", "example.org"))
 check("mail-config", mj("setup", "--domain", "example.org", "--yes"))
+ms = MailSession()
+ms.domains = []
+check("mail-config", mj("setup", "--domain", "example.org", "--resume", "--dry-run"))
 ms = MailSession()
 check("mail-config", mj("domain", "add", "example.net", "--desc", "x", "--yes"))
 check("mail-config", mj("domain", "primary", "example.net", "--yes"))

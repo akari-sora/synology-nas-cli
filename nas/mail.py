@@ -678,7 +678,7 @@ def _options(act: str, rest: list) -> tuple:
     return act, {"queue": {"--limit", "--offset"}, "quarantine": {"--limit", "--offset"},
                  "reported": {"--limit", "--offset"}, "log": {"--limit", "--since"}, "users": {"--domain"},
                  "aliases": {"--domain"}, "antispam-update": {"--timeout", "--dry-run"},
-                 "setup": {"--domain", "--hostname", "--volume", "--ip", "--dry-run"}, "domain": {"--dry-run"},
+                 "setup": {"--domain", "--hostname", "--volume", "--ip", "--resume", "--dry-run"}, "domain": {"--dry-run"},
                  "hostname": {"--dry-run"}, "antispam": {"--dry-run"}, "antivirus": {"--dry-run"},
                  "postscreen": {"--dry-run"},
                  "dkim": {"--generate", "--enable", "--disable", "--selector", "--bits", "--dry-run"},
@@ -698,7 +698,8 @@ def mail(s, args):
                             ("--dns-server", args.dns_server), ("--from", args.sender),
                             ("--stage-dir", args.stage_dir)) if v is not None}
     given |= {o for o, v in (("--all", args.all), ("--dry-run", args.dry_run), ("--generate", args.generate),
-                             ("--enable", args.enable), ("--disable", args.disable)) if v}
+                             ("--enable", args.enable), ("--disable", args.disable),
+                             ("--resume", getattr(args, "resume", False))) if v}
     what, takes = _options(act, list(args.rest))
     if given - takes:  # e.g. queue delete --all --since 1h: refused, not "every message"
         raise NasError(f"nas mail {what} does not take {', '.join(sorted(given - takes))}"

@@ -34,7 +34,7 @@
 - Global switches (`--json`, `--no-input`, `--yes`, `--force`) are accepted before or after the command (`cli.GLOBAL_FLAGS`).
 - Site-specific values (addresses, share names, account names, webhook names, paths on the NAS) live in the config file; the code holds defaults only.
 - Secrets (passwords, SIDs, SynoTokens, webhook headers) are never printed, logged or put on a command line. Commands with a secret go through stdin (`security -i`, `secret-tool store`, `op item edit`).
-- DSM parameters are passed as Python values; `backends._encode_params` JSON-encodes them. Fields that need "a string containing JSON" are `json.dumps`ed once more by the caller.
+- DSM parameters are passed as Python values; `backends._encode_params` JSON-encodes them. Fields that need "a string containing JSON" are `json.dumps`ed once more by the caller. Parameter names `api`, `method`, `version`, `_sid` and `SynoToken` are refused (`backends.check_params`, in every backend's path and in `nas api`, `--batch` and the MCP argument checks).
 - A failed DSM login is never retried with the same password (AutoBlock).
 - Every DSM HTTP request goes through `PasswordBackend._open` (the proxy-free, pinned opener); other `urllib` calls (Synology download API, webhooks) use normal certificate verification. Exception: `discover._get()` (discovery and the Web Assistant check in `setup` / `doctor`) sends nothing secret: a plain HTTP/1.0 GET on a socket with a whole-request deadline and a 64 KB cap, no certificate checks or pins, no proxies, no redirects; so only plain-HTTP Web Assistant answers count (`web_assistant_at` never reads the pinned https origin).
 

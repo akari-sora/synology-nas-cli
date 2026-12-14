@@ -107,6 +107,24 @@ def _stringify(params: dict | None) -> dict[str, str]:
     return out
 
 
+# Request fields every backend sets itself; a parameter of the same name would replace them (another API, method
+# or version than the one checked as a read, or another session).
+RESERVED_PARAMS = ("api", "method", "version", "_sid", "SynoToken")
+
+
+def reserved_params(params) -> list:
+    """Parameter names that collide with the request's own fields (compared without case)."""
+    low = {x.lower() for x in RESERVED_PARAMS}
+    return sorted(str(k) for k in (params or {}) if str(k).lower() in low)
+
+
+def check_params(api: str, method: str, params) -> None:
+    bad = reserved_params(params)
+    if bad:
+        raise NasError(f"{api} {method}: parameter name(s) {', '.join(bad)} are the request's own fields "
+                       f"({', '.join(RESERVED_PARAMS)}); nothing was sent")
+
+
 def _encode_params(params: dict | None, json_format: bool) -> dict[str, str]:
     """Form fields for one call.
 
@@ -210,6 +228,8 @@ class ChromeBackend:
         return {"backend": self.name, "origins": self.origins}
 
     def call_many(self, calls: list[dict]) -> list[dict]:
+        for c in calls:
+            check_params(c["api"], c["method"], c.get("params"))
         payload = [
             {"api": c["api"], "method": c["method"], "params": _stringify(c.get("params")),
              "version": c.get("version")}
@@ -625,8 +645,9 @@ class PasswordBackend:
             k = 0
             while k < len(versions):
                 v = versions[k]
-                fields = {"api": c["api"], "version": str(v), "method": c["method"], "_sid": self._sid}
-                fields.update(_encode_params(c.get("params"), i.get("requestFormat") == "JSON"))
+                check_params(c["api"], c["method"], c.get("params"))
+                fields = _encode_params(c.get("params"), i.get("requestFormat") == "JSON")
+                fields.update({"api": c["api"], "version": str(v), "method": c["method"], "_sid": self._sid})
                 r = self._http("/webapi/" + i["path"], fields, timeout=c.get("timeout", 60))
                 if r.get("raw"):
                     last = {"ok": False, "raw": True, "version": v}
@@ -653,6 +674,7 @@ class PasswordBackend:
 
         DSM reads the form fields before `file`, so they go first.
         """
+        check_params(api, method, fields)
         if not self._sid:
             self.login()
         info = self._api_info().get(api)
@@ -808,6 +830,8 @@ class Session:
         return self.backend.describe()
 
     def call_many(self, calls: list[dict]) -> list[dict]:
+        for c in calls:
+            check_params(c["api"], c["method"], c.get("params"))
         return self.backend.call_many(calls)
 
     def call(self, api: str, method: str, params: dict | None = None, version: int | None = None,
@@ -890,6 +914,7 @@ class LocalBackend:
             last = None
             for v in versions:
                 # synowebapi JSON-decodes every field, whatever requestFormat says
+                check_params(c["api"], c["method"], c.get("params"))
                 r = self._exec(c["api"], c["method"], v, _encode_params(c.get("params"), True), c.get("timeout", 60))
                 if r.get("raw"):
                     last = {"ok": False, "raw": True, "version": v}
