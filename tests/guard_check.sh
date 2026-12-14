@@ -68,6 +68,59 @@ if git push -q --force origin HEAD:refs/heads/main 2>"$work/err"; then fail "a f
 grep -q "e.txt:1 matches pattern 3" "$work/err" || fail "force push: $(cat "$work/err")"
 git fetch -q origin && git reset -q --hard origin/main
 
+# case-insensitive: the pattern's case does not matter
+printf 'made for EXAMPLE CORP\n' >f.txt
+git add f.txt && git commit -q -m "upper case"
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "an upper-case match was pushed"; fi
+grep -q "f.txt:1 matches pattern 4" "$work/err" || fail "case: $(cat "$work/err")"
+git reset -q --hard HEAD~1
+
+# an added line whose text starts with "++ " (in the diff: "+++ "), after other lines, is still an added line
+printf 'one\n++ secret-11\n' >g.txt
+git add g.txt && git commit -q -m "plus plus"
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "a '++ ' line was pushed"; fi
+grep -q "g.txt:2 matches pattern 3" "$work/err" || fail "++ line: $(cat "$work/err")"
+grep -q "secret-11" "$work/err" && fail "the matching text was printed"
+git reset -q --hard HEAD~1
+
+# an added file path (its content clean): named by number, not by its text
+printf 'clean\n' >"secret-42.txt"
+git add "secret-42.txt" && git commit -q -m "a file"
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "a matching path was pushed"; fi
+grep -q "added path #1 matches pattern 3" "$work/err" || fail "path: $(cat "$work/err")"
+grep -q "secret-42" "$work/err" && fail "the matching path was printed"
+git reset -q --hard HEAD~1
+
+# an annotated tag's message, on a commit the remote already has
+git tag -a v9 -m "release for Example Corp"
+if git push -q origin v9 2>"$work/err"; then fail "a matching tag message was pushed"; fi
+grep -q "tag v9 message matches pattern 4" "$work/err" || fail "tag: $(cat "$work/err")"
+grep -q "Example Corp" "$work/err" && fail "the tag message was printed"
+git tag -d v9 >/dev/null
+git tag -a v10 -m "release ten"
+git push -q origin v10 2>"$work/err" || fail "a clean tag was refused: $(cat "$work/err")"
+
+# a merge whose resolution adds a matching line (both sides clean): found through --cc
+base=$(git rev-parse --abbrev-ref HEAD)
+printf 'line\n' >m.txt && git add m.txt && git commit -q -m "m base"
+git checkout -q -b side && printf 'side\n' >m.txt && git commit -q -am "side"
+git checkout -q "$base" && printf 'main\n' >m.txt && git commit -q -am "main"
+git merge -q side >/dev/null 2>&1
+printf 'resolved secret-5\n' >m.txt && git add m.txt && git commit -q --no-edit
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "a matching merge resolution was pushed"; fi
+grep -q "m.txt:1 matches pattern 3" "$work/err" || fail "merge: $(cat "$work/err")"
+[ "$(grep -c "matches pattern" "$work/err")" = 1 ] || fail "merge: the clean sides were reported: $(cat "$work/err")"
+git reset -q --hard origin/main
+git branch -q -D side
+
+# a patterns file saved with CRLF line ends still matches
+printf '# private words\r\n\r\nsecret-[0-9]+\r\nExample Corp\r\n' >"$pats"
+printf 'z secret-8\n' >h.txt
+git add h.txt && git commit -q -m "crlf"
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "CRLF patterns let a match through"; fi
+grep -q "h.txt:1 matches pattern 3" "$work/err" || fail "crlf: $(cat "$work/err")"
+git reset -q --hard HEAD~1
+
 # an invalid pattern refuses the push by number; no patterns file: a note, the push goes through
 printf 'ok\n(unclosed\n' >"$pats"
 printf 'four\n' >d.txt

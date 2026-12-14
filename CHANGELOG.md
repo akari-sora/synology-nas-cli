@@ -6,6 +6,10 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 
 ## Unreleased
 
+### Fixed
+
+- Pre-push guard: it now also scans annotated tag messages, added file paths and merge resolutions, matches case-insensitively, accepts a patterns file with CRLF line ends, and no longer skips an added line that starts with `++ `.
+
 ## 1.7.0 (2026-12-15)
 
 Folder trees onto the NAS and back, with a content check and a proof before the local copy goes; shared folders. Full notes: [`docs/releases/1.7.0.md`](docs/releases/1.7.0.md).
