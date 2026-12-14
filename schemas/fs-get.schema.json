@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-get",
+  "title": "nas --json fs get PATH LOCAL [--secret] (MCP: fs_get)",
+  "type": "object",
+  "required": ["path", "output", "bytes"],
+  "additionalProperties": false,
+  "properties": {
+    "path": {"type": "string", "description": "File Station path read"},
+    "output": {"type": "string", "description": "local file written ('-': standard output)"},
+    "bytes": {"type": "integer", "minimum": 0},
+    "mode": {"type": "string", "enum": ["600"], "description": "--secret: the local file's mode"}
+  }
+}

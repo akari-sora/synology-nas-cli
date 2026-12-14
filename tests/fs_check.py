@@ -90,6 +90,20 @@ finally:
     wrapper.detach()
 assert rc == 0 and buf.getvalue() == b"hello\x00world\n", (rc, buf.getvalue())
 
+# get PATH LOCAL --secret: mode 600 (also when it replaces a wider file), the content never printed
+import stat  # noqa: E402
+sec = os.path.join(ROOT, "secret.env")
+lines, data = run("get", "/docker/nascli-test/hello.txt", sec, "--secret")
+assert data == {"path": "/docker/nascli-test/hello.txt", "output": sec, "bytes": 12, "mode": "600"}, data
+assert stat.S_IMODE(os.stat(sec).st_mode) == 0o600 and "world" not in "\n".join(lines), lines
+os.chmod(sec, 0o644)
+fs.fs(s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt", sec, "--secret"]))
+assert stat.S_IMODE(os.stat(sec).st_mode) == 0o600
+raises(NasError, run, "get", "/docker/nascli-test/hello.txt", "--secret", want="--secret writes the file with mode 600")
+raises(NasError, run, "get", "/docker/nascli-test/hello.txt", sec, "-o", sec, want="LOCAL or -o FILE")
+raises(NasError, run, "ls", "/docker", "--secret", want="--secret goes with nas fs get")
+assert run("get", "/docker/nascli-test/hello.txt", os.path.join(ROOT, "plain.txt"))[1]["bytes"] == 12
+
 # rm: needs --yes; share roots refused; the folder and everything in it go
 raises(InputRequired, run, "rm", "/docker/nascli-test", want="and everything in it: add --yes")
 raises(NasError, run, "rm", "/docker", want="is a shared folder")

@@ -166,4 +166,26 @@ lines, data = docker.docker(s, cli.parse_args(["--yes", "docker", "project", "de
 assert data["deleted"] and data["removed_containers"] == ["db"] and pid not in s.projects, data
 assert [c["name"] for c in s.containers] == ["gitlab"] and "removed containers it left behind: db" in lines
 assert GITLAB_ID in s.projects
+# project update: the plan is a diff (secret-looking lines left out), --yes replaces the compose file, read back
+s = Docker(os.path.join(ROOT, "nas-update"))
+new = os.path.join(ROOT, "compose-new.yaml")
+with open(new, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n    environment:\n      - GITLAB_ROOT_PASSWORD=hunter2\n")
+from nas.errors import set_no_input  # noqa: E402
+set_no_input(True)
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new)
+assert rc == 3 and not data["applied"] and data["changed"] and "image: gitlab/gitlab-ce\n" in s.projects[GITLAB_ID]["content"]
+assert "+    image: gitlab/gitlab-ce:19.7" in lines and "hunter2" not in "\n".join(lines), lines
+assert data["redacted_lines"] and any("look like secrets" in l for l in lines), lines
+assert not any(m == "update" for _, m, _ in s.sent)
+lines, data, rc = run(s, "project", "update", GITLAB_ID, "--compose", new, "--dry-run", "--yes")
+assert rc == 0 and data["dry_run"] and not any(m == "update" for _, m, _ in s.sent)
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new, "--yes")
+assert rc == 0 and data["applied"] and s.projects[GITLAB_ID]["content"] == open(new).read(), (lines, data)
+assert [p for a, m, p in s.sent if m == "update"] == [{"id": GITLAB_ID, "content": open(new).read()}]
+assert "Next: nas docker project build gitlab" in lines[-1], lines
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new)
+assert rc == 0 and not data["changed"] and "nothing to do" in lines[0]
+raises(NasError, run, s, "project", "update", "gitlab", want="usage: nas docker project update")
+raises(NasError, run, s, "project", "build", "gitlab", "--dry-run", want="--dry-run goes with nas docker project update")
 print(f"docker checks ok (python {sys.version.split()[0]})")

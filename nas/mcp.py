@@ -51,6 +51,7 @@ INSTRUCTIONS = (
 READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 WRITE = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
 LAN = dict(READ, openWorldHint=True)  # talks to other devices on the network, not only the configured NAS
+LOCAL_WRITE = dict(WRITE, destructiveHint=False, idempotentHint=True)  # writes a file on this computer, not the NAS
 
 
 def _obj(props: dict | None = None, required: list | None = None) -> dict:
@@ -271,6 +272,101 @@ TOOLS = {
                              "60). Returns the plan; confirm: true starts it and returns the statuses seen.",
                              _obj({"confirm": _CONFIRM, "timeout": {"type": "integer", "minimum": 5, "maximum": 120}}),
                              WRITE, lambda a: ["mail", "antispam-update"] + _opt(a, "timeout") + _apply(a)),
+    "mail_setup": ("First MailPlus Server setup on this NAS (single server): the wizard's calls (CreateWizard "
+                   "env_check / get_node_weight, Cluster setup, SMTP, IMAP/POP3 and the primary domain). Returns the "
+                   "plan; the call itself needs confirm: true. For a NAS where MailPlus Server is not set up yet.",
+                   _obj({"domain": {"type": "string", "description": "primary mail domain, e.g. example.com"},
+                         "hostname": {"type": "string", "description": "SMTP host name (default mail.DOMAIN)"},
+                         "volume": {"type": "string", "description": "/volumeN for the mail data"},
+                         "ip": {"type": "string", "description": "the NAS address to use"},
+                         "confirm": _CONFIRM}, ["domain"]), WRITE,
+                   lambda a: ["mail", "setup", "--domain", a["domain"]] + _opt(a, "hostname") + _opt(a, "volume")
+                   + _opt(a, "ip") + _strict(a)),
+    "mail_domain_add": ("Add a mail domain. Returns the plan; confirm: true adds it and returns its domain_id.",
+                        _obj({"name": {"type": "string"}, "desc": {"type": "string"}, "confirm": _CONFIRM}, ["name"]),
+                        WRITE, lambda a: ["mail", "domain", "add", a["name"]] + _opt(a, "desc") + _apply(a)),
+    "mail_domain_primary": ("Make a mail domain the primary one. Returns the plan; confirm: true applies it.",
+                            _obj({"domain": {"type": "string", "description": "name or id"}, "confirm": _CONFIRM},
+                                 ["domain"]), WRITE,
+                            lambda a: ["mail", "domain", "primary", a["domain"]] + _apply(a)),
+    "mail_domain_delete": ("Delete a mail domain that is not the primary one. Returns the plan; the call itself needs "
+                           "confirm: true.",
+                           _obj({"domain": {"type": "string", "description": "name or id"}, "confirm": _CONFIRM},
+                                ["domain"]), WRITE,
+                           lambda a: ["mail", "domain", "delete", a["domain"]] + _strict(a)),
+    "mail_hostname": ("Change the SMTP host name (SMTP.General, every other field kept). Returns the plan; confirm: "
+                      "true applies it.", _obj({"hostname": {"type": "string"}, "confirm": _CONFIRM}, ["hostname"]),
+                      WRITE, lambda a: ["mail", "hostname", a["hostname"]] + _apply(a)),
+    "mail_dkim": ("DKIM of a mail domain: on/off, selector, key length and the TXT record to publish "
+                  "(SELECTOR._domainkey.DOMAIN).", _obj({"domain": {"type": "string"}}, ["domain"]), READ,
+                  lambda a: ["mail", "dkim", a["domain"]]),
+    "mail_dkim_set": ("Change DKIM of a mail domain: generate a key (bits 1024/2048/4096), enabled true/false, "
+                      "selector. Returns the plan; confirm: true applies it and returns the TXT record to publish.",
+                      _obj({"domain": {"type": "string"}, "generate": {"type": "boolean"},
+                            "enabled": {"type": "boolean"}, "selector": {"type": "string"},
+                            "bits": {"type": "integer", "enum": [1024, 2048, 4096]}, "confirm": _CONFIRM}, ["domain"]),
+                      WRITE, lambda a: ["mail", "dkim", a["domain"]] + _flag(a, "generate")
+                      + ({True: ["--enable"], False: ["--disable"]}.get(a.get("enabled"), [])) + _opt(a, "selector")
+                      + _opt(a, "bits") + _apply(a)),
+    "mail_dns": ("The DNS records a mail domain needs (A of the mail host, MX, SPF, DKIM, DMARC) and the PTR of the "
+                 "public address, each checked against public DNS from this computer: present, missing, different "
+                 "(or generic for an ISP-style PTR).",
+                 _obj({"domain": {"type": "string"}, "public_ip": {"type": "string"},
+                       "hostname": {"type": "string"}, "dns_server": {"type": "string"}}, ["domain", "public_ip"]),
+                 LAN, lambda a: ["mail", "dns", a["domain"], "--public-ip", a["public_ip"]] + _opt(a, "hostname")
+                 + _opt(a, "dns_server")),
+    "mail_antispam_set": ("Turn anti-spam on or off (Security set_spam, the other settings kept). Returns the plan; "
+                          "confirm: true applies it. Turning it off needs confirm: true in the call.",
+                          _obj({"enabled": {"type": "boolean"}, "confirm": _CONFIRM}, ["enabled"]), WRITE,
+                          lambda a: ["mail", "antispam", "on" if a["enabled"] else "off"]
+                          + (_apply(a) if a["enabled"] else _strict(a))),
+    "mail_antivirus_set": ("Turn anti-virus on or off (Security set_antivirus, the other settings kept). Returns the "
+                           "plan; confirm: true applies it. Turning it off needs confirm: true in the call.",
+                           _obj({"enabled": {"type": "boolean"}, "confirm": _CONFIRM}, ["enabled"]), WRITE,
+                           lambda a: ["mail", "antivirus", "on" if a["enabled"] else "off"]
+                           + (_apply(a) if a["enabled"] else _strict(a))),
+    "mail_postscreen_set": ("Turn postscreen (connection-level filtering) on or off. Returns the plan; confirm: true "
+                            "applies it. Turning it off needs confirm: true in the call.",
+                            _obj({"enabled": {"type": "boolean"}, "confirm": _CONFIRM}, ["enabled"]), WRITE,
+                            lambda a: ["mail", "postscreen", "on" if a["enabled"] else "off"]
+                            + (_apply(a) if a["enabled"] else _strict(a))),
+    "mail_license_activate": ("Give mail users a MailPlus license (users: account names from mail_users). Returns the "
+                              "plan; confirm: true applies it.",
+                              _obj({"users": {"type": "array", "items": {"type": "string"}}, "confirm": _CONFIRM},
+                                   ["users"]), WRITE,
+                              lambda a: ["mail", "license", "activate"] + list(a["users"]) + _apply(a)),
+    "mail_license_deactivate": ("Take MailPlus licenses from mail users. Returns the plan; confirm: true applies it.",
+                                _obj({"users": {"type": "array", "items": {"type": "string"}}, "confirm": _CONFIRM},
+                                     ["users"]), WRITE,
+                                lambda a: ["mail", "license", "deactivate"] + list(a["users"]) + _apply(a)),
+    "mail_blacklist_check": ("The last DNS blacklist check MailPlus Server ran (Diagnosis blacklist_check_cache): each "
+                             "blacklist and its result.", _obj(), READ, lambda a: ["mail", "blacklist-check"]),
+    "mail_send_test": ("Send one test message with MailPlus Server's sendmail (a temporary root task) and report its "
+                       "mail log status. Returns the plan; confirm: true sends it.",
+                       _obj({"to": {"type": "string"}, "from": {"type": "string"},
+                             "timeout": {"type": "integer", "minimum": 5, "maximum": 120}, "confirm": _CONFIRM},
+                            ["to"]), WRITE,
+                       lambda a: ["mail", "send-test", a["to"]] + (["--from", a["from"]] if a.get("from") else [])
+                       + _opt(a, "timeout") + _apply(a)),
+    "docker_project_update": ("Replace a Container Manager project's compose file with a local file (then "
+                              "build it on the command line). Returns the plan (the diff, secret-looking lines "
+                              "left out); confirm: true replaces it.",
+                              _obj({"project": {"type": "string", "description": "project id or exact name"},
+                                    "compose": {"type": "string", "description": "local compose file"},
+                                    "confirm": _CONFIRM}, ["project", "compose"]), WRITE,
+                              lambda a: ["docker", "project", "update", a["project"], "--compose", a["compose"]]
+                              + _apply(a)),
+    "fs_get": ("Download one File Station file to a local file (the content stays out of the result). secret: mode "
+               "600. Returns path, output and bytes.",
+               _obj({"path": {"type": "string", "description": "File Station path, e.g. /docker/app/.env"},
+                     "local": {"type": "string", "description": "local file or folder"},
+                     "secret": {"type": "boolean"}, "force": {"type": "boolean", "description": "overwrite"}},
+                    ["path", "local"]), LOCAL_WRITE,
+               lambda a: ["fs", "get", a["path"], a["local"]] + _flag(a, "secret") + _flag(a, "force")),
+    "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
+                       "returns one result per call (ok, data or error).",
+                       _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,
+                       lambda a: ["api", "--batch", a["_file"]]),
     "api_read": ("Call a DSM Web API read method (get, list, load, info, query, status, ...) and return its data.",
                  _obj({"api": {"type": "string", "description": "e.g. SYNO.Core.System"},
                        "method": {"type": "string", "description": "e.g. info"},
@@ -305,7 +401,13 @@ def tool_list() -> list:
 POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project": ("project",),
               "api_read": ("api", "method"), "mail_queue_flush": ("ids",), "mail_queue_delete": ("ids",),
               "mail_quarantine": ("kind",), "mail_quarantine_release": ("kind", "uids"),
-              "mail_quarantine_delete": ("kind", "uids"), "mail_reported": ("kind",)}
+              "mail_quarantine_delete": ("kind", "uids"), "mail_reported": ("kind",),
+              "mail_setup": ("domain", "hostname", "volume", "ip"), "mail_domain_add": ("name", "desc"),
+              "mail_domain_primary": ("domain",), "mail_domain_delete": ("domain",), "mail_hostname": ("hostname",),
+              "mail_dkim": ("domain",), "mail_dkim_set": ("domain", "selector"),
+              "mail_dns": ("domain", "public_ip", "hostname", "dns_server"), "mail_license_activate": ("users",),
+              "mail_license_deactivate": ("users",), "mail_send_test": ("to", "from"),
+              "docker_project_update": ("project", "compose"), "fs_get": ("path", "local")}
 
 
 def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:
@@ -321,7 +423,8 @@ def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:
         types = [o["type"] for o in props[k]["oneOf"]] if "oneOf" in props[k] else [props[k].get("type")]
         ok = {"string": isinstance(v, str), "boolean": isinstance(v, bool), "object": isinstance(v, dict),
               "integer": isinstance(v, int) and not isinstance(v, bool),
-              "array": isinstance(v, list) and all(isinstance(x, str) for x in v)}
+              "array": isinstance(v, list) and all(
+                  isinstance(x, dict if props[k].get("items", {}).get("type") == "object" else str) for x in v)}
         if not any(ok.get(t) for t in types):
             return f"argument {k!r} must be {' or '.join(types)}"
         if isinstance(v, int) and not isinstance(v, bool) and not (
@@ -431,8 +534,6 @@ class Server:
             self.session = None
 
     def call_tool(self, name: str, args: dict) -> dict:
-        from . import onboard
-        from .cli import COMMANDS, parse_args
         if name == "setup":
             for k in ("password_source", "otp_source"):
                 if str(args.get(k, "")).startswith("command:"):
@@ -451,6 +552,27 @@ class Server:
                                    + ", environment or the server's --lan-origin)"
                                    + ". Change them with `nas setup` on the command line (e.g. `nas setup "
                                    + " ".join(SETUP_FLAGS[k] + " ..." for k in changed) + "`).", 2)
+        batch_file = None
+        if name == "api_read_batch":
+            bad = [c for c in args["calls"] if not isinstance(c.get("method"), str)
+                   or not commands.is_read_method(c["method"])]
+            if bad:
+                return self._error(f"{len(bad)} call(s) are not read methods ({', '.join(str(c.get('method')) for c in bad[:5])})"
+                                   "; api_read_batch calls read methods (writes: nas api --batch FILE --allow-write)", 1)
+            import tempfile
+            fd, batch_file = tempfile.mkstemp(prefix="nas-batch-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(args["calls"], f)
+            args = dict(args, _file=batch_file)
+        try:
+            return self._run(name, args)
+        finally:
+            if batch_file:
+                os.unlink(batch_file)
+
+    def _run(self, name: str, args: dict) -> dict:
+        from . import onboard
+        from .cli import COMMANDS, parse_args
         argv = TOOLS[name][3](dict(args, _auto=self.auto_confirm))
         try:
             with contextlib.redirect_stdout(sys.stderr):  # stdout belongs to the protocol (argparse too)

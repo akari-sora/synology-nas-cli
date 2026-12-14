@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-blacklist",
+  "title": "nas --json mail blacklist-check",
+  "type": "object",
+  "required": ["cached", "results"],
+  "additionalProperties": false,
+  "properties": {
+    "cached": {"type": "boolean", "description": "false: MailPlus Server has no stored check result"},
+    "code": {"type": "integer", "description": "the DSM code when there is no cached result (5587)"},
+    "results": {"type": "array", "description": "DSM's rows as returned", "items": {"type": "object"}},
+    "listed": {"type": "array", "items": {"type": "string"}, "description": "blacklists that list the address"}
+  }
+}

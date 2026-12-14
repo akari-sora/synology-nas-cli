@@ -10,6 +10,7 @@ import concurrent.futures
 import datetime as dt
 import ipaddress
 import json
+import os
 import re
 import socket
 import sys
@@ -877,7 +878,66 @@ def is_read_method(method: str) -> bool:
     return any(m == v or m.startswith(v + "_") for v in _READ_VERBS)
 
 
+BATCH_MAX = 100
+
+
+def _batch(path: str) -> list:
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            calls = json.load(f)
+    except (OSError, ValueError) as e:
+        raise NasError(f"--batch {path}: {getattr(e, 'strerror', None) or e}")
+    if not isinstance(calls, list) or not calls:
+        raise NasError(f"--batch {path}: a JSON list of {{api, method, version, params}} objects")
+    if len(calls) > BATCH_MAX:
+        raise NasError(f"--batch {path}: {len(calls)} calls; at most {BATCH_MAX} in one batch")
+    out = []
+    for i, c in enumerate(calls, 1):
+        if not (isinstance(c, dict) and isinstance(c.get("api"), str) and isinstance(c.get("method"), str)
+                and set(c) <= {"api", "method", "version", "params"}
+                and (c.get("version") is None or isinstance(c["version"], int) and not isinstance(c["version"], bool))
+                and (c.get("params") is None or isinstance(c["params"], dict))):
+            raise NasError(f"--batch {path}: entry {i} is not {{api, method, version (int), params (object)}}")
+        out.append({"api": c["api"], "method": c["method"], "version": c.get("version"), "params": c.get("params")})
+    return out
+
+
+def raw_api_batch(s, args):
+    """`nas api --batch FILE.json`: one session, the calls in order; a write method needs --allow-write (or --yes),
+    checked for every call before the first is sent."""
+    from .errors import InputRequired
+    if args.api_name or args.method or args.params:
+        raise NasError("--batch takes the calls from the file: no NAME, METHOD or k=v")
+    calls = _batch(args.batch)
+    writes = [f"{c['api']} {c['method']}" for c in calls if not is_read_method(c["method"])]
+    if writes and not (args.allow_write or getattr(args, "assume_yes", False)):
+        raise InputRequired(f"{len(writes)} write method(s) in the batch ({', '.join(writes[:5])}"
+                            + (", ..." if len(writes) > 5 else "") + "): add --allow-write (or --yes / NAS_YES=1); "
+                            "nothing was sent")
+    results, failed = [], 0
+    for c in calls:
+        try:
+            r = s.call(c["api"], c["method"], params=c["params"], version=c["version"])
+        except NasError as e:
+            if type(e) is not NasError:
+                raise
+            r = {"ok": False, "exception": str(e)}
+        row = {"api": c["api"], "method": c["method"], "version": r.get("version", c["version"]), "ok": bool(r.get("ok"))}
+        if r.get("ok"):
+            row["data"] = r.get("data")
+        else:
+            failed += 1
+            row["error"] = r.get("exception") or describe_error(c["api"], r)
+        results.append(row)
+    lines = [json.dumps(x, ensure_ascii=False, default=str) for x in results]
+    return lines, {"results": results, "failed": failed}, (1 if failed else 0)
+
+
 def raw_api(s, args):
+    if getattr(args, "batch", None):
+        return raw_api_batch(s, args)
+    if not args.api_name or not args.method:
+        raise NasError("usage: nas api NAME METHOD [k=v ...] [--version N] [--allow-write] | nas api --batch FILE.json")
     if not is_read_method(args.method):
         if not (args.allow_write or getattr(args, "assume_yes", False)):
             from .errors import InputRequired

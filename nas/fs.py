@@ -104,7 +104,11 @@ def _fetch(s, path: str, dest: str) -> int:
     return NasFiles(s).fetch(path, None, dest)
 
 
-def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
+def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bool = False) -> tuple:
+    """Download one file. secret: the local file is created with mode 600 (never wider, also when it replaces one)
+    and its content is not printed; stdout is refused."""
+    if secret and not output:
+        raise NasError("--secret writes the file with mode 600 and prints nothing: give LOCAL (or -o FILE)")
     cur = info(s, [path])[path]
     if cur is None:
         raise NasError(f"{path}: no such file")
@@ -123,10 +127,16 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
                 raise NasError(f"{os.path.dirname(out)}: no such local folder")
             if os.path.lexists(out) and not force:
                 raise NasError(f"{out} exists (use --force to overwrite)")
-            tmpdir = tempfile.mkdtemp(prefix=".nas-get-", dir=os.path.dirname(out))
-            n = _fetch(s, path, os.path.join(tmpdir, "file"))
-            os.replace(os.path.join(tmpdir, "file"), out)
-            return [f"{path} -> {out} ({n} bytes)"], {"path": path, "output": out, "bytes": n}
+            tmpdir = tempfile.mkdtemp(prefix=".nas-get-", dir=os.path.dirname(out))  # mode 700
+            tmp = os.path.join(tmpdir, "file")
+            n = _fetch(s, path, tmp)  # created O_EXCL with mode 600 inside the mode-700 temporary folder
+            if secret:
+                os.chmod(tmp, 0o600)
+            os.replace(tmp, out)
+            data = {"path": path, "output": out, "bytes": n}
+            if secret:
+                data["mode"] = "600"
+            return [f"{path} -> {out} ({n} bytes" + (", mode 600" if secret else "") + ")"], data
         if as_json:
             raise NasError("--json prints the result as JSON: give the file a place with -o FILE")
         tmpdir = tempfile.mkdtemp(prefix="nas-get-")
@@ -189,9 +199,12 @@ def rm(s, path: str, yes: bool, timeout: float) -> tuple:
 
 def fs(s, args):
     act, paths = args.action, list(args.paths or [])
-    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 1), "rm": (1, 1), "put": (2, 2)}[act]
+    if getattr(args, "secret", False) and act != "get":
+        raise NasError("--secret goes with nas fs get")
+    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 2), "rm": (1, 1), "put": (2, 2)}[act]
     if not want[0] <= len(paths) <= want[1]:
-        usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH", "get": "nas fs get PATH [-o FILE]",
+        usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH",
+                 "get": "nas fs get PATH [LOCAL | -o FILE] [--secret]",
                  "rm": "nas fs rm PATH --yes", "put": "nas fs put LOCAL_FILE DEST_DIR"}[act]
         raise NasError(f"usage: {usage}")
     if act == "ls":
@@ -199,7 +212,10 @@ def fs(s, args):
     if act == "mkdir":
         return mkdir(s, fs_path(paths[0]))
     if act == "get":
-        return get(s, fs_path(paths[0]), args.output, args.force, args.json)
+        if len(paths) == 2 and args.output:
+            raise NasError("give the local file once: LOCAL or -o FILE")
+        return get(s, fs_path(paths[0]), paths[1] if len(paths) == 2 else args.output, args.force, args.json,
+                   bool(getattr(args, "secret", False)))
     if act == "put":
         return put(s, paths[0], fs_path(paths[1]), args.force)
     return rm(s, fs_path(paths[0]), args.yes, args.timeout)

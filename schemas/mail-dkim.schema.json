@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-dkim",
+  "title": "nas --json mail dkim DOMAIN (read)",
+  "type": "object",
+  "required": ["domain", "domain_id", "enabled", "selector", "key_length", "public_key", "record"],
+  "additionalProperties": false,
+  "properties": {
+    "domain": {"type": "string"},
+    "domain_id": {"type": "integer"},
+    "enabled": {"type": "boolean", "description": "MailPlus Server signs outgoing mail of this domain"},
+    "selector": {"type": "string"},
+    "key_length": {"type": ["integer", "null"], "description": "bits; -1 when no key was generated"},
+    "public_key": {"type": "string", "description": "base64 public key ('' when none)"},
+    "record": {
+      "type": ["object", "null"],
+      "description": "the TXT record to publish; null without key or selector",
+      "required": ["name", "type", "value", "zone"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "SELECTOR._domainkey.DOMAIN"},
+        "type": {"type": "string", "enum": ["TXT"]},
+        "value": {"type": "string"},
+        "zone": {"type": "string", "description": "a zone-file line, the value split into 255-character strings"}
+      }
+    }
+  }
+}

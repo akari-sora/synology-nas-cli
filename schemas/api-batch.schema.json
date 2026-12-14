@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:api-batch",
+  "title": "nas --json api --batch FILE.json (MCP: api_read_batch)",
+  "type": "object",
+  "required": ["results", "failed"],
+  "additionalProperties": false,
+  "properties": {
+    "results": {
+      "type": "array",
+      "description": "one row per call, in the file's order",
+      "items": {
+        "type": "object",
+        "required": ["api", "method", "ok"],
+        "additionalProperties": false,
+        "properties": {
+          "api": {"type": "string"},
+          "method": {"type": "string"},
+          "version": {"type": ["integer", "null"]},
+          "ok": {"type": "boolean"},
+          "data": {"description": "DSM's data (ok: true)"},
+          "error": {"type": "string", "description": "the DSM code and its meaning, or the transport error (ok: false)"}
+        }
+      }
+    },
+    "failed": {"type": "integer", "minimum": 0, "description": "calls with ok: false (exit 1 when not 0)"}
+  }
+}

@@ -527,4 +527,67 @@ try:
     raise AssertionError("no error")
 except NasError as e:
     assert "code 4500" in str(e) and "installed before it: Perl 5.34.1-0301" in str(e), e
+
+# api --batch: one session, calls in order, one JSON line each; writes need --allow-write before anything is sent
+import tempfile  # noqa: E402
+from nas.errors import InputRequired  # noqa: E402
+
+
+class _Raw:
+    def __init__(self):
+        self.sent = []
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        self.sent.append((api, method, version, params))
+        if api == "SYNO.Gone":
+            raise NasError("SYNO.Gone: timed out")
+        if method == "get_broken":
+            return {"ok": False, "error": {"code": 103}, "version": version}
+        return {"ok": True, "data": {"echo": params}, "version": version or 1}
+
+
+def _batch_file(calls):
+    fd, path = tempfile.mkstemp(dir=_env.TMP, suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        f.write(calls if isinstance(calls, str) else json.dumps(calls))
+    return path
+
+
+def _api(sess, *argv):
+    out = commands.raw_api(sess, cli.parse_args(["api", *argv]))
+    return out if len(out) == 3 else (out[0], out[1], 0)
+
+
+_r = _Raw()
+_f = _batch_file([{"api": "SYNO.A", "method": "get", "version": 2, "params": {"id": 7}}, {"api": "SYNO.Gone", "method": "list"},
+                  {"api": "SYNO.A", "method": "get_broken"}, {"api": "SYNO.A", "method": "list"}])
+lines, data, rc = _api(_r, "--batch", _f)
+assert rc == 1 and data["failed"] == 2 and [x["ok"] for x in data["results"]] == [True, False, False, True], data
+assert _r.sent[0] == ("SYNO.A", "get", 2, {"id": 7}) and len(_r.sent) == 4, _r.sent
+assert [json.loads(l)["method"] for l in lines] == ["get", "list", "get_broken", "list"] and "timed out" in json.loads(lines[1])["error"]
+assert data["results"][0]["data"] == {"echo": {"id": 7}} and "103" in data["results"][2]["error"], data
+_r = _Raw()
+_f = _batch_file([{"api": "SYNO.A", "method": "get"}, {"api": "SYNO.A", "method": "set", "params": {"x": 1}}])
+try:
+    _api(_r, "--batch", _f)
+    raise AssertionError("a write went through without --allow-write")
+except InputRequired as e:
+    assert "SYNO.A set" in str(e) and "--allow-write" in str(e) and _r.sent == [], e
+lines, data, rc = _api(_r, "--batch", _f, "--allow-write")
+assert rc == 0 and [m for _, m, _, _ in _r.sent] == ["get", "set"], _r.sent
+for bad, want in (("[]", "a JSON list"), ("{not json", "--batch"), ([{"api": "SYNO.A"}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get", "version": "2"}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get", "extra": 1}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get"}] * (commands.BATCH_MAX + 1), "at most")):
+    try:
+        _api(_Raw(), "--batch", _batch_file(bad))
+        raise AssertionError(f"accepted {bad!r}")
+    except NasError as e:
+        assert want in str(e), (want, str(e))
+for argv, want in ((["--batch", _f, "SYNO.A", "get"], "no NAME, METHOD"), ([], "usage: nas api")):
+    try:
+        _api(_Raw(), *argv)
+        raise AssertionError(argv)
+    except NasError as e:
+        assert want in str(e), (want, str(e))
 print(f"offline checks ok (python {sys.version.split()[0]})")

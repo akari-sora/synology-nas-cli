@@ -37,7 +37,8 @@ QUARANTINE = {"virus": (MP + "Security.VirusQuarantine", 2), "content": (MP + "S
               "moderation": (MP + "Security.ModerationQuarantine", 1)}
 REPORTED = {"spam": (MP + "Spam.ReportedSpam", 1), "ham": (MP + "Spam.ReportedHam", 1)}
 ACTIONS = ("status", "queue", "log", "quarantine", "reported", "domains", "users", "aliases", "license", "diagnose",
-           "security", "antispam-update")
+           "security", "antispam-update", "setup", "domain", "hostname", "dkim", "dns", "antispam", "antivirus",
+           "postscreen", "blacklist-check", "send-test")
 LIMITS = {"queue": 100, "log": 50, "quarantine": 50, "reported": 50}
 # update states taken as "still running" (the real ones were not observed; idle is "none"); any other is final
 _BUSY = re.compile(r"(updating|downloading|running|in_progress|processing|pending|queued|checking|busy)", re.I)
@@ -670,18 +671,34 @@ def _options(act: str, rest: list) -> tuple:
         return f"queue {rest[0]}", {"--all", "--dry-run"}
     if act == "quarantine" and len(rest) >= 2:
         return f"quarantine {rest[0]} {rest[1]}", {"--dry-run"}
+    if act == "license" and rest[:1] in (["activate"], ["deactivate"]):
+        return f"license {rest[0]}", {"--dry-run"}
+    if act == "domain" and rest[:1] == ["add"]:
+        return "domain add", {"--desc", "--dry-run"}
     return act, {"queue": {"--limit", "--offset"}, "quarantine": {"--limit", "--offset"},
                  "reported": {"--limit", "--offset"}, "log": {"--limit", "--since"}, "users": {"--domain"},
-                 "aliases": {"--domain"}, "antispam-update": {"--timeout", "--dry-run"}}.get(act, set())
+                 "aliases": {"--domain"}, "antispam-update": {"--timeout", "--dry-run"},
+                 "setup": {"--domain", "--hostname", "--volume", "--ip", "--dry-run"}, "domain": {"--dry-run"},
+                 "hostname": {"--dry-run"}, "antispam": {"--dry-run"}, "antivirus": {"--dry-run"},
+                 "postscreen": {"--dry-run"},
+                 "dkim": {"--generate", "--enable", "--disable", "--selector", "--bits", "--dry-run"},
+                 "dns": {"--public-ip", "--hostname", "--dns-server"},
+                 "send-test": {"--from", "--timeout", "--stage-dir", "--dry-run"}}.get(act, set())
 
 
 def mail(s, args):
     act = args.action
-    if args.rest and act not in ("queue", "quarantine", "reported", "antispam-update"):
+    if args.rest and act not in ("queue", "quarantine", "reported", "antispam-update", "license", "domain", "hostname",
+                                 "dkim", "dns", "antispam", "antivirus", "postscreen", "send-test", "blacklist-check"):
         raise NasError(f"nas mail {act} takes no further arguments (got {clean(' '.join(args.rest), 80)})")
     given = {o for o, v in (("--limit", args.limit), ("--offset", args.offset), ("--since", args.since),
-                            ("--domain", args.domain), ("--timeout", args.timeout)) if v is not None}
-    given |= {o for o, v in (("--all", args.all), ("--dry-run", args.dry_run)) if v}
+                            ("--domain", args.domain), ("--timeout", args.timeout), ("--hostname", args.hostname),
+                            ("--volume", args.volume), ("--ip", args.ip), ("--desc", args.desc),
+                            ("--selector", args.selector), ("--bits", args.bits), ("--public-ip", args.public_ip),
+                            ("--dns-server", args.dns_server), ("--from", args.sender),
+                            ("--stage-dir", args.stage_dir)) if v is not None}
+    given |= {o for o, v in (("--all", args.all), ("--dry-run", args.dry_run), ("--generate", args.generate),
+                             ("--enable", args.enable), ("--disable", args.disable)) if v}
     what, takes = _options(act, list(args.rest))
     if given - takes:  # e.g. queue delete --all --since 1h: refused, not "every message"
         raise NasError(f"nas mail {what} does not take {', '.join(sorted(given - takes))}"
@@ -692,6 +709,16 @@ def mail(s, args):
     if args.limit < 1 or args.offset < 0:
         raise NasError("--limit must be at least 1 and --offset at least 0")
     args.limit = min(args.limit, MAX_ITEMS)
+    from . import mailcfg
+    if act == "license" and args.rest:
+        if args.rest[0] not in ("activate", "deactivate"):
+            raise NasError("usage: nas mail license | license activate USER... | license deactivate USER...")
+        return mailcfg.license_change(s, args, args.rest[0], list(args.rest[1:]))
+    if act in ("antispam", "antivirus", "postscreen"):
+        return mailcfg.toggle(s, args, act)
     return {"status": status, "queue": queue, "log": log, "quarantine": quarantine, "reported": reported,
             "domains": domains, "users": users, "aliases": aliases, "license": license_cmd,
-            "diagnose": diagnose, "security": security, "antispam-update": antispam_update}[act](s, args)
+            "diagnose": diagnose, "security": security, "antispam-update": antispam_update,
+            "setup": mailcfg.setup, "domain": mailcfg.domain_cmd, "hostname": mailcfg.hostname_cmd,
+            "dkim": mailcfg.dkim, "dns": mailcfg.dns, "blacklist-check": mailcfg.blacklist_check,
+            "send-test": mailcfg.send_test}[act](s, args)

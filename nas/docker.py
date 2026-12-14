@@ -447,6 +447,47 @@ def project_stream(s, args, method: str):
                    "tail": tail}, (0 if code == 0 else 1)
 
 
+def project_update(s, args):
+    """Replace a project's compose file (SYNO.Docker.Project update {id, content}); `project build` applies it."""
+    from .mail import _apply
+    from .rootexec import redact
+    if not args.compose:
+        raise NasError("usage: nas docker project update ID|NAME --compose FILE")
+    p = _find_project(s, args.ref)
+    try:
+        with open(os.path.expanduser(args.compose), encoding="utf-8") as f:
+            content = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise NasError(f"--compose {args.compose}: {getattr(e, 'strerror', None) or e}")
+    cur = (need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}).get("content") or ""
+    data = {"action": "project_update", "id": p["id"], "name": p["name"], "status": p["status"],
+            "lines_before": len(cur.splitlines()), "lines_after": len(content.splitlines())}
+    if content == cur:
+        return [f"project {p['name']}: the compose file is the same; nothing to do"], dict(
+            data, changed=False, applied=False, dry_run=bool(args.dry_run)), 0
+    import difflib
+    diff = [l for l in difflib.unified_diff(cur.splitlines(), content.splitlines(), "current", "new", lineterm="")]
+    shown, hidden = redact("\n".join(diff), "--show-compose") if not args.show_compose else ("\n".join(diff), [])
+    data.update(changed=True, diff_lines=len(diff), redacted_lines=hidden)
+    lines = [f"Plan: replace the compose file of project {p['name']} ({p['id']}; {data['lines_before']} -> "
+             f"{data['lines_after']} lines; {PRJ} update v1 {{id, content}})"] + \
+        [clean(l, 400) for l in shown.split("\n")[:200]] + \
+        ([f"(diff lines {', '.join(map(str, hidden))} look like secrets and are not shown; --show-compose shows them)"]
+         if hidden else []) + \
+        [f"The running containers keep the old definition until: nas docker project build {p['name']}"]
+
+    def send():
+        need(PRJ, s.call(PRJ, "update", version=1, params={"id": p["id"], "content": content}))
+
+    def verify():
+        now = (need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}).get("content") or ""
+        return [f"project {p['name']}: compose file " + ("replaced" if now == content else "NOT replaced (DSM "
+                                                                                          "reports other content)")
+                + f". Next: nas docker project build {p['name']}"], now == content
+
+    return _apply(args, f"Replace the compose file of {p['name']}", lines, data, send, verify)
+
+
 def project_delete(s, args):
     p = _find_project(s, args.ref)
     if p["status"] == "RUNNING":
@@ -500,13 +541,18 @@ def docker(s, args):
     if act == "logs":
         return logs(s, args)
     sub, args.ref = args.ref, args.name
-    if sub not in ("get", "create", "build", "start", "stop", "delete") or not args.ref:
+    if sub not in ("get", "create", "update", "build", "start", "stop", "delete") or not args.ref:
         raise NasError("usage: nas docker project {get|build|start|stop|delete} ID|NAME | "
-                       "project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
+                       "project create NAME --share-path /docker/NAME --compose FILE [--no-acl] | "
+                       "project update ID|NAME --compose FILE")
+    if getattr(args, "dry_run", False) and sub != "update":
+        raise NasError("--dry-run goes with nas docker project update")
     if sub == "get":
         return project_get(s, args.ref, bool(getattr(args, "show_compose", False)))
     if sub == "create":
         return project_create(s, args)
+    if sub == "update":
+        return project_update(s, args)
     if sub == "delete":
         return project_delete(s, args)
     return project_stream(s, args, sub + "_stream")

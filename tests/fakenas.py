@@ -449,6 +449,12 @@ class DockerSession(FileStationSession):
         if (api, method) == ("SYNO.Docker.Project", "delete"):
             self.projects.pop(p["id"], None)
             return ok(None)
+        if (api, method) == ("SYNO.Docker.Project", "update"):
+            assert set(p) == {"id", "content"}, p
+            if p["id"] not in self.projects:
+                return err(2101)
+            self.projects[p["id"]]["content"] = p["content"]
+            return ok(None)
         if (api, method) == ("SYNO.Docker.Container.Log", "get"):
             assert p["sort_dir"] == "DESC" and p["offset"] == 0
             logs = [{"created": "2026-12-12T03:27:12.%dZ" % i, "stream": "stdout", "text": "line %d\x1b[31m\n" % i}
@@ -491,26 +497,136 @@ class MailSession:
             "Security.MCPQuarantine": [], "Security.ModerationQuarantine": []}
         self.spam_update = "none"
         self.update_polls = 0
+        self.initialized = True
+        self.domains = [{"domain_id": 1, "name": "example.com", "is_primary": True, "user_num": 2, "desc": "",
+                         "default_alias_pattern": "<a>", "domain_admin": False, "sharing_peer_count": 0}]
+        self.users = {1: [{"id": 1026, "name": "alice", "is_activated": True, "role": "user", "aliases": [{"alias": "info"}],
+                           "result_group_role": "", "is_under_group_control": False},
+                          {"id": 1027, "name": "bob", "is_activated": False, "role": "user", "aliases": []}]}
+        self.license_limit = 5
+        self.general = {"hostname": "mail.example.com", "message_size_limit": 10, "max_recipients": 1000,
+                        "enable_smtp_auth": True, "banner": "", "max_hops": 50, "ignore_lan_auth": False,
+                        "reject_header_from_mismatch": True, "reject_login_name_mismatch": True, "security_auth": True,
+                        "skip_login_mismatch_check": False}
+        self.spam = {"enable": False, "enable_auto_update": True, "enable_auto_learn": False, "enable_greylist": False,
+                     "enable_postscreen": False, "move_spam_into_junk": True, "report_spam_account": "alice",
+                     "primary_domain": "example.com", "required_score": 5, "bitdefender": {},
+                     "bitdefender_spam_types": ["spam"], "rspamd": {"db_version": 1}}
+        self.av = {"enable": False, "anti_virus_engine": "clamav", "status": "stop", "virus_action": "reject",
+                   "virus_auto_update": True, "frequency": 15, "clamav": {"engine_version": ""}}
+        self.dkim = {1: {"dkim_public_key": "", "dkim_selector": "", "dkim_sign_key_length": -1,
+                         "enable_dkim_sign": False}}
+        self.blacklist = None  # None: code 5587 (no cached check)
+
+    def config(self, name, method, version, p):
+        """Setup, domains, host name, DKIM, filters, licenses, blacklist cache; None when not one of these."""
+        key = (name, method, version)
+        if key == ("CreateWizard", "get_node_ip_list", 1):
+            return ok({"host_ip_list": ["192.0.2.10"]})
+        if key == ("CreateWizard", "env_check", 7):
+            assert p == {"peer_info": [{"server": "192.0.2.10", "account": "", "password": ""}]}, p
+            return ok({})
+        if key == ("CreateWizard", "get_node_weight", 1):
+            assert p == {"server": "192.0.2.10", "account": "", "password": ""}, p
+            return ok({"weight": 42})
+        if key == ("Cluster", "setup", 3):
+            assert p["mailer_info"] == [{"ip": "192.0.2.10", "weight": 42}], p
+            self.setup_params = p
+            return ok(None)
+        if key in (("Service.SMTP", "set", 1), ("IMAP_POP3", "set", 1)):
+            return ok(None)
+        if key == ("SMTP.General", "set", 3):
+            assert set(p) >= {"hostname", "message_size_limit", "max_recipients"}, p
+            self.general["hostname"] = p["hostname"]
+            return ok(None)
+        if key == ("Domain", "create_primary", 1):
+            self.domains = [{"domain_id": 1, "name": p["name"], "is_primary": True, "user_num": 0, "desc": ""}]
+            self.users, self.dkim = {1: []}, {1: dict(self.dkim.get(1, {}))}
+            self.initialized = True
+            return ok(None)
+        if key == ("Domain", "create", 1):
+            assert set(p) == {"name", "desc", "default_alias_pattern", "is_automatically_adding_users"}, p
+            did = max([d["domain_id"] for d in self.domains] + [0]) + 1
+            self.domains.append({"domain_id": did, "name": p["name"], "is_primary": False, "user_num": 0,
+                                 "desc": p["desc"]})
+            self.users[did], self.dkim[did] = [], {"dkim_public_key": "", "dkim_selector": "",
+                                                   "dkim_sign_key_length": -1, "enable_dkim_sign": False}
+            return ok({"domain_id": did})
+        if key == ("Domain", "set_primary", 1):
+            assert set(p) == {"domain_id"} and isinstance(p["domain_id"], int), p
+            for d in self.domains:
+                d["is_primary"] = d["domain_id"] == p["domain_id"]
+            return ok(None)
+        if key == ("Domain", "delete", 1):
+            assert set(p) == {"domain_ids"} and all(isinstance(x, int) for x in p["domain_ids"]), p
+            self.domains = [d for d in self.domains if d["domain_id"] not in p["domain_ids"]]
+            return ok(None)
+        if key == ("Domain", "get_security", 2):
+            return ok(dict(self.dkim[p["domain_id"]]))
+        if key == ("Domain", "generate_dkim_key", 2):
+            assert set(p) == {"domain_id", "dkim_sign_key_length"}, p
+            k = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA" + "x" * (300 if p["dkim_sign_key_length"] > 1024 else 120)
+            self.dkim[p["domain_id"]].update(dkim_public_key=k, dkim_sign_key_length=p["dkim_sign_key_length"])
+            return ok({"dkim_public_key": k})
+        if key == ("Domain", "set_security", 2):
+            assert set(p) == {"domain_id", "enable_dkim_sign", "dkim_selector"}, p
+            self.dkim[p["domain_id"]].update(enable_dkim_sign=p["enable_dkim_sign"], dkim_selector=p["dkim_selector"])
+            return ok(None)
+        if key == ("Security", "set_spam", 4):
+            assert set(p) <= {"spamassassin", "enable_postscreen", "enable_greylist"}, p
+            assert "spamassassin" not in p or not any(isinstance(v, dict) for v in p["spamassassin"].values()), p
+            if "spamassassin" in p:
+                self.spam.update(p["spamassassin"])
+            self.spam.update(enable_postscreen=p["enable_postscreen"], enable_greylist=p["enable_greylist"])
+            self.set_spam_params = p
+            return ok(None)
+        if key == ("Security", "get_antivirus", 3):
+            return ok(copy.deepcopy(self.av))
+        if key == ("Security", "set_antivirus", 3):
+            assert set(p) == {"anti_virus"} and "status" not in p["anti_virus"], p
+            self.av.update(p["anti_virus"])
+            self.av["status"] = "starting" if self.av["enable"] else "stop"
+            return ok(None)
+        if key == ("License", "edit_activate_member", 1):
+            assert set(p) == {"activate_list", "deactivate_list", "unselect_list"}, p
+            for lst, on in ((p["activate_list"], True), (p["deactivate_list"], False)):
+                for e in lst:
+                    assert e["type"] == "user", e
+                    for us in self.users.values():
+                        for u in us:
+                            if u["name"] == e["name"]:
+                                u["is_activated"] = on
+            return ok({"default_active": False, "total": self._active()})
+        if key == ("Diagnosis", "blacklist_check_cache", 1):
+            return err(5587) if self.blacklist is None else ok({"result": copy.deepcopy(self.blacklist)})
+        return None
+
+    def _active(self):
+        return len({u["name"] for us in self.users.values() for u in us if u["is_activated"]})
 
     def handle(self, api, method, version, p):
         MP = self.MP
         if api == "SYNO.Core.Package" and method == "list":
             pk = [{"id": "Perl", "version": "5.34.1-0301", "additional": {"status": "running"}}]
             if self.installed:
-                pk.append({"id": "MailPlus-Server", "version": "4.1.2-31787", "additional": {"status": self.pkg_status}})
+                pk.append({"id": "MailPlus-Server", "version": "4.1.2-31787", "additional": {
+                    "status": self.pkg_status, "installed_info": {"path": "/volume1/@appstore/MailPlus-Server"}}})
             return ok({"packages": pk})
         if not api.startswith(MP) or not self.installed:
             return {"ok": False, "noapi": True}
         name = api[len(MP):]
         if (name, method) in self.fail:
             return {"ok": False, "error": {"code": self.fail[(name, method)]}, "version": version}
+        got = self.config(name, method, version, p)
+        if got is not None:
+            return got
 
         def page(items, key):
             off, lim = int(p.get("offset", 0)), int(p.get("limit", 50))
             return ok({key: copy.deepcopy(items[off:off + lim]), "total": len(items)})
 
         reads = {
-            ("Util", "initial_check", 2): lambda: ok({"plusserver_initialized": True, "mailserver_initialized": 0,
+            ("Util", "initial_check", 2): lambda: ok({"plusserver_initialized": self.initialized, "mailserver_initialized": 0,
                                                     "is_migrating": False, "is_account_type_migrating": False,
                                                     "is_sha_running": False}),
             ("ServerList", "list", 1): lambda: ok({"server_list": [{"ip": "192.0.2.10", "server_name": "nas",
@@ -521,23 +637,15 @@ class MailSession:
             ("Service.SMTP", "get", 1): lambda: ok({"enable_smtp": True, "smtp_port": 25, "enable_smtp_ssl": True,
                                                    "smtp_ssl_port": 465, "enable_smtp_tls": True, "smtp_tls_port": 587,
                                                    "account_type": "local", "account_domain_name": ""}),
-            ("SMTP.General", "get", 3): lambda: ok({"hostname": "mail.example.com", "message_size_limit": 10,
-                                                   "max_recipients": 1000, "enable_smtp_auth": True, "banner": "",
-                                                   "max_hops": 50}),
+            ("SMTP.General", "get", 3): lambda: ok(dict(self.general)),
             ("IMAP_POP3", "get", 1): lambda: ok({"enable_imap": True, "enable_imaps": True, "enable_pop3": False,
                                                 "enable_pop3s": True, "security_imappop3_auth": True}),
-            ("Domain", "list", 1): lambda: page([{"domain_id": 1, "name": "example.com", "is_primary": True,
-                                                 "user_num": 2, "desc": "", "default_alias_pattern": "<a>",
-                                                 "domain_admin": False, "sharing_peer_count": 0}], "domains"),
-            ("Domain.User", "list", 1): lambda: page([
-                {"id": 1026, "name": "alice", "is_activated": True, "role": "user", "aliases": [{"alias": "info"}],
-                 "result_group_role": "", "is_under_group_control": False},
-                {"id": 1027, "name": "bob", "is_activated": False, "role": "user", "aliases": []}]
-                if p.get("domain_id") == 1 else [], "users"),
+            ("Domain", "list", 1): lambda: page(self.domains, "domains"),
+            ("Domain.User", "list", 1): lambda: page(self.users.get(p.get("domain_id"), []), "users"),
             ("Alias", "list", 2): lambda: page([{"alias": "sales", "member_count": 2, "description": "team"}]
                                                if p.get("domain_id") == 1 else [], "alias_list"),
-            ("License", "get_user_limit", 1): lambda: ok({"limit": 5}),
-            ("License", "get_active_user_num", 1): lambda: ok({"total": 1}),
+            ("License", "get_user_limit", 1): lambda: ok({"limit": self.license_limit}),
+            ("License", "get_active_user_num", 1): lambda: ok({"total": self._active()}),
             ("License", "list_active_member", 1): lambda: ok({"member_list": [{"name": "1026", "type": "alice"}]}),
             ("Queue", "list", 1): lambda: page(self.queue, "items"),
             ("Audit.TransactionLog", "list", 1): lambda: page(
@@ -549,10 +657,7 @@ class MailSession:
                                  "spf": 0, "dkim": 0, "dmarc": 0, "mcp": 0}}),
             ("Diagnosis", "mailserver_check", 2): lambda: ok({"settings": [
                 {"key": "smtp_auth_enabled", "status": "good"}, {"key": "enable_dkim", "status": "warning"}]}),
-            ("Security", "get_spam", 4): lambda: ok({"enable": False, "enable_auto_update": True,
-                                                    "enable_auto_learn": False, "enable_greylist": False,
-                                                    "enable_postscreen": False, "move_spam_into_junk": True,
-                                                    "report_spam_account": "alice", "primary_domain": "example.com"}),
+            ("Security", "get_spam", 4): lambda: ok(copy.deepcopy(self.spam)),
             ("Security", "get_anti_spam_update_status", 1): self._update_status,
             ("Spam.ReportedSpam", "list", 1): lambda: page([{"mail_uid": 7, "time": 1797000200,
                                                             "sender": "y@example.net", "recipient": "bob@example.com",

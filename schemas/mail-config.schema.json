@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-config",
+  "title": "nas --json mail setup, domain add|primary|delete, hostname, dkim DOMAIN (with a change), antispam|antivirus|postscreen on|off, license activate|deactivate, send-test",
+  "type": "object",
+  "required": ["action", "applied", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["setup", "domain_add", "domain_primary", "domain_delete", "hostname", "dkim",
+                                          "antispam", "antivirus", "postscreen", "license_activate",
+                                          "license_deactivate", "send_test"]},
+    "calls": {
+      "type": "array",
+      "description": "exactly what is (or would be) sent, in order; empty: nothing to do",
+      "items": {
+        "type": "object",
+        "required": ["api", "method", "version", "params"],
+        "additionalProperties": false,
+        "properties": {
+          "api": {"type": "string"},
+          "method": {"type": "string"},
+          "version": {"type": "integer"},
+          "params": {"type": "object"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "answers": {"type": "array", "description": "DSM's answer to each call, in order (after --yes)", "items": {}},
+    "applied": {"type": "boolean", "description": "false: plan only (dry run, nothing to do, or not confirmed: exit 3)"},
+    "dry_run": {"type": "boolean"},
+    "verify_error": {"type": "string", "description": "sent, but the state could not be read again (exit 1)"},
+    "domain": {"type": "string"},
+    "domain_id": {"type": ["integer", "null"]},
+    "hostname": {"type": "string", "description": "setup / hostname: the SMTP host name"},
+    "ip": {"type": "string", "description": "setup: the NAS address the cluster uses"},
+    "volume": {"type": "string", "description": "setup: /volumeN for the mail data"},
+    "weight": {"type": ["integer", "null"], "description": "setup: from CreateWizard get_node_weight"},
+    "initialized": {"type": "boolean", "description": "setup: MailPlus Server reports itself set up afterwards"},
+    "primary_domain": {"type": ["string", "null"]},
+    "before": {"description": "hostname: string; antispam|antivirus|postscreen: boolean; dkim: {enabled, selector, key_length}"},
+    "after": {"description": "the value read back after the change (dkim: the whole DKIM state with the TXT record)"},
+    "want": {"type": "boolean", "description": "antispam|antivirus|postscreen: the state asked for"},
+    "status": {"type": ["string", "null"], "description": "antivirus/antispam: engine status; send-test: mail log status"},
+    "status_detail": {"type": ["string", "null"]},
+    "users": {"type": "array", "items": {"type": "string"}, "description": "license: the accounts changed"},
+    "unchanged": {"type": "array", "items": {"type": "string"}, "description": "license: already in the state asked for"},
+    "not_changed": {"type": "array", "items": {"type": "string"}, "description": "license: still not changed when read back"},
+    "to": {"type": "string"},
+    "from": {"type": "string"},
+    "subject": {"type": "string", "description": "send-test: carries a random token to find it in the mail log"},
+    "sendmail_rc": {"type": ["integer", "null"]},
+    "log_id": {"type": ["integer", "string", "null"]},
+    "time": {"type": ["string", "null"]}
+  }
+}

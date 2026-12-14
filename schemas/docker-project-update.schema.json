@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-project-update",
+  "title": "nas --json docker project update ID|NAME --compose FILE",
+  "type": "object",
+  "required": ["action", "id", "name", "changed", "applied", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["project_update"]},
+    "id": {"type": "string"},
+    "name": {"type": "string"},
+    "status": {"type": ["string", "null"]},
+    "lines_before": {"type": "integer"},
+    "lines_after": {"type": "integer"},
+    "changed": {"type": "boolean", "description": "false: the file is the same as the project's"},
+    "diff_lines": {"type": "integer"},
+    "redacted_lines": {"type": "array", "items": {"type": "integer"}, "description": "diff lines not shown (secret-looking)"},
+    "applied": {"type": "boolean"},
+    "dry_run": {"type": "boolean"},
+    "verify_error": {"type": "string"}
+  }
+}

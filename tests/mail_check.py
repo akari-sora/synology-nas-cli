@@ -204,7 +204,7 @@ assert rc == 1 and data["not_good"] == ["enable_dkim"] and lines[-1] == "1 of 2 
 lines, data, rc = run(s, "security")
 assert rc == 0 and data["anti_spam"]["enable"] is False and data["anti_spam_update_status"] == "none", data
 assert "report_spam_account" not in json.dumps(data) and data["threats"]["threat_count"]["virus"] == 1
-raises(NasError, run, s, "license", "x", want="takes no further arguments")
+raises(NasError, run, s, "license", "x", want="usage: nas mail license")
 assert writes(s) == []
 
 # antispam-update: plan, then applied and polled until the status is final

@@ -113,14 +113,25 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_status", "mail_queue", "mail_queue_flush", "mail_queue_delete", "mail_log", "mail_quarantine",
                       "mail_quarantine_release", "mail_quarantine_delete", "mail_reported", "mail_domains", "mail_users",
                       "mail_aliases", "mail_license", "mail_diagnose", "mail_security", "mail_antispam_update",
+                      "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete", "mail_hostname",
+                      "mail_dkim", "mail_dkim_set", "mail_dns", "mail_antispam_set", "mail_antivirus_set",
+                      "mail_postscreen_set", "mail_license_activate", "mail_license_deactivate",
+                      "mail_blacklist_check", "mail_send_test", "docker_project_update", "fs_get", "api_read_batch",
                       "api_read"}, set(tools)
-assert len(tools) == 42
+assert len(tools) == 60
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
-               "mail_antispam_update"}
+               "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
+               "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",
+               "mail_license_activate", "mail_license_deactivate", "mail_send_test"}
 for n, x in tools.items():  # every mail tool says whether it writes; writes take confirm
     if n.startswith("mail_"):
-        assert x["annotations"] == (mcp.WRITE if n in MAIL_WRITES else mcp.READ), n
+        want = mcp.WRITE if n in MAIL_WRITES else mcp.LAN if n == "mail_dns" else mcp.READ
+        assert x["annotations"] == want, n
         assert ("confirm" in x["inputSchema"]["properties"]) == (n in MAIL_WRITES), n
+assert tools["docker_project_update"]["annotations"] == mcp.WRITE and "confirm" in tools["docker_project_update"][
+    "inputSchema"]["properties"]
+assert tools["fs_get"]["annotations"] == mcp.LOCAL_WRITE and not tools["fs_get"]["annotations"]["readOnlyHint"]
+assert tools["api_read_batch"]["annotations"] == mcp.READ
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -255,7 +266,12 @@ for tool, a in (("fs_ls", {"path": "--help"}), ("docker_logs", {"container": "-h
                 ("docker_project", {"project": "--yes"}), ("api_read", {"api": "SYNO.Core.System", "method": "-h"}),
                 ("api_read", {"api": "-x", "method": "info"}),
                 ("api_read", {"api": "SYNO.Core.System", "method": "info", "params": {"--allow-write": 1}}),
-                ("mail_quarantine_release", {"kind": "virus", "uids": ["-1"]})):
+                ("mail_quarantine_release", {"kind": "virus", "uids": ["-1"]}), ("mail_domain_add", {"name": "-x"}),
+                ("mail_domain_delete", {"domain": "--yes"}), ("mail_license_activate", {"users": ["bob", "--yes"]}),
+                ("mail_send_test", {"to": "-oQ/tmp"}), ("mail_send_test", {"to": "bob@example.com", "from": "-f"}),
+                ("mail_dns", {"domain": "example.com", "public_ip": "-1"}), ("mail_dkim_set", {"domain": "-h"}),
+                ("fs_get", {"path": "-h", "local": "x"}), ("fs_get", {"path": "/docker/a", "local": "--force"}),
+                ("docker_project_update", {"project": "--x", "compose": "c.yaml"})):
     r = rpc("tools/call", {"name": tool, "arguments": a})
     assert r["error"]["code"] == -32602 and "start with '-'" in r["error"]["message"], (tool, r)
 # argparse output (usage, --help) never reaches the protocol's stdout, even when an argv gets past the checks
@@ -275,6 +291,132 @@ mcp.TOOLS["api_read"] = _builder[:3] + (lambda a: ["api", a["api"], "set"],)
 r = mcp.Server(factory).call_tool("api_read", {"api": "SYNO.Core.FileServ.SMB", "method": "get"})
 assert r["isError"] and "'set' is a write method" in r["content"][0]["text"], r
 mcp.TOOLS["api_read"] = _builder
+
+# api_read_batch: read methods only (checked before anything is sent), one result per call, the temp file removed
+import tempfile  # noqa: E402
+made, _mkstemp = [], tempfile.mkstemp
+tempfile.mkstemp = lambda *a, **k: (lambda r: made.append(r[1]) or r)(_mkstemp(*a, **k))
+before = len(sessions[0].sent)
+rb = call("api_read_batch", calls=[{"api": "SYNO.Core.System", "method": "info", "version": 1},
+                                   {"api": "SYNO.Core.FileServ.SMB", "method": "get"}, {"api": "SYNO.Nope", "method": "list"}])
+body = json.loads(rb["content"][0]["text"])
+assert not rb["isError"] and rb["_meta"]["exit_code"] == 1 and body["failed"] == 1, rb
+assert [x["ok"] for x in body["results"]] == [True, True, False] and body["results"][0]["data"]["model"] == "DS000"
+assert sessions[0].sent[before:] == [("SYNO.Core.System", "info"), ("SYNO.Core.FileServ.SMB", "get"), ("SYNO.Nope", "list")]
+before = len(sessions[0].sent)
+for calls in ([{"api": "SYNO.Core.System", "method": "info"}, {"api": "SYNO.Core.FileServ.SMB", "method": "set",
+                                                               "params": {"smb_min_protocol": 0}}],
+              [{"api": "SYNO.Core.System"}]):
+    wr = call("api_read_batch", calls=calls)
+    assert wr["isError"] and "not read methods" in wr["content"][0]["text"] and len(sessions[0].sent) == before, wr
+assert rpc("tools/call", {"name": "api_read_batch", "arguments": {"calls": ["x"]}})["error"]["code"] == -32602
+tempfile.mkstemp = _mkstemp
+assert made and not any(os.path.exists(f) for f in made), made
+
+# the configuration tools: plans without confirm; setup, domain delete and turning a filter off need confirm: true in
+# the call, also on an --auto-confirm server; the same parameters as the CLI reach DSM
+from nas import config as _cfg, dnsq as _dnsq  # noqa: E402
+J = lambda r: json.loads(r["content"][0]["text"])  # noqa: E731
+ms = MailSession()
+msrv, asrv = mcp.Server(lambda: ms), mcp.Server(lambda: ms, auto_confirm=True)
+sent_params = lambda m: [p for _, x, _, p in ms.sent if x == m]  # noqa: E731
+CFG_WRITES = {"create", "create_primary", "set_primary", "delete", "set", "set_spam", "set_antivirus", "setup",
+              "generate_dkim_key", "set_security", "edit_activate_member"}
+cfg_writes = lambda: [m for _, m, _, _ in ms.sent if m in CFG_WRITES]  # noqa: E731
+body = J(msrv.call_tool("mail_domain_add", {"name": "example.net", "desc": "second"}))
+assert body["dry_run"] and not body["applied"] and cfg_writes() == [], body
+assert body["calls"][0]["params"] == {"name": "example.net", "desc": "second", "default_alias_pattern": "<a>",
+                                      "is_automatically_adding_users": True}, body
+body = J(asrv.call_tool("mail_domain_add", {"name": "example.net"}))
+assert body["applied"] and body["domain_id"] == 2, body
+body = J(asrv.call_tool("mail_domain_primary", {"domain": "example.net"}))
+assert body["applied"] and sent_params("set_primary") == [{"domain_id": 2}], body
+body = J(asrv.call_tool("mail_domain_delete", {"domain": "example.com"}))
+assert body["dry_run"] and len(ms.domains) == 2 and "delete" not in cfg_writes(), body
+body = J(asrv.call_tool("mail_domain_delete", {"domain": "example.com", "confirm": True}))
+assert body["applied"] and sent_params("delete") == [{"domain_ids": [1]}], body
+body = J(asrv.call_tool("mail_hostname", {"hostname": "mx.example.com"}))
+assert body["applied"] and ms.general["hostname"] == "mx.example.com", body
+ms = MailSession()
+ms.initialized = False
+msrv, asrv = mcp.Server(lambda: ms), mcp.Server(lambda: ms, auto_confirm=True)
+body = J(asrv.call_tool("mail_setup", {"domain": "example.org"}))
+assert body["dry_run"] and not ms.initialized and cfg_writes() == [], body
+body = J(asrv.call_tool("mail_setup", {"domain": "example.org", "hostname": "mx.example.org", "volume": "/volume1",
+                                       "confirm": True}))
+assert body["applied"] and ms.initialized and body["primary_domain"] == "example.org", body
+assert ms.setup_params["storage_info"] == [{"server": "192.0.2.10", "volume": "volume1"}], ms.setup_params
+r = asrv.call_tool("mail_setup", {"domain": "example.org", "confirm": True})
+assert r["isError"] and "set up already" in r["content"][0]["text"], r
+ms = MailSession()
+msrv, asrv = mcp.Server(lambda: ms), mcp.Server(lambda: ms, auto_confirm=True)
+r = msrv.call_tool("mail_dkim", {"domain": "example.com"})
+assert not r["isError"] and J(r)["enabled"] is False and J(r)["record"] is None, r
+body = J(msrv.call_tool("mail_dkim_set", {"domain": "example.com", "generate": True, "enabled": True, "selector": "s1",
+                                          "bits": 1024}))
+assert body["dry_run"] and cfg_writes() == [], body
+body = J(asrv.call_tool("mail_dkim_set", {"domain": "example.com", "generate": True, "enabled": True, "selector": "s1",
+                                          "bits": 1024}))
+assert body["applied"] and body["after"]["record"]["name"] == "s1._domainkey.example.com", body
+assert sent_params("generate_dkim_key") == [{"domain_id": 1, "dkim_sign_key_length": 1024}]
+body = J(msrv.call_tool("mail_dkim_set", {"domain": "example.com", "enabled": False, "confirm": True}))
+assert body["applied"] and sent_params("set_security")[-1] == {"domain_id": 1, "enable_dkim_sign": False,
+                                                                "dkim_selector": "s1"}, sent_params("set_security")
+for tool, state in (("mail_antispam_set", lambda: ms.spam["enable"]), ("mail_antivirus_set", lambda: ms.av["enable"]),
+                    ("mail_postscreen_set", lambda: ms.spam["enable_postscreen"])):
+    body = J(msrv.call_tool(tool, {"enabled": True}))
+    assert body["dry_run"] and not state(), (tool, body)
+    body = J(asrv.call_tool(tool, {"enabled": True}))
+    assert body["applied"] and state(), (tool, body)
+    body = J(asrv.call_tool(tool, {"enabled": False}))  # off: confirm: true in the call
+    assert body["dry_run"] and state(), (tool, body)
+    body = J(asrv.call_tool(tool, {"enabled": False, "confirm": True}))
+    assert body["applied"] and not state(), (tool, body)
+body = J(asrv.call_tool("mail_license_activate", {"users": ["bob"]}))
+assert body["applied"] and body["users"] == ["bob"], body
+body = J(msrv.call_tool("mail_license_deactivate", {"users": ["alice", "bob"]}))
+assert body["dry_run"] and len(sent_params("edit_activate_member")) == 1, body
+r = msrv.call_tool("mail_blacklist_check", {})
+assert not r["isError"] and J(r)["cached"] is False, r
+_real_query = _dnsq.query
+_dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: []
+r = msrv.call_tool("mail_dns", {"domain": "example.com", "public_ip": "192.0.2.7", "dns_server": "192.0.2.53"})
+assert not r["isError"] and r["_meta"]["exit_code"] == 1 and {x["status"] for x in J(r)["records"]} == {"missing"}, r
+_dnsq.query = _real_query
+r = msrv.call_tool("mail_send_test", {"to": "bob@example.com"})
+assert r["isError"] and "staging folder" in r["content"][0]["text"], r
+_stage = _cfg.get()["deploy"]["stage_dir"]
+_cfg.get()["deploy"]["stage_dir"] = "/docker/.stage"
+body = J(asrv.call_tool("mail_send_test", {"to": "bob@example.com", "from": "alice@example.com", "confirm": False}))
+assert body["dry_run"] and body["from"] == "alice@example.com" and body["to"] == "bob@example.com", body
+_cfg.get()["deploy"]["stage_dir"] = _stage
+writes_before = len(cfg_writes())
+r = asrv.call_tool("mail_license_activate", {"users": ["mallory"]})
+assert r["isError"] and "no mail user mallory" in r["content"][0]["text"] and len(cfg_writes()) == writes_before, r
+# docker_project_update: plan (diff) without confirm, replaces the compose file with confirm: true
+from fakenas import GITLAB_ID, DockerSession, FileStationSession  # noqa: E402
+ds = DockerSession(tempfile.mkdtemp(dir=_env.TMP))
+dsrv = mcp.Server(lambda: ds)
+newc = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "compose.yaml")
+with open(newc, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n")
+body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc}))
+assert body["dry_run"] and body["changed"] and ds.projects[GITLAB_ID]["content"] != open(newc).read(), body
+body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc, "confirm": True}))
+assert body["applied"] and ds.projects[GITLAB_ID]["content"] == open(newc).read(), body
+# fs_get: the file goes to the local path (mode 600 with secret), never into the result
+fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP), shares=("docker",))
+os.makedirs(fss.real("/docker/app"))
+with open(fss.real("/docker/app/.env"), "w") as f:
+    f.write("TOKEN=not-in-the-result\n")
+dest = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "app.env")
+r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest, "secret": True})
+assert not r["isError"] and "not-in-the-result" not in r["content"][0]["text"], r
+assert open(dest).read() == "TOKEN=not-in-the-result\n" and oct(os.stat(dest).st_mode & 0o777) == "0o600"
+r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest})
+assert r["isError"] and r["_meta"]["exit_code"] != 0, "an existing file needs force"
+r = mcp.Server(lambda: fss).call_tool("fs_get", {"path": "/docker/app/.env", "local": dest, "force": True})
+assert not r["isError"], r
 
 # --auto-confirm: incident_fix applies without confirm; confirm: false stays a dry run (also with NAS_YES=1)
 auto = mcp.Server(factory, auto_confirm=True)
