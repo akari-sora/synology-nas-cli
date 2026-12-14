@@ -175,7 +175,9 @@ def _get(url: str, timeout: float, op=None) -> tuple:
                     raise ValueError("headers too long")
         finally:
             sk.close()
-    except Exception as e:  # refused, timeout, TLS on a plain port, the deadline ...
+    except socket.timeout as e:  # the deadline, or one recv; Python 3.10+ calls this class TimeoutError
+        return None, {}, f"timeout: {e}"
+    except Exception as e:  # refused, TLS on a plain port ...
         return None, {}, f"{type(e).__name__}: {e}"
     finally:
         timer.cancel()
