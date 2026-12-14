@@ -157,4 +157,34 @@ check("docker-project", docker.docker(ds, cli.parse_args(["docker", "project", "
 check("docker-logs", docker.docker(ds, cli.parse_args(["docker", "logs", "gitlab"]))[1])
 ds.streams[("build_stream", GITLAB_ID)] = "x\nExit Code: 0\n"
 check("docker-stream", docker.docker(ds, cli.parse_args(["docker", "project", "build", "gitlab"]))[1])
+
+# mail
+from fakenas import MailSession  # noqa: E402
+from nas import mail  # noqa: E402
+from nas.errors import set_no_input  # noqa: E402
+mail.time.sleep = lambda s: None
+set_no_input(True)
+ms = MailSession()
+
+
+def m(*argv):
+    return mail.mail(ms, cli.parse_args(["mail", *argv]))[1]
+
+
+check("mail-status", m())
+ms.fail[("Diagnosis", "mailserver_check")] = 5566
+check("mail-status", m("status"))
+ms.installed = False
+check("mail-status", m("status"))
+ms = MailSession()
+check("mail-queue", m("queue"))
+check("mail-log", m("log", "--since", "2026-01-01"))
+check("mail-quarantine", m("quarantine"))
+check("mail-quarantine", m("reported"))
+check("mail-change", m("queue", "delete", "4B1F2C0A9"))
+check("mail-change", m("queue", "flush", "--all", "--yes"))
+check("mail-change", m("queue", "delete", "--all", "--yes"))
+check("mail-change", m("queue", "delete", "--all", "--yes"))  # empty queue
+check("mail-change", m("quarantine", "virus", "release", "41", "--yes"))
+check("mail-change", m("antispam-update", "--yes"))
 print(f"schema checks ok (python {sys.version.split()[0]})")

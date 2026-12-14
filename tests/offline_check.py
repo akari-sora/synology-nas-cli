@@ -404,4 +404,59 @@ try:
     raise AssertionError("unknown volume accepted")
 except NasError as e:
     assert "not a volume (have: /volume1)" in str(e), e
+# pkg install: dependencies (the store entry's deppkgs) first; a too-old dependency, a missing one or a conflicting
+# package stops before anything is installed; an install task that finishes without the package says why
+from fakenas import PackageCenterSession  # noqa: E402
+_manage.time.sleep = lambda s: None
+
+
+def _install(sess, pid):
+    return _manage.pkg(sess, types.SimpleNamespace(action="install", pkg_id=pid, volume=None, timeout=5))
+
+
+def _installs(sess):
+    return [p["name"] for a, m, p in sess.sent if m == "install"]
+
+
+_pc = PackageCenterSession()
+_il, _id = _install(_pc, "MailPlus-Server")
+assert _installs(_pc) == ["Perl", "MailPlus-Server"] and _id["dependencies_installed"] == [
+    {"id": "Perl", "version": "5.34.1-0301"}] and _id["version"] == "4.1.2-31787", (_pc.sent, _id)
+assert _il[0].startswith("dependency Perl 5.34.1-0301 installed") and _il[-1].startswith("MailPlus-Server 4.1.2"), _il
+for _have, _want in (({"Perl": "5.30.0-0100"}, "needs Perl >= 5.34.1-0300; Perl 5.30.0-0100 is installed"),
+                     ({"Zarafa": "7.0-1"}, "conflicts with the installed Zarafa 7.0-1"),
+                     ({"HighAvailability": "2.0.1-0100", "Perl": "5.34.1-0301"},
+                      "conflicts with the installed HighAvailability 2.0.1-0100 (HighAvailability < 2.0.2-0125)")):
+    _pc = PackageCenterSession(_have)
+    try:
+        _install(_pc, "MailPlus-Server")
+        raise AssertionError(f"installed next to {_have}")
+    except NasError as e:
+        assert _want in str(e) and "nothing was installed" in str(e), e
+    assert _installs(_pc) == [], _pc.sent
+_pc = PackageCenterSession({"HighAvailability": "2.0.3-0001", "Perl": "5.34.1-0301"})  # newer HA: no conflict
+assert _install(_pc, "MailPlus-Server")[1]["dependencies_installed"] == [] and _installs(_pc) == ["MailPlus-Server"]
+_pc = PackageCenterSession()
+try:
+    _install(_pc, "Needy")
+    raise AssertionError("installed without its dependency")
+except NasError as e:
+    assert "Needy needs Ghost, which is not in Package Center's list" in str(e) and _installs(_pc) == [], e
+# the store list unreadable (or the package not in it): straight to the install, as before; the task finishes
+# without the package and the error names the likely cause instead of a timeout
+_manage.APPEAR_TIMEOUT = -1
+_pc = PackageCenterSession(store_ok=False)
+try:
+    _install(_pc, "MailPlus-Server")
+    raise AssertionError("no error when the package never appeared")
+except NasError as e:
+    assert "install task of MailPlus-Server finished, but MailPlus-Server is not in the package list" in str(e), e
+    assert "dependency" in str(e) and "timed out" not in str(e), e
+assert _installs(_pc) == ["MailPlus-Server"]
+_pc = PackageCenterSession(store=[{"id": "Other", "version": "1.0-1", "deppkgs": {"Perl": ""}}])
+try:  # a known store entry whose dependency is not installed: the message names it
+    _manage._install_one(_pc, "Other", "/volume1", 5, _pc.store["Other"])
+    raise AssertionError("no error")
+except NasError as e:
+    assert "Other needs Perl, which is not installed (nas pkg install Perl)" in str(e), e
 print(f"offline checks ok (python {sys.version.split()[0]})")

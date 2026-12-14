@@ -6,6 +6,7 @@ Each returns (lines, data) like the commands in commands.py."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -44,6 +45,112 @@ def _wait(fn, timeout: float, interval: float = 3.0, what: str = ""):
         if time.time() > deadline:
             raise NasError(f"timed out after {timeout:.0f}s waiting for {what}")
         time.sleep(interval)
+
+
+APPEAR_TIMEOUT = 120  # seconds a finished install task may take to show the package in the list
+
+
+def _version_key(v) -> tuple:
+    """'5.34.1-0300' -> (5, 34, 1, 300): Synology package versions compared number by number, build included."""
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
+
+
+_OPS = {">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "<=": lambda a, b: a <= b, "<": lambda a, b: a < b,
+        "=": lambda a, b: a == b, "==": lambda a, b: a == b}
+
+
+def _matches(version, cond) -> bool:
+    """A store condition (deppkgs / conflictpkgs value): '' = any version, or {op: version, ...}."""
+    if not isinstance(cond, dict):
+        return True
+    return all(_OPS[op](_version_key(version), _version_key(v)) for op, v in cond.items() if op in _OPS)
+
+
+def _cond(name: str, cond) -> str:
+    return name + "".join(f" {op} {v}" for op, v in cond.items()) if isinstance(cond, dict) else name
+
+
+def _store(s) -> dict | None:
+    """Package Center's entries by id (SYNO.Core.Package.Server list v2, stable over beta), None when unreadable."""
+    d, _ = part("SYNO.Core.Package.Server", s.call("SYNO.Core.Package.Server", "list", version=2))
+    if not isinstance(d, dict):
+        return None
+    return {p["id"]: p for p in (d.get("beta_packages") or []) + (d.get("packages") or [])
+            if isinstance(p, dict) and p.get("id")}
+
+
+def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, seen: set | None = None) -> list:
+    """Packages to install for `pid`, dependencies first (deppkgs, at most 3 levels). Stops, naming the package,
+    when a dependency is installed but too old, is not in Package Center, or when an installed package conflicts."""
+    seen = {pid} if seen is None else seen
+    entry = store[pid]
+    for other, cond in (entry.get("conflictpkgs") or {}).items():
+        if other in installed and _matches(installed[other]["version"], cond):
+            raise NasError(f"{pid} conflicts with the installed {other} {installed[other]['version']} "
+                           f"({_cond(other, cond)}): Package Center does not install it next to that; nothing was "
+                           "installed")
+    order = []
+    for dep, cond in (entry.get("deppkgs") or {}).items():
+        if dep in installed:
+            if not _matches(installed[dep]["version"], cond):
+                raise NasError(f"{pid} needs {_cond(dep, cond)}; {dep} {installed[dep]['version']} is installed: "
+                               f"update {dep} in Package Center first; nothing was installed")
+            continue
+        if dep in seen:
+            continue
+        seen.add(dep)
+        if dep not in store:
+            raise NasError(f"{pid} needs {_cond(dep, cond)}, which is not in Package Center's list for this NAS; "
+                           "nothing was installed")
+        if not _matches(store[dep].get("version"), cond):
+            raise NasError(f"{pid} needs {_cond(dep, cond)}; Package Center offers {dep} "
+                           f"{store[dep].get('version')}; nothing was installed")
+        if depth >= 3:
+            raise NasError(f"{pid}: dependencies nested deeper than 3 levels ({dep}); install them one by one with "
+                           "nas pkg install; nothing was installed")
+        order += _install_order(dep, store, installed, depth + 1, seen)
+    return order + [pid]
+
+
+def _install_one(s, pid: str, vol: str, timeout: float, entry: dict | None) -> dict:
+    need("SYNO.Core.Package.Installation", s.call("SYNO.Core.Package.Installation", "install", version=1, params={
+        "name": pid, "blqinst": True, "volume_path": vol, "is_syno": True, "beta": False,
+        "installrunpackage": True}))
+    task = f"@SYNOPKG_DOWNLOAD_{pid}"
+
+    def done():
+        r = s.call("SYNO.Core.Package.Installation", "status", version=1, params={"task_id": task})
+        d, e = part("SYNO.Core.Package.Installation", r)
+        if d and d.get("finished"):
+            code = (d.get("error") or {}).get("code")
+            if code:
+                raise NasError(f"install of {pid} failed: code {code}")
+            return True
+        stage = (d.get("last_stage") or d.get("progress")) if d else e
+        print(f"  installing {pid}… {stage}", file=sys.stderr)
+        return False
+
+    _wait(done, timeout, interval=5, what=f"{pid} download/install")
+    deadline = time.time() + APPEAR_TIMEOUT
+    while True:
+        pk = _packages(s)
+        if pid in pk:
+            return pk[pid]
+        if time.time() > deadline:
+            break
+        time.sleep(3)
+    deps = (entry or {}).get("deppkgs") or {}
+    missing = [_cond(d, c) for d, c in deps.items() if d not in pk or not _matches(pk[d]["version"], c)]
+    if missing:
+        why = f"{pid} needs {', '.join(missing)}, which is not installed (nas pkg install {next(iter(deps))})"
+    elif entry is None:
+        why = ("the likely cause is a dependency that is not installed or a conflicting package: Package Center "
+               "drops such an install without an error (MailPlus-Server needs Perl, for example); Package Center "
+               "in DSM names it")
+    else:
+        why = "Package Center in DSM shows why"
+    raise NasError(f"the install task of {pid} finished, but {pid} is not in the package list after "
+                   f"{APPEAR_TIMEOUT} s: {why}")
 
 
 def _default_volume(s):
@@ -116,7 +223,8 @@ def pkg(s, args):
         return [f"{pid}: {st}"], {"id": pid, "status": st}
 
     if act == "install":
-        if pid in _packages(s):
+        installed = _packages(s)
+        if pid in installed:
             raise NasError(f"{pid} is already installed")
         vol = args.volume or _default_volume(s)
         if not vol:  # no default (DSM 4501): the only volume, else ask
@@ -124,26 +232,21 @@ def pkg(s, args):
             if len(paths) != 1:
                 raise NasError("no default install volume is set: pass --volume /volumeN")
             vol = paths[0]
-        need("SYNO.Core.Package.Installation", s.call("SYNO.Core.Package.Installation", "install", version=1, params={
-            "name": pid, "blqinst": True, "volume_path": vol, "is_syno": True, "beta": False,
-            "installrunpackage": True}))
-        task = f"@SYNOPKG_DOWNLOAD_{pid}"
-
-        def done():
-            r = s.call("SYNO.Core.Package.Installation", "status", version=1, params={"task_id": task})
-            d, e = part("SYNO.Core.Package.Installation", r)
-            if d and d.get("finished"):
-                code = (d.get("error") or {}).get("code")
-                if code:
-                    raise NasError(f"install of {pid} failed: code {code}")
-                return True
-            stage = (d.get("last_stage") or d.get("progress")) if d else e
-            print(f"  installing {pid}… {stage}", file=sys.stderr)
-            return False
-
-        _wait(done, args.timeout, interval=5, what=f"{pid} download/install")
-        p = _wait(lambda: _packages(s).get(pid), 120, what=f"{pid} to appear in the package list")
-        return [f"{pid} {p['version']} installed at {p['path']} ({p['status']})"], p
+        # Package Center installs dependencies (deppkgs) first; the install task of a package whose dependency is
+        # missing "finishes" without an error and without the package. An unreadable store list (offline NAS) or a
+        # package that is not in it (another source) goes straight to the install, as before.
+        store = _store(s)
+        order = _install_order(pid, store, installed) if store and pid in store else [pid]
+        lines, deps = [], []
+        for x in order:
+            if x != pid:
+                print(f"  {pid} needs {x}: installing it first", file=sys.stderr)
+            p = _install_one(s, x, vol, args.timeout, (store or {}).get(x))
+            if x != pid:
+                deps.append({"id": x, "version": p["version"]})
+                lines.append(f"dependency {x} {p['version']} installed at {p['path']} ({p['status']})")
+        lines.append(f"{pid} {p['version']} installed at {p['path']} ({p['status']})")
+        return lines, dict(p, dependencies_installed=deps)
 
     if act == "uninstall":
         pk = _packages(s)

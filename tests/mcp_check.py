@@ -110,7 +110,17 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "services",
                       "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
                       "time", "task_list", "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls",
+                      "mail_status", "mail_queue", "mail_queue_flush", "mail_queue_delete", "mail_log", "mail_quarantine",
+                      "mail_quarantine_release", "mail_quarantine_delete", "mail_reported", "mail_domains", "mail_users",
+                      "mail_aliases", "mail_license", "mail_diagnose", "mail_security", "mail_antispam_update",
                       "api_read"}, set(tools)
+assert len(tools) == 42
+MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
+               "mail_antispam_update"}
+for n, x in tools.items():  # every mail tool says whether it writes; writes take confirm
+    if n.startswith("mail_"):
+        assert x["annotations"] == (mcp.WRITE if n in MAIL_WRITES else mcp.READ), n
+        assert ("confirm" in x["inputSchema"]["properties"]) == (n in MAIL_WRITES), n
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -182,6 +192,51 @@ assert r["isError"] and r["_meta"]["exit_code"] == 1 and "SYNO.Docker.Container"
 assert rpc("resources/list")["error"]["code"] == -32601
 send("{not json")
 assert json.loads(client_in.readline())["error"]["code"] == -32700
+
+# mail tools: the same JSON as the CLI; writes plan without confirm, apply with confirm: true
+from fakenas import MailSession  # noqa: E402
+from nas import mail as _mail  # noqa: E402
+_mail.time.sleep = lambda s: None
+ms = MailSession()
+msrv = mcp.Server(lambda: ms)
+st = msrv.call_tool("mail_status", {})
+assert not st["isError"] and st["_meta"]["exit_code"] == 0 and json.loads(st["content"][0]["text"])["queue_total"] == 2
+assert len({a for a, _, _, _ in ms.sent}) >= 13, "mail_status reads everything in one call"
+lg = json.loads(msrv.call_tool("mail_log", {"limit": 2, "since": "2026-01-01"})["content"][0]["text"])
+assert [e["log_id"] for e in lg["entries"]] == [5, 4], lg
+q = json.loads(msrv.call_tool("mail_quarantine", {"kind": "virus"})["content"][0]["text"])
+assert q["lists"][0]["items"][0]["mail_uid"] == 41
+writes = lambda: [(a, m) for a, m, _, _ in ms.sent if m in ("flush", "delete", "flush_all", "delete_all", "release",
+                                                             "update_anti_spam")]
+plan = msrv.call_tool("mail_queue_delete", {"ids": ["7D3E5A11C"]})
+body = json.loads(plan["content"][0]["text"])
+assert not plan["isError"] and body["dry_run"] and not body["applied"] and writes() == [], body
+os.environ["NAS_YES"] = "1"  # NAS_YES does not turn confirm: false into a write
+body = json.loads(msrv.call_tool("mail_quarantine_release", {"kind": "virus", "uids": ["41"], "confirm": False})
+                  ["content"][0]["text"])
+assert body["dry_run"] and writes() == [], body
+body = json.loads(msrv.call_tool("mail_queue_delete", {"all": True})["content"][0]["text"])
+assert body["dry_run"] and writes() == [], body
+del os.environ["NAS_YES"]
+done = msrv.call_tool("mail_queue_delete", {"ids": ["7D3E5A11C"], "confirm": True})
+assert json.loads(done["content"][0]["text"])["applied"] and writes() == [("SYNO.MailPlusServer.Queue", "delete")]
+# --auto-confirm: no confirm applies; delete with all: true still needs confirm: true
+asrv = mcp.Server(lambda: ms, auto_confirm=True)
+body = json.loads(asrv.call_tool("mail_queue_delete", {"all": True})["content"][0]["text"])
+assert body["dry_run"] and ms.queue, body
+body = json.loads(asrv.call_tool("mail_queue_flush", {"all": True})["content"][0]["text"])
+assert body["applied"] and writes()[-1] == ("SYNO.MailPlusServer.Queue", "flush_all"), body
+body = json.loads(asrv.call_tool("mail_queue_delete", {"all": True, "confirm": True})["content"][0]["text"])
+assert body["applied"] and ms.queue == [] and writes()[-1] == ("SYNO.MailPlusServer.Queue", "delete_all"), body
+bad = msrv.call_tool("mail_queue_flush", {"ids": ["NOPE"], "confirm": True})
+assert bad["isError"] and bad["_meta"]["exit_code"] == 1 and "not in the mail queue" in bad["content"][0]["text"]
+# arguments: enum, range, and ids that would read as options
+assert rpc("tools/call", {"name": "mail_quarantine", "arguments": {"kind": "spam"}})["error"]["code"] == -32602
+assert rpc("tools/call", {"name": "mail_antispam_update", "arguments": {"timeout": 600}})["error"]["code"] == -32602
+assert rpc("tools/call", {"name": "mail_queue", "arguments": {"limit": 0}})["error"]["code"] == -32602
+r = rpc("tools/call", {"name": "mail_queue_delete", "arguments": {"ids": ["--all"], "confirm": True}})
+assert r["error"]["code"] == -32602 and "does not start with" in r["error"]["message"], r
+assert rpc("tools/call", {"name": "mail_quarantine_delete", "arguments": {"kind": "virus"}})["error"]["code"] == -32602
 
 # --auto-confirm: incident_fix applies without confirm; confirm: false stays a dry run (also with NAS_YES=1)
 auto = mcp.Server(factory, auto_confirm=True)

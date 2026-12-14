@@ -76,6 +76,12 @@ FILESTATION_ERRORS = {
 }
 
 
+MAILPLUS_ERRORS = {
+    5566: "missing or invalid parameters (MailPlus Server)",
+    5604: "not available on this server (MailPlus Server)",
+}
+
+
 def describe_error(api: str, result: dict) -> str:
     if result.get("noapi"):
         return f"{api} is not registered on this NAS"
@@ -88,6 +94,8 @@ def describe_error(api: str, result: dict) -> str:
         table.update(AUTH_ERRORS)
     elif api.startswith("SYNO.FileStation"):
         table.update(FILESTATION_ERRORS)
+    elif api.startswith("SYNO.MailPlusServer"):
+        table.update(MAILPLUS_ERRORS)
     text = table.get(code, "see DSM API error codes")
     return f"code {code}: {text} (v{result.get('version')})"
 

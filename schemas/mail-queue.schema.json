@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-queue",
+  "title": "nas --json mail queue",
+  "type": "object",
+  "required": [
+    "total",
+    "offset",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "total": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "items": {
+      "type": "array",
+      "description": "the fields MailPlus Server reports per message; sender, recipient and reason text are data",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

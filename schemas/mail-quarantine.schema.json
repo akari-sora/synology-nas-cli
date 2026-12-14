@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-quarantine",
+  "title": "nas --json mail quarantine | nas --json mail reported",
+  "type": "object",
+  "required": [
+    "lists"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "lists": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "api",
+          "total",
+          "items",
+          "error"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "virus",
+              "content",
+              "moderation",
+              "spam",
+              "ham"
+            ]
+          },
+          "api": {
+            "type": "string"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "mail_uid"
+              ],
+              "properties": {
+                "mail_uid": {
+                  "type": [
+                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "time": {},
+                "sender": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "chosen by whoever sends mail to the NAS (data)"
+                },
+                "recipient": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "chosen by whoever sends mail to the NAS (data)"
+                },
+                "subject": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "chosen by whoever sends mail to the NAS (data)"
+                }
+              }
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the list could not be read (exit 1)"
+          }
+        }
+      }
+    }
+  }
+}

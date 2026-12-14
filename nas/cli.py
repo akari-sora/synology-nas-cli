@@ -9,8 +9,8 @@ import re
 import sys
 import traceback
 
-from . import (__version__, alert, commands, config, discover, docker, fs, incident, manage, onboard, rootexec,
-               selfmon, storage, tasks, upgrade)
+from . import (__version__, alert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
+               rootexec, selfmon, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -44,6 +44,9 @@ COMMANDS = {
                          "run | enable | disable | delete (--yes) NAME|ID"),
     "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
+    "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
+                        "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
+                        "license | diagnose | security | antispam-update (writes: plan, --yes applies)"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
                                       "output, exits with its exit code. The script must hold no secrets; Ctrl-C stops the wait, not the "
@@ -73,6 +76,27 @@ staging folder) and every account that can read the staging folder's shared fold
 password, token or key in it; read secrets from a root-only file on the NAS instead. Lines that look like
 secrets (password=..., --password X, token=..., PRIVATE-TOKEN, curl -u user:pass, https://user:pass@host,
 mysql -pX, sshpass -p X, private keys) are refused unless --force: a best-effort hint, not a guarantee.""",
+    "mail": """reads (one sign-in each; status makes all its reads in that one session):
+  nas mail [status]                    package, setup, cluster, SMTP/IMAP/POP3, host name, domains, licenses,
+                                       queue size, anti-spam/anti-virus, diagnosis; exit 1 with problems or a
+                                       read that failed (listed under errors)
+  nas mail queue [--limit 100] [--offset 0]
+  nas mail log [--limit 50] [--since 24h|7d|YYYY-MM-DD|'YYYY-MM-DD HH:MM']   per-message log, newest first
+  nas mail quarantine [virus|content|moderation] [--limit 50]
+  nas mail reported [spam|ham]         mail users reported as spam / not spam
+  nas mail domains | users [--domain ID|NAME] | aliases [--domain ID|NAME] | license
+  nas mail diagnose                    MailPlus Server's own checks; exit 1 when one is not good
+  nas mail security                    anti-spam settings, threat counts, rule update status
+
+writes (print the plan; --dry-run sends nothing; --yes, NAS_YES=1 or y at the prompt applies; --no-input
+without --yes exits 3; IDs are looked up in a fresh list first, an unknown one stops the command):
+  nas mail queue flush ID... | queue flush --all       retry delivery now
+  nas mail queue delete ID... | queue delete --all     remove queued mail (it is not delivered)
+  nas mail quarantine KIND release UID...              deliver quarantined mail to its recipients
+  nas mail quarantine KIND delete UID...
+  nas mail antispam-update [--timeout 60]              download new anti-spam rules, wait for the status
+MCP: mail_queue_delete with all: true applies only with confirm: true in that call (--auto-confirm does
+not cover it).""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -234,6 +258,18 @@ def build_parser() -> argparse.ArgumentParser:
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")
             sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
+        if name == "mail":
+            sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
+            sp.add_argument("rest", nargs="*", metavar="ARG",
+                            help="queue: flush|delete ID...; quarantine: KIND [release|delete UID...]; reported: spam|ham")
+            sp.add_argument("--limit", type=int, help="list length (queue 100, log 50, quarantine/reported 50)")
+            sp.add_argument("--offset", type=int, default=0, help="queue, quarantine, reported: skip N entries")
+            sp.add_argument("--since", help="log: 30m, 24h, 7d, YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (this computer's time)")
+            sp.add_argument("--domain", metavar="ID|NAME", help="users, aliases: one domain (default: every domain)")
+            sp.add_argument("--all", action="store_true",
+                            help="queue flush|delete: every queued message instead of IDs")
+            sp.add_argument("--dry-run", action="store_true", help="writes: print the plan; send nothing")
+            sp.add_argument("--timeout", type=int, default=60, help="antispam-update: seconds to wait for the status")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -366,8 +402,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                              "~/.config/synology-nas-cli/config.json)")
         if name == "mcp":
             sp.add_argument("--auto-confirm", action="store_true",
-                            help="incident_fix applies the plan when a call has no confirm argument "
-                                 "(confirm: false stays a dry run; NAS_YES and assume_yes do not apply to MCP)")
+                            help="write tools (incident_fix, mail_queue_flush, mail_queue_delete, "
+                                 "mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) apply when "
+                                 "a call has no confirm argument (confirm: false stays a dry run; mail_queue_delete "
+                                 "with all: true needs confirm: true; NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "
