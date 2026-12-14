@@ -72,7 +72,7 @@ COMMANDS = {
 
 EPILOGS = {
     "share": """  nas share [list]       every shared folder the account can see: volume, the account's access (RW / RO),
-                         recycle bin, encryption, free space on its volume, description
+                         recycle bin, data checksum, encryption, free space on its volume, description
   nas share create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] [--dry-run] [--yes]
                          prints the plan (the exact SYNO.Core.Share create call, as JSON); --dry-run sends nothing; --yes,
                          NAS_YES=1 or y at the prompt creates it; without a terminal or with --no-input and without
@@ -543,11 +543,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                              "~/.config/synology-nas-cli/config.json)")
         if name == "mcp":
             sp.add_argument("--auto-confirm", action="store_true",
-                            help="write tools (incident_fix, mail_queue_flush, mail_queue_delete, "
-                                 "mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) apply when "
+                            help="write tools (incident_fix, fs_put, share_create, mail_queue_flush, "
+                                 "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, "
+                                 "mail_antispam_update) apply when "
                                  "a call has no confirm argument (confirm: false stays a dry run; mail_queue_flush / "
-                                 "mail_queue_delete with all: true and mail_quarantine_release with kind virus need "
-                                 "confirm: true; NAS_YES and assume_yes do not apply to MCP)")
+                                 "mail_queue_delete with all: true, mail_quarantine_release with kind virus and "
+                                 "fs_put with force: true need confirm: true; NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "

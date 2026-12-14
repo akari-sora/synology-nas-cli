@@ -186,6 +186,17 @@ s2.before_upload = lambda fields, path: err(416) if path.endswith("d.json") else
 s2.sent.clear()
 lines, data, rc, _ = put(s2, "-r", src2, "/archive/x")
 assert rc == 1 and len([1 for a, m, p in s2.sent if a == "SYNO.FileStation.Upload" and p["path"].endswith("/b")]) == 1
+# a local file that disappears while the run goes on: that file failed, the others sent, no traceback
+if os.path.exists(s2.real("/archive/x/dataset/b/d.json")):
+    os.remove(s2.real("/archive/x/dataset/b/d.json"))
+gone = os.path.join(src2, "b", "d.json")
+keep = open(gone, "rb").read()
+s2.before_upload = lambda fields, path: os.remove(path) if path == gone else None
+lines, data, rc, _ = put(s2, "-r", src2, "/archive/x")
+row = next(f for f in data["files"] if f["local"] == "b/d.json")
+assert rc == 1 and row["status"] == "failed" and "No such file" in row["error"], row
+with open(gone, "wb") as f:
+    f.write(keep)
 # a sign-in failure stops the whole run (exit code of the class), naming the resume
 s2.before_upload = lambda fields, path: (_ for _ in ()).throw(AuthFailed("DSM login failed: code 400"))
 e = raises(AuthFailed, put, s2, "-r", src2, "/archive/x", want="the same command resumes")
@@ -360,6 +371,32 @@ sent = [p for a, m, p in s9.sent if (a, m) == ("SYNO.Core.Share", "create")]
 assert len(sent) == 1 and sent[0]["name"] == "copies", sent
 assert data["read_back"]["recycle_bin"] is True and data["read_back"]["description"] == "nightly"
 assert data["read_back"]["checksum"] is True and s9.shares["copies"]["enable_share_cow"] is True
+assert data["call"]["version"] == 1
+# create goes out with the API's highest version, list with its lowest (as the client the shape comes from)
+s9.apis["SYNO.Core.Share"]["maxVersion"] = 2
+seen = []
+real_c = s9.call
+s9.call = lambda api, method, params=None, version=None, timeout=None: (seen.append((api, method, version)), real_c(
+    api, method, params, version, timeout))[1]
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "v2share", "--yes"]))
+assert ("SYNO.Core.Share", "create", 2) in seen and ("SYNO.Core.Share", "list", 1) in seen and rc == 0, seen
+s9.call = real_c
+s9.apis["SYNO.Core.Share"]["maxVersion"] = 1
+# the data checksum not reported back on Btrfs: said, exit 1 (it cannot be changed later)
+real_create = s9.call
+
+
+def no_cow(api, method, params=None, version=None, timeout=None):
+    got = real_create(api, method, params, version, timeout)
+    if (api, method) == ("SYNO.Core.Share", "list") and got.get("ok"):
+        got = ok({"shares": [{k: v for k, v in x.items() if k != "enable_share_cow"} for x in got["data"]["shares"]]})
+    return got
+
+
+s9.call = no_cow
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "nocow", "--yes"]))
+assert rc == 1 and data["applied"] and "does not report enable_share_cow" in "\n".join(lines), lines
+s9.call = real_create
 assert "CHECKSUM" in share.share(s9, cli.parse_args(["share"]))[0][0]
 raises(NasError, share.share, s9, cli.parse_args(["share", "create", "COPIES", "--yes"]), want="exists")
 raises(NasError, share.share, s9, cli.parse_args(["share", "create", "bad/name", "--yes"]), want="letters, digits")

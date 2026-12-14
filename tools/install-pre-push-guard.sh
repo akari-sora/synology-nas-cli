@@ -59,14 +59,20 @@ pattern() {  # the pattern on line $1 of the patterns file
   sed -n "$1p" "$patterns"
 }
 
+refuse() {
+  echo "oss-guard: $1; push refused" >&2
+  exit 1
+}
+
 found=0
 : >"$work/commits"
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue  # a deleted ref: nothing new is pushed
-  if [ "$rsha" = "$zero" ]; then
-    git rev-list "$lsha" --not --remotes="$remote" >>"$work/commits"
+  if [ "$rsha" = "$zero" ] || ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    # a new ref, or the remote's tip is not here (a force push over commits not fetched): what no remote ref has
+    git rev-list "$lsha" --not --remotes="$remote" >>"$work/commits" 2>/dev/null || refuse "cannot list the commits of $lref"
   else
-    git rev-list "$rsha..$lsha" >>"$work/commits"
+    git rev-list "$rsha..$lsha" >>"$work/commits" 2>/dev/null || refuse "cannot list the commits of $lref"
   fi
 done
 
@@ -74,15 +80,17 @@ sort -u "$work/commits" -o "$work/commits"
 while read -r c; do
   [ -n "$c" ] || continue
   short=$(git rev-parse --short "$c")
-  git log -1 --format=%B "$c" >"$work/msg"
+  git log -1 --format=%B "$c" >"$work/msg" 2>/dev/null || refuse "cannot read the message of $short"
+  git diff-tree --root --no-commit-id -p -U0 --no-color --no-ext-diff -r "$c" >"$work/diff" 2>/dev/null \
+    || refuse "cannot read the changes of $short"
   # added lines: their text in adds, file:line in locs (same order)
-  git diff-tree --root --no-commit-id -p -U0 --no-color --no-ext-diff -r "$c" | awk -v adds="$work/adds" -v locs="$work/locs" '
+  awk -v adds="$work/adds" -v locs="$work/locs" '
     BEGIN { printf "" > adds; printf "" > locs }
     /^\+\+\+ / { f = substr($0, 5); sub(/^b\//, "", f); next }
     /^--- / { next }
     /^@@ / { split($3, a, ","); ln = substr(a[1], 2) + 0; next }
     /^\+/ { print substr($0, 2) > adds; print f ":" ln > locs; ln++; next }
-  '
+  ' "$work/diff"
   while read -r num; do
     pat=$(pattern "$num")
     if grep -E -q -e "$pat" "$work/msg" 2>/dev/null; then

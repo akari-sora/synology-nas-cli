@@ -9,15 +9,16 @@ import re
 
 from .backends import NasError
 from .commands import _t, need, part
-from .fs import _int, _size, api_entries, api_version, share_records
+from .fs import _int, _size, api_entries, share_records
 from .ioc import clean
 from .mail import _apply
 
 SHARE = "SYNO.Core.Share"
 STORAGE = "SYNO.Storage.CGI.Storage"
 LIST_ADDITIONAL = ["encryption", "recyclebin", "hidden", "enable_share_cow"]
-# shareinfo key of "Enable data checksum for advanced data integrity" (Btrfs only, chosen at creation, cannot be
-# changed later; the name is the one the N4S4/synology-api client sends)
+# shareinfo key taken for "Enable data checksum for advanced data integrity" (Btrfs only, chosen at creation, cannot
+# be changed later). Inferred, not confirmed: the N4S4/synology-api client sends this key and DSM describes the
+# option as checksums with copy-on-write; share create exits 1 when the list does not report it back.
 CHECKSUM_KEY = "enable_share_cow"
 # Names this command creates: letters, digits, `.`, `_`, `-`, at most 32, starting with a letter or digit (DSM
 # allows more; such names are created in Control Panel > Shared Folder).
@@ -56,7 +57,8 @@ def _onoff(v) -> str:
 
 def share_list(s, args) -> tuple:
     entry = api_entries(s, [SHARE])[SHARE]
-    core, err = _core_list(s, api_version(entry, 1)) if entry else (None, f"{SHARE} is not registered on this NAS")
+    core, err = (_core_list(s, int(entry.get("minVersion") or 1)) if entry
+                 else (None, f"{SHARE} is not registered on this NAS"))
     fsrecs = share_records(s)
     by_name = {x.get("name"): x for x in core or [] if x.get("name")}
     rows = [_row(n, by_name.get(n), fsrecs.get(n)) for n in sorted(set(by_name) | set(fsrecs), key=str.lower)]
@@ -96,7 +98,8 @@ def share_create(s, args) -> tuple:
     entry = api_entries(s, [SHARE])[SHARE]
     if not entry:
         raise NasError(f"{SHARE} is not registered on this NAS; nothing was sent")
-    v = api_version(entry, 1)
+    # as the client the shareinfo shape comes from: list with the lowest version, create with the highest
+    v, v_create = int(entry.get("minVersion") or 1), int(entry.get("maxVersion") or 1)
     core, err = _core_list(s, v)
     if err:
         raise NasError(f"{SHARE} list: {err} (creating a shared folder needs an administrator); nothing was sent")
@@ -129,7 +132,8 @@ def share_create(s, args) -> tuple:
     account = getattr(getattr(s, "backend", None), "account", None) or "the signed-in account"
     data = {"name": name, "volume": vol["path"], "description": desc, "recycle_bin": bool(args.recycle_bin),
             "checksum": checksum,
-            "call": {"api": SHARE, "method": "create", "version": v, "params": {"name": name, "shareinfo": info}},
+            "call": {"api": SHARE, "method": "create", "version": v_create,
+                     "params": {"name": name, "shareinfo": info}},
             "account": account}
     lines = [f"create shared folder /{name} on {vol['path']} ({_t(vol['fs'])}, {_size(vol['free_bytes'])} free)",
              f"  description: {clean(desc, 200) or '-'}",
@@ -142,7 +146,7 @@ def share_create(s, args) -> tuple:
              f"  then: read it back, and check that {account} can write to it"]
 
     def send():
-        need(SHARE, s.call(SHARE, "create", version=v, params={"name": name, "shareinfo": info}))
+        need(SHARE, s.call(SHARE, "create", version=v_create, params={"name": name, "shareinfo": info}))
 
     def verify():
         now, e = _core_list(s, v)
@@ -163,12 +167,16 @@ def share_create(s, args) -> tuple:
         out = [f"created /{name} on {row['volume']}" + (f" ({'; '.join(bad)})" if bad else "")
                + (f"; not reported: {', '.join(unread)}" if unread else "")]
         data["access"] = row["access"]
+        lost = btrfs and row["checksum"] is None
+        if lost:
+            out.append(f"data checksum: {SHARE} list does not report {CHECKSUM_KEY}; check it in Control Panel > Shared "
+                       f"Folder > {name} > Edit > Advanced (it cannot be changed later)")
         if row["access"] == "RW":
             out.append(f"{account} can read and write /{name}")
         else:
             out.append(f"{account} cannot write to /{name} (File Station reports {row['access'] or 'no access'}): "
                        f"give it Read/Write in Control Panel > Shared Folder > {name} > Edit > Permissions")
-        return out, not bad and row["access"] == "RW"
+        return out, not bad and not lost and row["access"] == "RW"
 
     return _apply(args, f"Create shared folder /{name} on {vol['path']}", lines, data, send, verify)
 

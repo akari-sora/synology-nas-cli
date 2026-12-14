@@ -8,6 +8,9 @@ here=$(pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/guard-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL guard_check: $*"; exit 1; }
+# nothing from the developer's own git setup (a global core.hooksPath, templates, identity)
+export HOME="$work/home" GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$work/home/.config"
+mkdir -p "$HOME"
 
 git init -q --bare "$work/remote.git"
 git init -q "$work/repo"
@@ -16,7 +19,7 @@ git config user.email "dev@example.com"
 git config user.name "Dev"
 git config commit.gpgsign false
 git remote add origin "$work/remote.git"
-HOME="$work/home" sh "$here/tools/install-pre-push-guard.sh" >/dev/null || fail "install"
+sh "$here/tools/install-pre-push-guard.sh" >/dev/null || fail "install"
 [ -x .git/hooks/pre-push ] || fail "hook not installed"
 
 pats="$work/patterns.txt"
@@ -53,6 +56,17 @@ grep -q "c.txt:1 matches pattern 3" "$work/err" || fail "new branch: $(cat "$wor
 grep -q "a.txt" "$work/err" && fail "commits the remote has were scanned again"
 git checkout -q main 2>/dev/null || git checkout -q master
 git branch -q -D topic
+
+# a force push over remote commits this clone never fetched: still scanned (the remote's tip is unknown here)
+git clone -q --branch main "$work/remote.git" "$work/other"
+(cd "$work/other" && git config user.email "o@example.com" && git config user.name "O" &&
+  printf 'other\n' >o.txt && git add o.txt && git commit -q -m "other" && git push -q origin HEAD:refs/heads/main) ||
+  fail "other clone"
+printf 'y secret-77\n' >e.txt
+git add e.txt && git commit -q -m "over it"
+if git push -q --force origin HEAD:refs/heads/main 2>"$work/err"; then fail "a force push over unfetched commits was not scanned"; fi
+grep -q "e.txt:1 matches pattern 3" "$work/err" || fail "force push: $(cat "$work/err")"
+git fetch -q origin && git reset -q --hard origin/main
 
 # an invalid pattern refuses the push by number; no patterns file: a note, the push goes through
 printf 'ok\n(unclosed\n' >"$pats"

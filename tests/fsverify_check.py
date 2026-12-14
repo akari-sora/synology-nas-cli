@@ -131,6 +131,14 @@ del s.apis["SYNO.FileStation.MD5"]
 raises(NasError, run, s, "verify", "-r", src, "/archive/bk", want="SYNO.FileStation.MD5 is not registered")
 s.apis["SYNO.FileStation.MD5"] = {"minVersion": 1, "maxVersion": 2, "path": "entry.cgi", "requestFormat": "JSON"}
 
+# the manifest here is written last, with the final result: a failed upload of the NAS manifest makes it mismatch
+s.before_upload = lambda fields, path: {"ok": False, "error": {"code": 416}} if path.endswith(
+    ".nas-verify-manifest.json") else None
+lines, data, rc = run(s, "verify", "-r", src, "/archive/bk", "--manifest", mf)
+assert rc == 1 and json.load(open(mf))["result"] == "mismatch" and data["manifest_nas"] is None, data["problems"]
+assert data["problems"][0]["path"] == ".nas-verify-manifest.json", data["problems"]
+s.before_upload = None
+
 # --- get -r ------------------------------------------------------------------------------------------------------
 # 5. dry run: nothing written; the plan lists files and links (the outside one stays inside LOCAL_DIR here)
 dst = tempfile.mkdtemp(dir=BASE)
@@ -222,6 +230,16 @@ assert st_ == {"ok": "created", "esc": "refused", "abs": "refused", "../out": "r
 assert rc == 1 and not os.path.lexists(os.path.join(dst3, "out")) and not os.path.lexists(os.path.join(dst3, "esc"))
 assert "Symbolic links not created:" in "\n".join(lines)
 assert sorted(os.listdir(os.path.join(dst3, "dataset"))) == ["a", "b", "e", "ok"]
+# a chain: `up -> ..` makes `x -> up/../../etc` leave LOCAL_DIR, in either order of the list
+for order in ((0, 1), (1, 0)):
+    pair = [{"path": "up", "target": ".."}, {"path": "x", "target": "up/../../etc"}]
+    with open(os.path.join(top, ".nas-put-symlinks.json"), "w") as f:
+        json.dump({"version": 1, "symlinks": [pair[i] for i in order]}, f)
+    d4 = tempfile.mkdtemp(dir=BASE)
+    lines, data, rc = run(s, "get", "-r", "/archive/bk/dataset", d4)
+    st_ = {x["path"]: x["status"] for x in data["symlinks"]}
+    assert rc == 1 and st_ == {"up": "created", "x": "refused"}, (order, data["symlinks"])
+    assert not os.path.lexists(os.path.join(d4, "dataset", "x")), order
 with open(os.path.join(top, ".nas-put-symlinks.json"), "w") as f:
     f.write("not json")
 raises(NasError, run, s, "get", "-r", "/archive/bk/dataset", tempfile.mkdtemp(dir=BASE), want="not JSON")

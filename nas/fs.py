@@ -517,6 +517,8 @@ def _send_one(run: _Run, item: dict) -> dict:
             raise
         except NasError as e:  # connection error, HTTP error status
             error, retry = str(e), True
+        except OSError as e:  # the local file went away or cannot be read
+            error = f"{item['local_path']}: {e.strerror or e}"
         else:
             if not up.get("ok"):
                 error = describe_error(UPLOAD, up)
@@ -1009,22 +1011,29 @@ def verify_tree(s, local: str, dest: str, args) -> tuple:
            "symlinks": tree["links"], "folders": tree["dirs"]}
     data = {"local": root, "dest": dest, "root": top, "result": result, "totals": totals, "problems": problems,
             "files": checked, "manifest_local": None, "manifest_nas": None}
-    if args.manifest:
-        data["manifest_local"] = _write_local_manifest(args.manifest, doc)
     tmpdir = tempfile.mkdtemp(prefix="nas-verify-")
     try:
         path = os.path.join(tmpdir, VERIFY_MANIFEST)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=1)
             f.write("\n")
-        up = s.upload(UPLOAD, "upload", api_version(apis[UPLOAD], 2) if apis[UPLOAD] else 2,
-                      {"path": top, "create_parents": "false", "overwrite": "true"}, path)
-        if up.get("ok"):
+        try:
+            up = s.upload(UPLOAD, "upload", api_version(apis[UPLOAD], 2) if apis[UPLOAD] else 2,
+                          {"path": top, "create_parents": "false", "overwrite": "true"}, path)
+            why = None if up.get("ok") else describe_error(UPLOAD, up)
+        except FATAL:
+            raise
+        except NasError as e:
+            why = str(e)
+        if why is None:
             data["manifest_nas"] = f"{top}/{VERIFY_MANIFEST}"
         else:
-            problems.append({"path": VERIFY_MANIFEST, "problem": f"not written on the NAS: {describe_error(UPLOAD, up)}"})
+            problems.append({"path": VERIFY_MANIFEST, "problem": f"not written on the NAS: {why}"})
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+    if args.manifest:  # last, with the final result
+        doc["result"] = "match" if not problems else "mismatch"
+        data["manifest_local"] = _write_local_manifest(args.manifest, doc)
     secs = time.time() - t0
     lines = [f"{root} <-> {top}",
              f"here: {totals['local_files']} files, {totals['local_bytes']} bytes; NAS: {totals['nas_files']} files, "
@@ -1045,10 +1054,14 @@ def verify_tree(s, local: str, dest: str, args) -> tuple:
     return lines, data, 0
 
 
+def _inside(base: str, p: str) -> bool:
+    return p == base or p.startswith(base.rstrip(os.sep) + os.sep)
+
+
 def _link_target_ok(base: str, link_abs: str, target: str) -> bool:
     """A restored link's target stays inside base (LOCAL_DIR), also through links that exist already."""
     joined = target if os.path.isabs(target) else os.path.join(os.path.dirname(link_abs), target)
-    for p in (os.path.normpath(joined), os.path.realpath(os.path.normpath(joined))):
+    for p in (os.path.normpath(joined), os.path.realpath(joined)):  # realpath before `..` folds: through links
         if not (p == base or p.startswith(base.rstrip(os.sep) + os.sep)):
             return False
     return True
@@ -1268,10 +1281,20 @@ def get_tree(s, nas_dir: str, local: str, args) -> tuple:
                 os.unlink(x["local"])  # --force replaces a link, nothing else
             if not os.path.isdir(os.path.dirname(x["local"])) or os.path.islink(os.path.dirname(x["local"])):
                 raise NasError("its folder is not here")
+            if not _link_target_ok(base, x["local"], x["target"]):  # again: links made before it count now
+                x.update(status="refused", error=f"the target leaves {base} through another link")
+                continue
             os.symlink(x["target"], x["local"])
             x["status"] = "created"
         except (NasError, OSError) as e:
             x.update(status="failed", error=str(e))
+    for _ in range(len(links) + 1):  # a link made later can redirect one made earlier: check them all again
+        out = [x for x in links if x["status"] == "created" and not _inside(base, os.path.realpath(x["local"]))]
+        for x in out:
+            _unlink(x["local"])
+            x.update(status="refused", error=f"the target leaves {base} through another link; removed")
+        if not out:
+            break
     data["symlinks"] = [{k: v for k, v in x.items() if k != "local"} for x in links]
     got = [f for f in data["files"] if f["status"] == "received"]
     bad = [f for f in data["files"] if f["status"] in ("failed", "cancelled")]
