@@ -488,7 +488,8 @@ def run_root_python(s, code: str, cfg: dict, task: str, what: str, root: str = "
     if s.backend_name != "password":
         raise NasError(f"{what}: runs with --backend password (a temporary root task) or --backend local on the NAS")
     from .selfmon import _read_stage_file, _stage, run_root_script
-    if not getattr(s.backend, "account", None):
+    from .incident import current_account
+    if not current_account(s):  # a cached session may lack the name: asks DSM, as `nas whoami` does
         raise NasError(f"{what}: the signed-in account is unknown (for example a NAS_SID session), so File Station "
                        "could not read the private result folder; sign in with a user name (--backend password)")
     stage, stage_fs = _stage(s)
