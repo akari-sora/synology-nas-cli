@@ -96,6 +96,10 @@
     },
     "finished": {
       "type": "boolean"
+    },
+    "verify_error": {
+      "type": "string",
+      "description": "the change was sent, but the list could not be read again (exit 1)"
     }
   }
 }

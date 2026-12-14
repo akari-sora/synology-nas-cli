@@ -459,4 +459,39 @@ try:  # a known store entry whose dependency is not installed: the message names
     raise AssertionError("no error")
 except NasError as e:
     assert "Other needs Perl, which is not installed (nas pkg install Perl)" in str(e), e
+# versions: upstream parts padded (7.1 == 7.1.0), then the build; an unknown condition stops
+assert _manage._matches("1.2.1-0050", {">=": "1.2-0100"}) and _manage._version_cmp("7.1-0001", "7.1.0-0001") == 0
+assert _manage._matches("5.34.1-0301", {">=": "5.34.1-0300"}) and not _manage._matches("5.34.1-0299", {">=": "5.34.1-0300"})
+assert _manage._matches("2.0.1-0100", {"<": "2.0.2-0125"}) and not _manage._matches("2.0.10-0001", {"<": "2.0.2-0125"})
+assert _manage._matches("1.0", "") and _manage._version_cmp("5.34.1", "5.34.1-0000") == 0
+try:
+    _manage._matches("1.0-1", {"!=": "1.0-1"})
+    raise AssertionError("unknown operator accepted")
+except NasError as e:
+    assert "version condition" in str(e) and "nothing was installed" in str(e), e
+# a shared dependency: the stricter condition counts too
+_pc = PackageCenterSession(store=[{"id": "A", "version": "1-1", "deppkgs": {"C": {">=": "1-0"}, "B": ""}},
+                                  {"id": "B", "version": "1-1", "deppkgs": {"C": {">=": "3-0"}}},
+                                  {"id": "C", "version": "2-0"}])
+try:
+    _install(_pc, "A")
+    raise AssertionError("C 2-0 accepted for C >= 3-0")
+except NasError as e:
+    assert "B needs C >= 3-0; Package Center offers C 2-0" in str(e) and _installs(_pc) == [], e
+# the store list times out: the install goes ahead as before
+_pc = PackageCenterSession({"Perl": "5.34.1-0301"})
+_real = _pc.call
+_pc.call = lambda a, m, params=None, version=None, timeout=None: (_ for _ in ()).throw(NasError("timed out")) if a.endswith(
+    "Package.Server") else _real(a, m, params, version, timeout)
+assert _install(_pc, "MailPlus-Server")[1]["dependencies_installed"] == [] and _installs(_pc) == ["MailPlus-Server"]
+# the main package fails after its dependency went in: the message says what was installed
+_pc = PackageCenterSession()
+_real2 = _pc.call
+_pc.call = lambda a, m, params=None, version=None, timeout=None: {"ok": False, "error": {"code": 4500}, "version": 1} if (
+    m == "install" and params["name"] == "MailPlus-Server") else _real2(a, m, params, version, timeout)
+try:
+    _install(_pc, "MailPlus-Server")
+    raise AssertionError("no error")
+except NasError as e:
+    assert "code 4500" in str(e) and "installed before it: Perl 5.34.1-0301" in str(e), e
 print(f"offline checks ok (python {sys.version.split()[0]})")

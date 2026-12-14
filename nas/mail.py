@@ -39,7 +39,9 @@ REPORTED = {"spam": (MP + "Spam.ReportedSpam", 1), "ham": (MP + "Spam.ReportedHa
 ACTIONS = ("status", "queue", "log", "quarantine", "reported", "domains", "users", "aliases", "license", "diagnose",
            "security", "antispam-update")
 LIMITS = {"queue": 100, "log": 50, "quarantine": 50, "reported": 50}
-_BUSY = re.compile(r"ing\b|progress|running|busy|pending|queue", re.I)  # update states that are not final
+# update states taken as "still running" (the real ones were not observed; idle is "none"); any other is final
+_BUSY = re.compile(r"(updating|downloading|running|in_progress|processing|pending|queued|checking|busy)", re.I)
+STATUS_BUDGET = 120  # seconds `status` spends on its reads before it skips the rest (MCP clients stop at 180)
 
 
 def _c(api: str, method: str, version: int, params: dict | None = None) -> dict:
@@ -70,7 +72,7 @@ def _fetch(s, api: str, version: int, key: str, params: dict | None = None, offs
         total = d.get("total", total)
         items += got
         off += len(got)
-        if len(got) < n or (isinstance(total, int) and off >= total):
+        if not got or (isinstance(total, int) and off >= total) or (not isinstance(total, int) and len(got) < n):
             break
     return items, total
 
@@ -83,7 +85,11 @@ def _when(ts) -> str:
     """A unix time as this computer's local time; other values as given."""
     if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
         return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
-    return _t(ts)
+    return clean(_t(ts), 40)
+
+
+def _as_list(v) -> list:
+    return [] if v is None or v == "" else v if isinstance(v, list) else [v]
 
 
 def _onoff(v) -> str:
@@ -126,7 +132,13 @@ def _apply(args, question: str, lines: list, data: dict, send, verify) -> tuple:
         return lines + ["Not applied."], data, 1
     send()
     data["applied"] = True
-    more, ok = verify()
+    try:
+        more, ok = verify()
+    except NasError as e:  # sent, but the list could not be read again: say so, do not look unsent
+        if type(e) is not NasError:
+            raise
+        data["verify_error"] = str(e)
+        more, ok = [f"sent; reading the result back failed ({e}): list it again before repeating the change"], False
     return lines + more, data, (0 if ok else 1)
 
 
@@ -150,10 +162,27 @@ def status(s, args):
         "diagnosis": _c(MP + "Diagnosis", "mailserver_check", 2),
     }
     names = list(calls)
-    res = dict(zip(names, s.call_many([calls[n] for n in names])))
-    got, errors = {}, {}
+    res, got, errors = {}, {}, {}
+    deadline = time.time() + STATUS_BUDGET
+    # one call at a time in this one session: a timeout or HTTP failure on one read becomes an entry in errors
+    # (call_many raises it for the whole batch); sign-in failures still stop the command
     for n in names:
-        got[n], err = part(calls[n]["api"], res[n])
+        c = calls[n]
+        left = deadline - time.time()
+        if left < 5:
+            res[n] = {"ok": False}
+            got[n], errors[n] = None, f"skipped: the reads before it took {STATUS_BUDGET} s"
+            continue
+        try:
+            res[n] = s.call(c["api"], c["method"], params=c.get("params"), version=c["version"],
+                            timeout=min(60 if n == "diagnosis" else 30, left))
+        except NasError as e:
+            if type(e) is not NasError:
+                raise
+            res[n] = {"ok": False}
+            got[n], errors[n] = None, str(e)
+            continue
+        got[n], err = part(c["api"], res[n])
         if err:
             errors[n] = err
     pkg = None
@@ -165,7 +194,10 @@ def status(s, args):
         installed = not all(res[n].get("noapi") for n in names if n != "package")
     problems = []
     if not installed:
-        problems.append("MailPlus Server is not installed (no MailPlus-Server package): nas pkg install MailPlus-Server")
+        problems.append("MailPlus Server is not installed (no MailPlus-Server package): nas pkg install MailPlus-Server"
+                        if got["package"] is not None else
+                        "MailPlus Server is not installed or not running (no SYNO.MailPlusServer API; the package "
+                        "list could not be read): nas pkg list")
         data = {"installed": False, "package": None, "problems": problems,
                 "errors": {k: v for k, v in errors.items() if k == "package"}}
         return ["MailPlus Server  not installed", "-> nas pkg install MailPlus-Server"], data, 1
@@ -218,7 +250,7 @@ def status(s, args):
 
     lines = []
     if pkg:
-        lines.append(f"MailPlus Server  {_t(pkg['version'])}  {_t(pkg['status'])}"
+        lines.append(f"MailPlus Server  {clean(_t(pkg['version']), 40)}  {clean(_t(pkg['status']), 40)}"
                      + {True: "  (set up)", False: "  (NOT set up)", None: ""}[data["initialized"]])
     if data["servers"] is not None:
         lines.append(f"Servers          {len(data['servers'])}: " + ", ".join(
@@ -226,12 +258,13 @@ def status(s, args):
             + {True: "; cluster healthy", False: "; cluster UNHEALTHY", None: ""}[data["cluster_healthy"]])
     if data["smtp"]:
         m = data["smtp"]
-        lines.append(f"Host name        {clean(_t(m.get('hostname')), 120)}  message size limit "
-                     f"{_t(m.get('message_size_limit'))} MB, at most {_t(m.get('max_recipients'))} recipients")
-        lines.append(f"SMTP             {_onoff(m.get('enable_smtp'))} ({_t(m.get('smtp_port'))}), SMTPS "
-                     f"{_onoff(m.get('enable_smtp_ssl'))} ({_t(m.get('smtp_ssl_port'))}), submission "
-                     f"{_onoff(m.get('enable_smtp_tls'))} ({_t(m.get('smtp_tls_port'))}), SMTP auth "
-                     f"{_onoff(m.get('enable_smtp_auth'))}, accounts {_t(m.get('account_type'))}")
+        lines.append(clean(f"Host name        {_t(m.get('hostname'))}  message size limit "
+                           f"{_t(m.get('message_size_limit'))} MB, at most {_t(m.get('max_recipients'))} recipients",
+                           300))
+        lines.append(clean(f"SMTP             {_onoff(m.get('enable_smtp'))} ({_t(m.get('smtp_port'))}), SMTPS "
+                           f"{_onoff(m.get('enable_smtp_ssl'))} ({_t(m.get('smtp_ssl_port'))}), submission "
+                           f"{_onoff(m.get('enable_smtp_tls'))} ({_t(m.get('smtp_tls_port'))}), SMTP auth "
+                           f"{_onoff(m.get('enable_smtp_auth'))}, accounts {_t(m.get('account_type'))}", 300))
     if imap:
         lines.append(f"IMAP/POP3        IMAP {_onoff(imap['enable_imap'])}, IMAPS {_onoff(imap['enable_imaps'])}, "
                      f"POP3 {_onoff(imap['enable_pop3'])}, POP3S {_onoff(imap['enable_pop3s'])}")
@@ -248,7 +281,7 @@ def status(s, args):
         tc = security["threat_count"]
         lines.append(f"Anti-spam        {clean(_t(security['anti_spam_status']), 40)}, anti-virus "
                      f"{clean(_t(security['anti_virus_status']), 40)}")
-        lines.append("Threats          " + (", ".join(f"{k} {v}" for k, v in sorted(tc.items())) or "-")
+        lines.append("Threats          " + (clean(", ".join(f"{k} {v}" for k, v in sorted(tc.items())), 300) or "-")
                      + f"  (updated {_when(security['last_updated_time'])})")
     if diagnosis is not None:
         good = [x for x in diagnosis if x["status"] == "good"]
@@ -286,7 +319,8 @@ def _resolve(items: list, ids: list, key: str, where: str) -> list:
     """The listed items whose `key` is one of `ids` (compared as text), in the order given; unknown IDs stop."""
     by = {}
     for it in items:
-        by.setdefault(str(it.get(key)), it)
+        if it.get(key) is not None:
+            by.setdefault(str(it.get(key)), it)
     missing = [i for i in ids if i not in by]
     if missing:
         raise NasError(f"not in {where}: {', '.join(clean(i, 64) for i in missing)} (handled already? list it again); "
@@ -382,8 +416,8 @@ def log(s, args):
     lines = [f"{len(rows)} of {_t(total)} log entries" + (f" since {_when(since)}" if since is not None else "")
              + ", newest first"]
     for r in rows:
-        rcpt = ", ".join(str(x) for x in (r["ori_rcpt"] or r["rcpt"] or []))
-        sec = ", ".join(str(x) for x in (r["sec_event"] or []))
+        rcpt = ", ".join(str(x) for x in _as_list(r["ori_rcpt"] or r["rcpt"]))
+        sec = ", ".join(str(x) for x in _as_list(r["sec_event"]))
         lines.append(f"{r['time']}  {clean(_t(r['status']), 20):<10} {clean(_t(r['sender']), 80)} -> "
                      f"{clean(rcpt, 160)}  \"{clean(_t(r['subject']), 120)}\""
                      + (f"  [{clean(r['status_detail'], 200)}]" if r["status_detail"] else "")
@@ -397,12 +431,11 @@ def _lists(s, args, table: dict, kinds: list, title: str) -> tuple:
     """One list call per kind in one call_many; a kind that fails gets `error`."""
     res = s.call_many([_c(table[k][0], "list", table[k][1], {"offset": args.offset, "limit": args.limit})
                        for k in kinds])
+    if all(r.get("noapi") for r in res):
+        _need(table[kinds[0]][0], res[0])
     out, lines, rc = [], [], 0
     for k, r in zip(kinds, res):
         api = table[k][0]
-        if r.get("noapi"):
-            raise NasError(f"{api} is not registered on this NAS: MailPlus Server is not installed or not running "
-                           "(nas pkg list)")
         d, err = part(api, r)
         items = (d or {}).get("mail_list") or []
         out.append({"kind": k, "api": api, "total": (d or {}).get("total"), "items": [scrub(i) for i in items],
@@ -493,7 +526,7 @@ def _pick_domains(s, ref: str | None) -> list:
 def domains(s, args):
     doms = _domains(s)
     lines = [f"{'ID':>4}  {'DOMAIN':<32} {'USERS':>5}  PRIMARY"]
-    lines += [f"{_t(d['id']):>4}  {clean(_t(d['name']), 64):<32} {_t(d['user_num']):>5}  "
+    lines += [f"{clean(_t(d['id']), 20):>4}  {clean(_t(d['name']), 64):<32} {clean(_t(d['user_num']), 20):>5}  "
               f"{'yes' if d['is_primary'] else 'no'}" for d in doms]
     return lines or ["(no mail domains)"], {"domains": doms}
 
@@ -578,7 +611,8 @@ def security(s, args):
         t = data["threats"]
         lines.append(f"Status       anti-spam {clean(_t(t['anti_spam_status']), 40)}, anti-virus "
                      f"{clean(_t(t['anti_virus_status']), 40)}")
-        lines.append("Threats      " + (", ".join(f"{k} {v}" for k, v in sorted(t["threat_count"].items())) or "-")
+        lines.append("Threats      " + (clean(", ".join(f"{k} {v}" for k, v in sorted(t["threat_count"].items())), 300)
+                                  or "-")
                      + f"  (updated {_when(t['last_updated_time'])})")
     if upd is not None:
         lines.append(f"Rule update  {clean(_t(data['anti_spam_update_status']), 40)}")
@@ -606,7 +640,7 @@ def antispam_update(s, args):
             st = _need(SECURITY, s.call(SECURITY, "get_anti_spam_update_status", version=1)).get("status")
             if not seen or seen[-1] != st:
                 seen.append(st)
-            busy = bool(_BUSY.search(str(st)))
+            busy = bool(_BUSY.fullmatch(str(st)))
             waited = time.time() - start
             # right after the call the status can still be the old one: wait 10 s unless it changed
             if not busy and (len(seen) > 1 or st != before or waited >= 10):

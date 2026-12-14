@@ -161,7 +161,7 @@ check("docker-stream", docker.docker(ds, cli.parse_args(["docker", "project", "b
 # mail
 from fakenas import MailSession  # noqa: E402
 from nas import mail  # noqa: E402
-from nas.errors import set_no_input  # noqa: E402
+from nas.errors import NasError, set_no_input  # noqa: E402
 mail.time.sleep = lambda s: None
 set_no_input(True)
 ms = MailSession()
@@ -187,4 +187,9 @@ check("mail-change", mj("queue", "delete", "--all", "--yes"))
 check("mail-change", mj("queue", "delete", "--all", "--yes"))  # empty queue
 check("mail-change", mj("quarantine", "virus", "release", "41", "--yes"))
 check("mail-change", mj("antispam-update", "--yes"))
+_real_call = ms.call
+ms.call = lambda a, m, params=None, version=None, timeout=None: (_ for _ in ()).throw(NasError("timed out")) if (
+    m == "list" and a.endswith("Queue") and any(x == "flush" for _, x, _, _ in ms.sent)) else _real_call(a, m, params, version, timeout)
+ms.queue = [{"id": "Q1", "sender": "a@example.com"}]
+check("mail-change", mj("queue", "flush", "Q1", "--yes"))  # verify_error
 print(f"schema checks ok (python {sys.version.split()[0]})")

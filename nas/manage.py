@@ -13,6 +13,7 @@ import urllib.parse
 
 from .backends import NasError
 from .commands import BEEP_API, _t, beep_line, beep_state, need, part
+from .ioc import clean
 
 # --- pkg ------------------------------------------------------------------
 
@@ -50,29 +51,48 @@ def _wait(fn, timeout: float, interval: float = 3.0, what: str = ""):
 APPEAR_TIMEOUT = 120  # seconds a finished install task may take to show the package in the list
 
 
-def _version_key(v) -> tuple:
-    """'5.34.1-0300' -> (5, 34, 1, 300): Synology package versions compared number by number, build included."""
-    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
+def _version_cmp(a, b) -> int:
+    """Synology package versions ('5.34.1-0300' = upstream 5.34.1, build 0300): upstream parts compared number by
+    number (missing parts count as 0, so 7.1 == 7.1.0), then the build. -1, 0 or 1."""
+    def key(v):
+        up, sep, build = str(v or "").rpartition("-")
+        if not sep:
+            up, build = build, ""
+        b = re.findall(r"\d+", build)
+        return [int(x) for x in re.findall(r"\d+", up)], int(b[0]) if b else 0
+    (ua, ba), (ub, bb) = key(a), key(b)
+    n = max(len(ua), len(ub))
+    ka, kb = (ua + [0] * (n - len(ua)), ba), (ub + [0] * (n - len(ub)), bb)
+    return (ka > kb) - (ka < kb)
 
 
-_OPS = {">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "<=": lambda a, b: a <= b, "<": lambda a, b: a < b,
-        "=": lambda a, b: a == b, "==": lambda a, b: a == b}
+_OPS = {">=": lambda c: c >= 0, ">": lambda c: c > 0, "<=": lambda c: c <= 0, "<": lambda c: c < 0,
+        "=": lambda c: c == 0, "==": lambda c: c == 0}
 
 
 def _matches(version, cond) -> bool:
     """A store condition (deppkgs / conflictpkgs value): '' = any version, or {op: version, ...}."""
     if not isinstance(cond, dict):
         return True
-    return all(_OPS[op](_version_key(version), _version_key(v)) for op, v in cond.items() if op in _OPS)
+    unknown = [op for op in cond if op not in _OPS]
+    if unknown or not cond:
+        raise NasError(f"Package Center gives a version condition this tool does not know ({clean(cond, 120)}); "
+                       "install the package in Package Center; nothing was installed")
+    return all(_OPS[op](_version_cmp(version, v)) for op, v in cond.items())
 
 
 def _cond(name: str, cond) -> str:
-    return name + "".join(f" {op} {v}" for op, v in cond.items()) if isinstance(cond, dict) else name
+    return clean(name + "".join(f" {op} {v}" for op, v in cond.items()) if isinstance(cond, dict) else name, 120)
 
 
 def _store(s) -> dict | None:
     """Package Center's entries by id (SYNO.Core.Package.Server list v2, stable over beta), None when unreadable."""
-    d, _ = part("SYNO.Core.Package.Server", s.call("SYNO.Core.Package.Server", "list", version=2))
+    try:
+        d, _ = part("SYNO.Core.Package.Server", s.call("SYNO.Core.Package.Server", "list", version=2, timeout=120))
+    except NasError as e:  # timeout or HTTP failure: the install goes ahead without the dependency check
+        if type(e) is not NasError:
+            raise
+        return None
     if not isinstance(d, dict):
         return None
     return {p["id"]: p for p in (d.get("beta_packages") or []) + (d.get("packages") or [])
@@ -86,25 +106,26 @@ def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, seen:
     entry = store[pid]
     for other, cond in (entry.get("conflictpkgs") or {}).items():
         if other in installed and _matches(installed[other]["version"], cond):
-            raise NasError(f"{pid} conflicts with the installed {other} {installed[other]['version']} "
-                           f"({_cond(other, cond)}): Package Center does not install it next to that; nothing was "
-                           "installed")
+            raise NasError(f"{clean(pid, 64)} conflicts with the installed {clean(other, 64)} "
+                           f"{clean(installed[other]['version'], 40)} ({_cond(other, cond)}): Package Center does not "
+                           "install it next to that; nothing was installed")
     order = []
     for dep, cond in (entry.get("deppkgs") or {}).items():
         if dep in installed:
             if not _matches(installed[dep]["version"], cond):
-                raise NasError(f"{pid} needs {_cond(dep, cond)}; {dep} {installed[dep]['version']} is installed: "
-                               f"update {dep} in Package Center first; nothing was installed")
+                raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}; {clean(dep, 64)} "
+                               f"{clean(installed[dep]['version'], 40)} is installed: update {clean(dep, 64)} in "
+                               "Package Center first; nothing was installed")
             continue
+        if dep not in store:
+            raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}, which is not in Package Center's list for "
+                           "this NAS; nothing was installed")
+        if not _matches(store[dep].get("version"), cond):  # also when another package asked for it already
+            raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}; Package Center offers {clean(dep, 64)} "
+                           f"{clean(store[dep].get('version'), 40)}; nothing was installed")
         if dep in seen:
             continue
         seen.add(dep)
-        if dep not in store:
-            raise NasError(f"{pid} needs {_cond(dep, cond)}, which is not in Package Center's list for this NAS; "
-                           "nothing was installed")
-        if not _matches(store[dep].get("version"), cond):
-            raise NasError(f"{pid} needs {_cond(dep, cond)}; Package Center offers {dep} "
-                           f"{store[dep].get('version')}; nothing was installed")
         if depth >= 3:
             raise NasError(f"{pid}: dependencies nested deeper than 3 levels ({dep}); install them one by one with "
                            "nas pkg install; nothing was installed")
@@ -140,9 +161,10 @@ def _install_one(s, pid: str, vol: str, timeout: float, entry: dict | None) -> d
             break
         time.sleep(3)
     deps = (entry or {}).get("deppkgs") or {}
-    missing = [_cond(d, c) for d, c in deps.items() if d not in pk or not _matches(pk[d]["version"], c)]
+    missing = [d for d, c in deps.items() if d not in pk or not _matches(pk[d]["version"], c)]
     if missing:
-        why = f"{pid} needs {', '.join(missing)}, which is not installed (nas pkg install {next(iter(deps))})"
+        why = (f"{clean(pid, 64)} needs {', '.join(_cond(d, deps[d]) for d in missing)}, which is not installed "
+               f"(nas pkg install {clean(missing[0], 64)})")
     elif entry is None:
         why = ("the likely cause is a dependency that is not installed or a conflicting package: Package Center "
                "drops such an install without an error (MailPlus-Server needs Perl, for example); Package Center "
@@ -241,7 +263,13 @@ def pkg(s, args):
         for x in order:
             if x != pid:
                 print(f"  {pid} needs {x}: installing it first", file=sys.stderr)
-            p = _install_one(s, x, vol, args.timeout, (store or {}).get(x))
+            try:
+                p = _install_one(s, x, vol, args.timeout, (store or {}).get(x))
+            except NasError as e:
+                if not deps or type(e) is not NasError:
+                    raise
+                raise NasError(f"{e} (installed before it: "
+                               + ", ".join(f"{d['id']} {d['version']}" for d in deps) + ")")
             if x != pid:
                 deps.append({"id": x, "version": p["version"]})
                 lines.append(f"dependency {x} {p['version']} installed at {p['path']} ({p['status']})")

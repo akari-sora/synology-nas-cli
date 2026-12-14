@@ -180,4 +180,60 @@ assert rc == 0 and writes(s) == [] and data["status_before"] == "none", data
 lines, data, rc = run(s, "antispam-update", "--yes")
 assert rc == 0 and data["applied"] and data["statuses"] == ["updating", "success"] and data["finished"], data
 assert writes(s) == [(MP + "Security", "update_anti_spam")] and "none" not in lines[-1], lines
+# review fixes: a read-back that fails keeps applied: true; a timeout on one status read is an entry in errors and a
+# sign-in failure still stops; the status reads stay within a budget; one missing quarantine API is a per-kind error;
+# a string recipient is one recipient; items without an id never match; only in-progress states keep the poll going
+from nas.errors import AuthFailed  # noqa: E402
+
+
+def wrap(s, fn):
+    real = s.call
+
+    def call(api, method, params=None, version=None, timeout=None):
+        return fn(real, api, method, params, version, timeout)
+    s.call = call
+
+
+s = MailSession()
+wrap(s, lambda real, a, m, p, v, t: (_ for _ in ()).throw(NasError(a + ": timed out")) if m == "list" and any(
+    x == "delete" for _, x, _, _ in s.sent) else real(a, m, p, v, t))
+lines, data, rc = run(s, "queue", "delete", "7D3E5A11C", "--yes")
+assert rc == 1 and data["applied"] and "timed out" in data["verify_error"] and "list it again" in lines[-1], (lines, data)
+seen_timeouts = []
+
+
+def slow(real, a, m, p, v, t):
+    seen_timeouts.append(t)
+    if m == "mailserver_check":
+        raise NasError(a + ": timed out after 60 s")
+    return real(a, m, p, v, t)
+
+
+s = MailSession()
+wrap(s, slow)
+lines, data, rc = run(s, "status")
+assert rc == 1 and set(data["errors"]) == {"diagnosis"} and "timed out" in data["errors"]["diagnosis"], data
+assert data["smtp"]["hostname"] == "mail.example.com" and all(0 < x <= 60 for x in seen_timeouts), seen_timeouts
+s = MailSession()
+wrap(s, lambda real, a, m, p, v, t: (_ for _ in ()).throw(AuthFailed("DSM login failed")))
+raises(AuthFailed, run, s, "status", want="login failed")
+mail.STATUS_BUDGET, _budget = 0, mail.STATUS_BUDGET
+s = MailSession()
+lines, data, rc = run(s, "status")
+assert rc == 1 and s.sent == [] and len(data["errors"]) == 14 and data["errors"]["init"].startswith("skipped"), data
+mail.STATUS_BUDGET = _budget
+s = MailSession()
+s.quarantine.pop("Security.ModerationQuarantine")
+real_handle = s.handle
+s.handle = lambda a, m, v, p: ({"ok": False, "noapi": True} if a.endswith("ModerationQuarantine") else
+                               real_handle(a, m, v, p))
+lines, data, rc = run(s, "quarantine")
+assert rc == 1 and data["lists"][0]["total"] == 1 and "not registered" in data["lists"][2]["error"], data
+s = MailSession()
+s.log[-1]["ori_rcpt"], s.log[-1]["sec_event"] = "bob@example.com", "spam"
+lines = run(s, "log")[0]
+assert "-> bob@example.com " in lines[1] and "security: spam" in lines[1], lines[1]
+assert mail._resolve([{"id": None, "x": 1}, {"id": "A"}], ["A"], "id", "q") == [{"id": "A"}]
+raises(NasError, mail._resolve, [{"id": None}], ["None"], "id", "q", want="not in q: None")
+assert not mail._BUSY.fullmatch("warning") and not mail._BUSY.fullmatch("nothing") and mail._BUSY.fullmatch("updating")
 print(f"mail checks ok (python {sys.version.split()[0]})")
