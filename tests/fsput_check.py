@@ -1,8 +1,9 @@
 """Offline checks of `nas fs put -r` and `nas share` against fakenas.FileStationSession (File Station on a local
 folder): plan and dry run (reads only), folders, parallel uploads, MD5 while streaming vs the NAS's MD5, resume by
-size, partial files sent again, one retry, a mismatch removes the NAS copy, symbolic links and their manifest, the
-free-space refusal, read-only and missing shares; `share list|create` with plan, confirm and read-back; and
-PasswordBackend.upload's on_chunk against a local HTTP server."""
+size, partial files sent again, one retry, a mismatch removes the NAS copy, the NAS's MD5 of one file overlapping
+the next upload (at most --jobs checks; a stop or sign-in failure while they run), symbolic links and their
+manifest, the free-space refusal, read-only and missing shares; `share list|create` with plan, confirm and
+read-back; and PasswordBackend.upload's on_chunk against a local HTTP server."""
 import contextlib
 import hashlib
 import io
@@ -11,6 +12,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import _env
@@ -229,6 +231,93 @@ lines, data, rc, _ = put(s3, "-r", src3, "/archive/p", "--jobs", "2")
 assert rc == 0 and peak[0] == 2 and data["summary"]["sent"] == 7, (peak, data["summary"])
 raises(NasError, put, s3, "-r", src3, "/archive/p", "--jobs", "9", want="--jobs 9: 1 to 8")
 raises(NasError, put, s3, "-r", src3, "/archive/p", "--jobs", "0", want="1 to 8")
+
+# 6b. --verify md5: a sent file goes to the check pool and its upload worker takes the next file, so the next upload
+# runs while the NAS computes the MD5 of the previous one. Never more than --jobs MD5 tasks on the NAS, and a worker
+# whose file is sent waits for a free check: at most 2 x --jobs uploads before the first check ends. The fake holds
+# every MD5 until 4 files are sent (at most HOLD seconds; a worker that waits for its own check sends 2, then stops).
+fs.MD5_POLL, HOLD = 0.01, 3.0
+
+
+def flat(n):
+    root = os.path.join(tempfile.mkdtemp(dir=BASE), "flat")
+    os.makedirs(root)
+    for i in range(n):
+        with open(os.path.join(root, f"f{i}"), "wb") as f:
+            f.write(os.urandom(1000 + i))
+    return root
+
+
+s10, src10 = session(), flat(8)
+starts, ended = [], []
+s10.before_upload = lambda fields, path: starts.append((time.time(), os.path.basename(path)))
+s10.on_upload = ended.append
+until = time.time() + HOLD
+s10.md5_busy = lambda p: len(ended) < 4 and time.time() < until
+lines, data, rc, progress = put(s10, "-r", src10, "/archive/o", "--jobs", "2")
+assert rc == 0 and (data["summary"]["sent"], data["summary"]["md5_checked"]) == (8, 8), data["summary"]
+first = min(t["finished"] for t in s10.md5_tasks.values())
+early = [n for t, n in starts if t < first]
+assert len(early) == 4, ("uploads started before the first MD5 ended (2: no overlap; over 4: no backpressure)", early)
+assert s10.md5_peak == 2, ("MD5 tasks at once on the NAS", s10.md5_peak)
+assert len(s10.md5_tasks) == 8 and all(t.get("finished") for t in s10.md5_tasks.values()), s10.md5_tasks
+assert progress.count("md5 ok") == 8 and "[8/8]" in progress, progress
+
+# 6c. an MD5 mismatch while uploads and checks overlap: that file failed and its NAS copy removed, the others sent
+s11, src11 = session(), flat(6)
+s11.md5_override["/archive/o/flat/f3"] = "0" * 32
+lines, data, rc, progress = put(s11, "-r", src11, "/archive/o", "--jobs", "3")
+row = next(f for f in data["files"] if f["local"] == "f3")
+assert rc == 1 and row["status"] == "failed" and "MD5 differs" in row["error"], row
+assert "the NAS copy was removed" in row["error"] and not os.path.exists(s11.real("/archive/o/flat/f3")), row
+assert data["retry"] == ["f3"] and data["summary"]["sent"] == 5 and "FAILED f3: MD5 differs" in progress, data
+
+# 6d. a sign-in failure while checks are pending stops everything: every MD5 task started is stopped, no file is
+# reported sent, the error names the resume
+s12, src12 = session(), flat(8)
+until = time.time() + HOLD
+s12.md5_busy = lambda p: time.time() < until
+
+
+def signin_fails(fields, path):
+    if os.path.basename(path) == "f2":  # the third upload: f0 and f1 are being checked
+        raise AuthFailed("DSM login failed: code 400")
+
+
+s12.before_upload = signin_fails
+err12 = io.StringIO()
+with contextlib.redirect_stderr(err12):
+    raises(AuthFailed, fs.fs, s12, cli.parse_args(["fs", "put", "-r", src12, "/archive/o"]),
+           want="the same command resumes")
+assert s12.md5_tasks and all(t.get("stopped") and not t.get("finished") for t in s12.md5_tasks.values()), \
+    s12.md5_tasks
+assert "md5 ok" not in err12.getvalue() and "sent " not in err12.getvalue(), err12.getvalue()
+
+# 6e. a stop (Ctrl-C) while checks are pending: the file whose MD5 ended is sent, every other one cancelled (sent
+# or not, its check did not end); every MD5 task started got its stop call
+runs = []
+
+
+class _Capture(fs._Run):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        runs.append(self)
+
+
+real_run, fs._Run = fs._Run, _Capture
+s13, src13 = session(), flat(8)
+until = time.time() + HOLD
+s13.md5_busy = lambda p: not p.endswith("/f0") and time.time() < until
+s13.before_upload = lambda fields, path: runs[-1].stop.set() if os.path.basename(path) == "f4" else None
+lines, data, rc, progress = put(s13, "-r", src13, "/archive/o", "--jobs", "2")
+fs._Run = real_run
+st = {f["local"]: f["status"] for f in data["files"]}
+assert rc == 1 and st.pop("f0") == "sent" and set(st.values()) == {"cancelled"}, data["files"]
+assert data["files"][0]["md5"] == md5(os.path.join(src13, "f0")) and data["summary"]["sent"] == 1, data["files"][0]
+assert progress.count("md5 ok") == 1 and "sent f0" in progress and data["retry"] == sorted(st), (progress, data)
+assert all(t.get("finished") or t.get("stopped") for t in s13.md5_tasks.values()), s13.md5_tasks
+assert sum(1 for t in s13.md5_tasks.values() if t.get("stopped")) >= 1, s13.md5_tasks
+fs.MD5_POLL = 0
 
 # 7. free space: refused before anything is written (5% of the volume kept free); unknown: refused; load_info fallback
 s4, src4 = session(), tree()

@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import types
 import urllib.parse
 
@@ -236,9 +237,11 @@ class FileStationSession:
     """A password-backend session whose File Station is a local folder: share NAME is ROOT/NAME (also its
     real_path). Handles SYNO.API.Info query (self.apis), List (list_share with perm.share_right and volume_status,
     list, getinfo), CreateFolder, Delete (start/status), MD5 (start/status/stop: the MD5 of the local file, after
-    one unfinished poll), Core.Share (list/get/create), upload() (overwrite true / false = skip / absent = 1805;
-    on_chunk sees each block), backend.download_to(), http_raw() File Station downloads, and root Task Scheduler
-    tasks, whose scripts run here with /bin/sh (python3 replaced by this interpreter) when the task is run.
+    one unfinished poll and while `md5_busy(fs_path)` is not true; each task stays in md5_tasks with its `started`
+    and `finished` times or `stopped`; md5_peak is the most tasks running at once), Core.Share (list/get/create),
+    upload() (overwrite true / false = skip / absent = 1805; on_chunk sees each block), backend.download_to(),
+    http_raw() File Station downloads, and root Task Scheduler tasks, whose scripts run here with /bin/sh (python3
+    replaced by this interpreter) when the task is run.
     `extra(api, method, p)` answers anything else (None: code 102). `on_upload(real_path)` runs after each upload;
     `before_upload(fields, path)` runs first and may raise or return an answer instead of uploading."""
 
@@ -253,6 +256,7 @@ class FileStationSession:
         self.sent, self.tasks, self.ran, self.deleted = [], {}, [], []
         self.volume = {"freespace": 4 * 10 ** 12, "totalspace": 8 * 10 ** 12, "readonly": False}
         self.share_right, self.shares, self.md5_tasks, self.md5_override = {}, {}, {}, {}
+        self.md5_busy, self.md5_peak = None, 0
         self.apis = {"SYNO.API.Info": {"minVersion": 1, "maxVersion": 1, "path": "query.cgi"}}
         for name, top in (("List", 2), ("Upload", 3), ("MD5", 2), ("CreateFolder", 2), ("Delete", 2)):
             self.apis["SYNO.FileStation." + name] = {"minVersion": 1, "maxVersion": top, "path": "entry.cgi",
@@ -306,21 +310,26 @@ class FileStationSession:
             if not os.path.isfile(self.real(p["file_path"])):
                 return err(408)
             tid = f"MD5_{next(self._ids):04d}"
-            self.md5_tasks[tid] = {"path": p["file_path"], "polls": 0}
+            self.md5_tasks[tid] = {"path": p["file_path"], "polls": 0, "started": time.time()}
+            self.md5_peak = max(self.md5_peak, sum(1 for t in self.md5_tasks.values()
+                                                   if not t.get("finished") and not t.get("stopped")))
             return ok({"taskid": tid})
         if (api, method) == ("SYNO.FileStation.MD5", "status"):
             t = self.md5_tasks.get(self._text(p["taskid"]))
-            if t is None:
+            if t is None or t.get("stopped"):
                 return err(599)
             t["polls"] += 1
-            if t["polls"] < 2:
+            if t["polls"] < 2 or (self.md5_busy is not None and self.md5_busy(t["path"])):
                 return ok({"finished": False})
             import hashlib
             with open(self.real(t["path"]), "rb") as f:
                 digest = hashlib.md5(f.read()).hexdigest()
+            t["finished"] = time.time()
             return ok({"finished": True, "md5": self.md5_override.get(t["path"], digest)})
         if (api, method) == ("SYNO.FileStation.MD5", "stop"):
-            self.md5_tasks.pop(self._text(p["taskid"]), None)
+            t = self.md5_tasks.get(self._text(p["taskid"]))
+            if t is not None:
+                t["stopped"] = True
             return ok(None)
         if (api, method) == ("SYNO.Core.Share", "list"):
             return ok({"shares": [dict(self.shares[n]) for n in sorted(self.shares)], "total": len(self.shares)})

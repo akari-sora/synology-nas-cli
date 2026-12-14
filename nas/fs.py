@@ -489,9 +489,10 @@ def _remove(run: _Run, path: str) -> str | None:
     return None
 
 
-def _send_one(run: _Run, item: dict) -> dict:
+def _send_one(run: _Run, item: dict, check=None) -> dict:
     """Upload one file (overwrite when it replaces a copy from this tree), check its size (and MD5) on the NAS;
-    a connection error, HTTP error, non-JSON answer or dropped session is retried once."""
+    a connection error, HTTP error, non-JSON answer or dropped session is retried once. check(run, item, rec, md5,
+    sent, secs) takes the sent file instead of `_check` here (`_parallel` hands it to its check pool: a Future)."""
     rec = {"path": item["remote"], "local": item["rel"], "bytes": item["size"], "action": item["action"]}
     for attempt in (1, 2):
         if run.stop.is_set():
@@ -533,7 +534,7 @@ def _send_one(run: _Run, item: dict) -> dict:
                 continue
             run.say(f"FAILED {item['rel']}: {error}", count=True)
             return dict(rec, status="failed", error=error)
-        return _check(run, item, rec, h.hexdigest(), sent[0], secs)
+        return (check or _check)(run, item, rec, h.hexdigest(), sent[0], secs)
     return dict(rec, status="failed", error="not sent")  # not reached
 
 
@@ -765,26 +766,58 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
 
 
 def _parallel(run: _Run, todo: list, jobs: int, data: dict) -> dict:
-    """{remote path: result} of the uploads, `jobs` at a time. Ctrl-C or a sign-in / certificate / reachability
-    error stops every upload at its next block."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    results = {}
-    pool = ThreadPoolExecutor(max_workers=min(jobs, len(todo)))
+    """{remote path: result} of the uploads, `jobs` at a time. With --verify md5 a sent file's check (size, then the
+    NAS's MD5) runs in a pool of its own and the upload worker takes the next file, so the next upload goes on while
+    the NAS reads the previous file back. At most `jobs` checks at a time: a worker whose file is sent waits for a
+    free one before it takes the next file. Ctrl-C or a sign-in / certificate / reachability error stops every upload
+    and check at its next block (MD5 tasks started on the NAS are stopped)."""
+    import queue
+    from concurrent.futures import Future, ThreadPoolExecutor
+    results, n, ended = {}, min(jobs, len(todo)), queue.Queue()  # futures as they end, from both pools
+    sends = ThreadPoolExecutor(max_workers=n)
+    checks = ThreadPoolExecutor(max_workers=n) if run.verify == "md5" else None
+    slots = threading.Semaphore(n)
+
+    def hand_off(run, item, rec, ours, sent, secs):
+        while not slots.acquire(timeout=0.2):
+            if run.stop.is_set():
+                return dict(rec, status="cancelled")
+        if run.stop.is_set():
+            slots.release()
+            return dict(rec, status="cancelled")
+
+        def check():
+            try:
+                return _check(run, item, rec, ours, sent, secs)
+            finally:
+                slots.release()
+        return checks.submit(check)
+
     try:
-        futs = [pool.submit(_send_one, run, i) for i in todo]
-        for f in as_completed(futs):
-            r = f.result()
-            results[r["path"]] = r
+        for i in todo:
+            sends.submit(_send_one, run, i, hand_off if checks else None).add_done_callback(ended.put)
+        left = len(todo)
+        while left:
+            r = ended.get().result()
+            if isinstance(r, Future):  # sent; its check is running
+                r.add_done_callback(ended.put)
+            else:
+                results[r["path"]] = r
+                left -= 1
     except FATAL as e:
         run.stop.set()
-        pool.shutdown(wait=True)
+        sends.shutdown(wait=True)
+        if checks:
+            checks.shutdown(wait=True)
         raise type(e)(f"{e} (stopped; the same command resumes: files already on the NAS with the same size are "
                       "skipped)")
     except BaseException:
         run.stop.set()
         raise
     finally:
-        pool.shutdown(wait=True)
+        sends.shutdown(wait=True)  # first: a worker may still hand a file to the check pool
+        if checks:
+            checks.shutdown(wait=True)
     return results
 
 

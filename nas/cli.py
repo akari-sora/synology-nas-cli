@@ -93,6 +93,7 @@ volume_status, else load_info). Then:
 --jobs N (default 2, at most 8) uploads at a time, each in its own HTTP connection on the same session.
 --verify md5 (default with -r): the MD5 of each file is computed while it is sent and compared with the MD5 the NAS
 computes (SYNO.FileStation.MD5); a mismatch removes the NAS copy and marks the file failed. --verify size: sizes only.
+The next upload starts while the NAS checks the previous file (at most N checks at a time; an upload waits for one).
 A connection error, HTTP error or dropped session is retried once per file. Failed files are listed at the end
 (exit 1); running the same command again sends them. One line per file on stderr: time, MB/s, check.
 Symbolic links are not followed: nothing is sent for them; they are listed and written to
