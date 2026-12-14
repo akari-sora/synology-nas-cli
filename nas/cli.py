@@ -95,7 +95,8 @@ volume_status, else load_info). Then:
 computes (SYNO.FileStation.MD5); a mismatch removes the NAS copy and marks the file failed. --verify size: sizes only.
 The next upload starts while the NAS checks the previous file (at most N checks at a time; an upload waits for one),
 so even --jobs 1 has the NAS take two streams: one upload and one MD5. An MD5 the NAS does not give (in time, or
-at all) keeps the copy and marks the file failed (not verified).
+at all) keeps the copy and marks the file failed (not verified); the NAS gets more time for a bigger file and for
+more checks at once (the extra for checks at once stops at 2 hours per MD5; also with get -r and verify -r).
 A connection error, HTTP error or dropped session is retried once per file. Failed files are listed at the end
 (exit 1); running the same command again sends them, except files left on the NAS at full size without a matching
 MD5 (a stop before their check ended, an MD5 the NAS did not give, a copy that could not be removed): the same size

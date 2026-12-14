@@ -116,6 +116,15 @@ os.remove(os.path.join(top, "extra.txt"))
 os.rmdir(os.path.join(top, "only-nas"))
 run(s, "put", "-r", src, "/archive/bk")
 assert run(s, "verify", "-r", src, "/archive/bk")[2] == 0, "put -r sent the missing and resized files again"
+# verify -r and get -r give nas_md5 the number of MD5s that may run at once (--jobs, at most one per file)
+seen, real_md5 = [], fs.nas_md5
+fs.nas_md5 = lambda *a, **k: (seen.append(k.get("at_once")), real_md5(*a, **k))[1]
+try:
+    assert run(s, "verify", "-r", src, "/archive/bk", "--jobs", "3")[2] == 0
+    assert run(s, "get", "-r", "/archive/bk/dataset", tempfile.mkdtemp(dir=BASE), "--jobs", "2")[2] == 0
+finally:
+    fs.nas_md5 = real_md5
+assert seen == [3, 3, 3, 2, 2, 2], seen
 
 # 4. arguments: the DEST_DIR of put -r (a hint when given the folder itself); --manifest never through a link
 raises(NasError, run, s, "verify", "-r", src, "/archive/bk/dataset", want="verify takes the DEST_DIR given to put -r "
