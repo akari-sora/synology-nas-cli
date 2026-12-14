@@ -5,6 +5,30 @@ from __future__ import annotations
 
 from .commands import _space_problem, _t, _tb, need
 
+
+def _bytes(v):
+    """A load_info size (bytes, usually a string) as an int; None when absent or not a number."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sizes(size: dict | None, free: bool = False) -> dict:
+    """used/total (and free) as TB text with two decimals plus *_bytes integers (null when DSM leaves them out)."""
+    size = size or {}
+    used, total = _bytes(size.get("used")), _bytes(size.get("total"))
+    out = {"used": _tb(used), "total": _tb(total), "used_bytes": used, "total_bytes": total}
+    if free:
+        left = total - used if used is not None and total is not None else None
+        out.update(free=_tb(left), free_bytes=left)
+    return out
+
+
+def _size_text(x: dict) -> str:
+    text = f"used {x['used']} of {x['total']}"
+    return text + (f", free {x['free']}" if "free" in x else "")
+
 # Members an array can lose and still be read, by the pool's device_type (DSM's RAID type names).
 _TOLERANCE = {"raid_0": 0, "basic": 0, "jbod": 0, "shr_without_disk_protect": 0,
               "raid_5": 1, "shr_with_1_disk_protect": 1, "raid_f1": 1, "raid_10": 1,
@@ -83,9 +107,9 @@ def analyze(st: dict) -> dict:
             "id": d.get("id"), "name": d.get("name") or d.get("longName"), "model": (d.get("model") or "").strip(),
             "status": d.get("status"), "smart": d.get("smart_status"), "temp_c": d.get("temp"),
             "size": _tb(d.get("size_total")), "pool": d.get("used_by") or None, "bad_sectors": d.get("unc")}
-    vols = [{"id": v.get("id"), "status": v.get("status"), "fs": v.get("fs_type"), "pool": v.get("pool_path"),
-             "path": v.get("vol_path"), "deploy_path": v.get("deploy_path"), "writable": v.get("is_writable"),
-             "used": _tb((v.get("size") or {}).get("used")), "total": _tb((v.get("size") or {}).get("total"))}
+    vols = [dict({"id": v.get("id"), "status": v.get("status"), "fs": v.get("fs_type"), "pool": v.get("pool_path"),
+                  "path": v.get("vol_path"), "deploy_path": v.get("deploy_path"), "writable": v.get("is_writable")},
+                 **_sizes(v.get("size"), free=True))
             for v in st.get("volumes") or []]
     pools = []
     for p in st.get("storagePools") or []:
@@ -102,8 +126,7 @@ def analyze(st: dict) -> dict:
             "space_path": space or None, "uuid": p.get("uuid"), "reused": str(pid or "").startswith("reuse_"),
             "repair_action": p.get("repair_action"), "can_do": p.get("can_do"),
             "volumes": children or [v["id"] for v in vols if v["pool"] in (pid, p.get("pool_path")) and pid],
-            "used": _tb((p.get("size") or {}).get("used")), "total": _tb((p.get("size") or {}).get("total")),
-            "verdict": verdict, "arrays": arrays})
+            **_sizes(p.get("size")), "verdict": verdict, "arrays": arrays})
 
     findings = []
 
@@ -164,7 +187,8 @@ def storage(s, args):
             extra.append(f"DSM repair action: {p['repair_action']}")
         if p["reused"]:
             extra.append("reuse_N: found on the disks after a reinstall")
-        lines.append(f"  {_t(p['id']):<9} {_t(p['status']):<9} {_t(p['raid_type'])}  {lvm}  " + "; ".join(extra))
+        lines.append(f"  {_t(p['id']):<9} {_t(p['status']):<9} {_t(p['raid_type'])}  {lvm}  {_size_text(p)}; "
+                     + "; ".join(extra))
         for a in p["arrays"]:
             lines.append(f"    {_t(a['path']):<9} {a['summary']}")
         if not p["arrays"]:
@@ -172,7 +196,7 @@ def storage(s, args):
     lines.append("Volumes" + ("" if data["volumes"] else "      none"))
     for v in data["volumes"]:
         lines.append(f"  {_t(v['id']):<9} {_t(v['status']):<9} {_t(v['fs']):<6} {_t(v['path']):<9} on {_t(v['pool'])}  "
-                     f"{v['used']} / {v['total']}")
+                     + _size_text(v))
     lines.append("Disks" + ("" if data["disks"] else "        none"))
     for d in data["disks"]:
         lines.append(f"  {_t(d['id']):<6} {_t(d['name']):<8} {d['model']:<20} {d['size']:<9} {_t(d['status']):<8} "

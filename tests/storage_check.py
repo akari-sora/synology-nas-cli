@@ -113,6 +113,17 @@ assert codes == [("pool_fragments", ["reuse_2", "reuse_3"]), ("pool_degraded", [
 frag = data["findings"][0]["message"]
 assert "single member of a different 3-disk array" in frag and "sata1 (Drive 1)" in frag and "sata3 (Drive 4)" in frag
 assert rc == 1 and "sata4 (Drive 3)" in text and "no LVM (/dev/md4)" in text and "WD-SECRET" not in text + str(data)
+# sizes: TB with two decimals in the text, bytes in JSON; volumes also free (total - used); absent sizes are null
+v1 = data["volumes"][0]
+assert (v1["used"], v1["total"], v1["free"]) == ("6.00 TB", "7.99 TB", "1.99 TB"), v1
+assert (v1["used_bytes"], v1["total_bytes"], v1["free_bytes"]) == (6000000000000, 7991698259968, 1991698259968), v1
+assert (data["volumes"][1]["free_bytes"], pools["reuse_1"]["total_bytes"], pools["reuse_1"]["used_bytes"]) == (
+    0, 7991698259968, 7000000000000)
+assert (pools["reuse_3"]["total_bytes"], pools["reuse_3"]["total"]) == (None, "?")
+vline = next(line for line in lines if line.strip().startswith("volume_1"))
+assert vline.endswith("used 6.00 TB of 7.99 TB, free 1.99 TB"), vline
+pline = next(line for line in lines if line.strip().startswith("reuse_1"))
+assert "used 7.00 TB of 7.99 TB" in pline, pline
 assert data["disks"][3] == {"id": "sata4", "name": "Drive 3", "model": "WD40EFRX-68N32N0", "status": "normal",
                             "smart": "normal", "temp_c": 36, "size": "4.00 TB", "pool": "reuse_1", "bad_sectors": 0}
 # one crashed pool alone is incomplete, not "different arrays"

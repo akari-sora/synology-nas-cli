@@ -88,10 +88,26 @@
             }
           },
           "used": {
-            "type": "string"
+            "type": "string",
+            "description": "TB, two decimals (\"?\" when DSM leaves it out)"
           },
           "total": {
-            "type": "string"
+            "type": "string",
+            "description": "TB, two decimals"
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "size.used in bytes"
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "size.total in bytes"
           },
           "verdict": {
             "enum": [
@@ -165,10 +181,37 @@
             ]
           },
           "used": {
-            "type": "string"
+            "type": "string",
+            "description": "TB, two decimals (\"?\" when DSM leaves it out)"
           },
           "total": {
-            "type": "string"
+            "type": "string",
+            "description": "TB, two decimals"
+          },
+          "free": {
+            "type": "string",
+            "description": "total - used, TB, two decimals"
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "size.used in bytes"
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "size.total in bytes"
+          },
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "total_bytes - used_bytes"
           }
         }
       }
