@@ -26,5 +26,6 @@ for py in "${pys[@]}"; do
   NAS_CONFIG= HOME="$(mktemp -d "$scratch/home-XXXXXX")" "$py" -I -B bin/nas --help >/dev/null || { echo "FAIL bin/nas --help ($py)"; fail=1; }
 done
 tests/install_check.sh || fail=1
+tests/guard_check.sh || fail=1
 [ $fail = 0 ] && echo "all offline tests passed (${#pys[@]} interpreter(s))"
 exit $fail
