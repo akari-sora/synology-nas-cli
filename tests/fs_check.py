@@ -90,6 +90,75 @@ finally:
     wrapper.detach()
 assert rc == 0 and buf.getvalue() == b"hello\x00world\n", (rc, buf.getvalue())
 
+# get PATH LOCAL --secret: mode 600 (also when it replaces a wider file), the content never printed
+import stat  # noqa: E402
+sec = os.path.join(ROOT, "secret.env")
+lines, data = run("get", "/docker/nascli-test/hello.txt", sec, "--secret")
+assert data == {"path": "/docker/nascli-test/hello.txt", "output": sec, "bytes": 12, "mode": "600"}, data
+assert stat.S_IMODE(os.stat(sec).st_mode) == 0o600 and "world" not in "\n".join(lines), lines
+os.chmod(sec, 0o644)
+fs.fs(s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt", sec, "--secret"]))
+assert stat.S_IMODE(os.stat(sec).st_mode) == 0o600
+raises(NasError, run, "get", "/docker/nascli-test/hello.txt", "--secret", want="--secret writes the file with mode 600")
+raises(NasError, run, "get", "/docker/nascli-test/hello.txt", sec, "-o", sec, want="LOCAL or -o FILE")
+raises(NasError, run, "ls", "/docker", "--secret", want="--secret goes with nas fs get")
+# without --secret: the usual mode of a new file (0666 minus the umask), so the 600 above is the flag's doing
+old_umask = os.umask(0o022)
+try:
+    plain = run("get", "/docker/nascli-test/hello.txt", os.path.join(ROOT, "plain.txt"))[1]
+finally:
+    os.umask(old_umask)
+assert plain["bytes"] == 12 and plain["mode"] == "644", plain
+assert stat.S_IMODE(os.stat(os.path.join(ROOT, "plain.txt")).st_mode) == 0o644
+# --no-follow (what nas mcp uses): LOCAL is the file itself; a folder or link there is refused, never written through
+outside = os.path.join(ROOT, "outside")
+os.mkdir(outside)
+os.symlink(outside, os.path.join(ROOT, "link-to-dir"))
+for target in (os.path.join(ROOT, "link-to-dir"), outside):
+    raises(NasError, fs.fs, s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt", target,
+                                               "--no-follow"]), want="is not a regular file")
+assert os.listdir(outside) == []
+got = fs.fs(s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt",
+                               os.path.join(ROOT, "plain.txt"), "--no-follow", "--secret"]))[1]
+assert got["mode"] == "600" and open(os.path.join(ROOT, "plain.txt"), "rb").read() == b"hello\x00world\n"
+raises(NasError, run, "ls", "/docker", "--no-follow", want="--no-follow goes with nas fs get")
+# an empty LOCAL / -o is refused (it would mean standard output)
+for argv in (("get", "/docker/nascli-test/hello.txt", ""), ("get", "/docker/nascli-test/hello.txt", "-o", "")):
+    raises(NasError, run, *argv, want="LOCAL / -o is empty")
+# without --force a file that appears while downloading is not replaced (the download is linked into place)
+race = os.path.join(ROOT, "race.txt")
+real_fetch = fs._fetch
+
+
+def fetch_then_race(sess, path, dest):
+    n = real_fetch(sess, path, dest)
+    with open(race, "w") as f:
+        f.write("someone else's file\n")
+    return n
+
+
+fs._fetch = fetch_then_race
+try:
+    raises(NasError, run, "get", "/docker/nascli-test/hello.txt", race, want="exists (use --force")
+finally:
+    fs._fetch = real_fetch
+assert open(race).read() == "someone else's file\n"
+assert not [n for n in os.listdir(ROOT) if n.startswith(".nas-get-")], "temporary download folders are removed"
+# where hard links are not supported: an O_EXCL create, which also refuses an existing name
+real_link = fs.os.link
+fs.os.link = lambda a, b: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted"))
+try:
+    got = run("get", "/docker/nascli-test/hello.txt", os.path.join(ROOT, "nolink.txt"), "--secret")[1]
+    assert open(os.path.join(ROOT, "nolink.txt"), "rb").read() == b"hello\x00world\n" and got["mode"] == "600"
+    assert stat.S_IMODE(os.stat(os.path.join(ROOT, "nolink.txt")).st_mode) == 0o600
+    fs._fetch = fetch_then_race
+    os.unlink(race)
+    raises(NasError, run, "get", "/docker/nascli-test/hello.txt", race, want="exists (use --force")
+finally:
+    fs.os.link = real_link
+    fs._fetch = real_fetch
+assert open(race).read() == "someone else's file\n"
+
 # rm: needs --yes; share roots refused; the folder and everything in it go
 raises(InputRequired, run, "rm", "/docker/nascli-test", want="and everything in it: add --yes")
 raises(NasError, run, "rm", "/docker", want="is a shared folder")

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-change",
+  "title": "nas --json mail queue flush|delete, quarantine KIND release|delete, antispam-update",
+  "type": "object",
+  "required": [
+    "action",
+    "applied",
+    "dry_run"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "queue_flush",
+        "queue_delete",
+        "queue_flush_all",
+        "queue_delete_all",
+        "quarantine_release",
+        "quarantine_delete",
+        "antispam_update"
+      ]
+    },
+    "api": {
+      "type": "string"
+    },
+    "method": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "params": {
+      "type": "object",
+      "description": "exactly what is (or would be) sent"
+    },
+    "count": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "kind": {
+      "type": "string"
+    },
+    "targets": {
+      "type": "array",
+      "description": "the listed messages the change applies to",
+      "items": {
+        "type": "object"
+      }
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "applied": {
+      "type": "boolean",
+      "description": "false: plan only (dry run, or not confirmed: exit 3)"
+    },
+    "still_queued": {
+      "type": "array",
+      "description": "after the change: targeted ids still in the queue",
+      "items": {}
+    },
+    "still_quarantined": {
+      "type": "array",
+      "items": {}
+    },
+    "queue_total": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "status_before": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "statuses": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "finished": {
+      "type": "boolean"
+    },
+    "verify_error": {
+      "type": "string",
+      "description": "the change was sent, but the list could not be read again (exit 1)"
+    }
+  }
+}

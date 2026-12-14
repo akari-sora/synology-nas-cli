@@ -166,4 +166,58 @@ lines, data = docker.docker(s, cli.parse_args(["--yes", "docker", "project", "de
 assert data["deleted"] and data["removed_containers"] == ["db"] and pid not in s.projects, data
 assert [c["name"] for c in s.containers] == ["gitlab"] and "removed containers it left behind: db" in lines
 assert GITLAB_ID in s.projects
+# project update: the plan is a diff (secret-looking lines left out), --yes replaces the compose file, read back
+s = Docker(os.path.join(ROOT, "nas-update"))
+new = os.path.join(ROOT, "compose-new.yaml")
+with open(new, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n    environment:\n      - GITLAB_ROOT_PASSWORD=hunter2\n")
+from nas.errors import set_no_input  # noqa: E402
+set_no_input(True)
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new)
+assert rc == 3 and not data["applied"] and data["changed"] and "image: gitlab/gitlab-ce\n" in s.projects[GITLAB_ID]["content"]
+assert "+    image: gitlab/gitlab-ce:19.7" in lines and "hunter2" not in "\n".join(lines), lines
+assert data["redacted_lines"] and any("look like secrets" in l for l in lines), lines
+assert not any(m == "update" for _, m, _ in s.sent)
+lines, data, rc = run(s, "project", "update", GITLAB_ID, "--compose", new, "--dry-run", "--yes")
+assert rc == 0 and data["dry_run"] and not any(m == "update" for _, m, _ in s.sent)
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new, "--yes")
+assert rc == 0 and data["applied"] and s.projects[GITLAB_ID]["content"] == open(new).read(), (lines, data)
+assert [p for a, m, p in s.sent if m == "update"] == [{"id": GITLAB_ID, "content": open(new).read()}]
+assert "Next: nas docker project build gitlab" in lines[-1], lines
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new)
+assert rc == 0 and not data["changed"] and "nothing to do" in lines[0]
+raises(NasError, run, s, "project", "update", "gitlab", want="usage: nas docker project update")
+# a local file that is not a compose file is refused before anything is read or sent, its content not echoed
+for body in ("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAsecretbody\n-----END OPENSSH PRIVATE KEY-----\n",
+             "hunter2\n", "  services:\n    x: 1\n", "services: " + "x" * (docker.COMPOSE_MAX + 1)):
+    bad = os.path.join(ROOT, "not-compose")
+    with open(bad, "w") as f:
+        f.write(body)
+    n = len(s.sent)
+    e = raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a compose file")
+    assert "secretbody" not in str(e) and "hunter2" not in str(e) and len(s.sent) == n, (e, s.sent[n:])
+with open(bad, "wb") as f:
+    f.write(b"\xff\xfe services:\n")
+raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a UTF-8 text file")
+# a UTF-8 BOM is fine, and so is a JSON compose file (a top-level object with "services")
+for body, want in (("\ufeffservices:\n  gitlab:\n    image: gitlab/gitlab-ce:19.9\n", "services:"),
+                   (json.dumps({"services": {"gitlab": {"image": "gitlab/gitlab-ce:19.9"}}}, indent=2), '"services"')):
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write(body)
+    lines, data, rc = run(s, "project", "update", "gitlab", "--compose", bad, "--dry-run")
+    assert rc == 0 and data["changed"] and data["dry_run"], (lines, data)
+    assert not any("\ufeff" in l for l in data["diff"]) and any(want in l for l in data["diff"]), data["diff"]
+with open(bad, "w") as f:
+    f.write(json.dumps({"x": {"services": {}}}))
+raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a compose file")
+# --summary (what nas mcp passes): counts and image: lines, no diff lines
+with open(new, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.8 # pinned\n    environment:\n      - TOKEN=abc123\n")
+lines, data, rc = run(s, "project", "update", "gitlab", "--compose", new, "--summary", "--dry-run")
+assert rc == 0 and "diff" not in data and data["image_lines"] == ["-    image: gitlab/gitlab-ce:19.7",
+                                                                  "+    image: gitlab/gitlab-ce:19.8 # pinned"], data
+assert "abc123" not in "\n".join(lines) + json.dumps(data) and "TOKEN" not in "\n".join(lines), lines
+assert any(l.startswith("1 hunk(s), +") for l in lines), lines
+raises(NasError, run, s, "project", "get", "gitlab", "--summary", want="--summary goes with nas docker project update")
+raises(NasError, run, s, "project", "build", "gitlab", "--dry-run", want="--dry-run goes with nas docker project update")
 print(f"docker checks ok (python {sys.version.split()[0]})")

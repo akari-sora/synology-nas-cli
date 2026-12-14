@@ -104,7 +104,17 @@ def _fetch(s, path: str, dest: str) -> int:
     return NasFiles(s).fetch(path, None, dest)
 
 
-def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
+def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bool = False,
+        no_follow: bool = False) -> tuple:
+    """Download one file. The local file gets the usual mode for a new file (0666 minus the umask); secret: mode 600
+    and stdout is refused. Without force an existing LOCAL is never replaced, also when it appears during the
+    download (the file is linked into place, which fails when the name exists). no_follow: LOCAL is the file
+    itself; an existing folder or symbolic link there is refused instead of written into or through."""
+    import stat
+    if output is not None and not output.strip():
+        raise NasError("LOCAL / -o is empty: give a local file or folder (leave both out for standard output)")
+    if secret and not output:
+        raise NasError("--secret writes the file with mode 600 and prints nothing: give LOCAL (or -o FILE)")
     cur = info(s, [path])[path]
     if cur is None:
         raise NasError(f"{path}: no such file")
@@ -114,7 +124,9 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
     try:
         if output:
             out = os.path.abspath(os.path.expanduser(output))
-            if os.path.isdir(out):
+            if no_follow and os.path.lexists(out) and not stat.S_ISREG(os.lstat(out).st_mode):
+                raise NasError(f"{out} exists and is not a regular file (a folder or a link); nothing was written")
+            if not no_follow and os.path.isdir(out):
                 name = posixpath.basename(path)  # the requested path, not the name the NAS reports
                 if name in ("", ".", "..") or "/" in name:
                     raise NasError(f"{path}: no file name to save under in {out}; give -o a file path")
@@ -123,10 +135,17 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
                 raise NasError(f"{os.path.dirname(out)}: no such local folder")
             if os.path.lexists(out) and not force:
                 raise NasError(f"{out} exists (use --force to overwrite)")
-            tmpdir = tempfile.mkdtemp(prefix=".nas-get-", dir=os.path.dirname(out))
-            n = _fetch(s, path, os.path.join(tmpdir, "file"))
-            os.replace(os.path.join(tmpdir, "file"), out)
-            return [f"{path} -> {out} ({n} bytes)"], {"path": path, "output": out, "bytes": n}
+            tmpdir = tempfile.mkdtemp(prefix=".nas-get-", dir=os.path.dirname(out))  # mode 700
+            tmp = os.path.join(tmpdir, "file")
+            n = _fetch(s, path, tmp)  # created O_EXCL with mode 600 inside the mode-700 temporary folder
+            mode = 0o600 if secret else 0o666 & ~_umask()
+            os.chmod(tmp, mode)
+            if force:
+                os.replace(tmp, out)
+            else:
+                _place_new(tmp, out, mode)
+            data = {"path": path, "output": out, "bytes": n, "mode": format(mode, "03o")}
+            return [f"{path} -> {out} ({n} bytes, mode {data['mode']})"], data
         if as_json:
             raise NasError("--json prints the result as JSON: give the file a place with -o FILE")
         tmpdir = tempfile.mkdtemp(prefix="nas-get-")
@@ -138,6 +157,33 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool) -> tuple:
     finally:
         if tmpdir:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _umask() -> int:
+    um = os.umask(0o077)
+    os.umask(um)
+    return um
+
+
+def _place_new(tmp: str, out: str, mode: int) -> None:
+    """Move tmp to out only if out does not exist: a hard link fails with EEXIST; where links are not supported,
+    an O_EXCL|O_NOFOLLOW create and a copy."""
+    import errno
+    try:
+        os.link(tmp, out)
+        return
+    except FileExistsError:
+        raise NasError(f"{out} exists (use --force to overwrite)")
+    except OSError as e:
+        if e.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+            raise NasError(f"{out}: {e.strerror}")
+    try:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    except FileExistsError:
+        raise NasError(f"{out} exists (use --force to overwrite)")
+    with os.fdopen(fd, "wb") as f, open(tmp, "rb") as src:
+        os.fchmod(f.fileno(), mode)
+        shutil.copyfileobj(src, f)
 
 
 def put(s, local: str, dest: str, force: bool) -> tuple:
@@ -189,9 +235,13 @@ def rm(s, path: str, yes: bool, timeout: float) -> tuple:
 
 def fs(s, args):
     act, paths = args.action, list(args.paths or [])
-    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 1), "rm": (1, 1), "put": (2, 2)}[act]
+    for flag in ("secret", "no_follow"):
+        if getattr(args, flag, False) and act != "get":
+            raise NasError(f"--{flag.replace('_', '-')} goes with nas fs get")
+    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 2), "rm": (1, 1), "put": (2, 2)}[act]
     if not want[0] <= len(paths) <= want[1]:
-        usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH", "get": "nas fs get PATH [-o FILE]",
+        usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH",
+                 "get": "nas fs get PATH [LOCAL | -o FILE] [--secret]",
                  "rm": "nas fs rm PATH --yes", "put": "nas fs put LOCAL_FILE DEST_DIR"}[act]
         raise NasError(f"usage: {usage}")
     if act == "ls":
@@ -199,7 +249,10 @@ def fs(s, args):
     if act == "mkdir":
         return mkdir(s, fs_path(paths[0]))
     if act == "get":
-        return get(s, fs_path(paths[0]), args.output, args.force, args.json)
+        if len(paths) == 2 and args.output:
+            raise NasError("give the local file once: LOCAL or -o FILE")
+        return get(s, fs_path(paths[0]), paths[1] if len(paths) == 2 else args.output, args.force, args.json,
+                   bool(getattr(args, "secret", False)), bool(getattr(args, "no_follow", False)))
     if act == "put":
         return put(s, paths[0], fs_path(paths[1]), args.force)
     return rm(s, fs_path(paths[0]), args.yes, args.timeout)

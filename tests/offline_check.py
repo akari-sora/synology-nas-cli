@@ -404,4 +404,224 @@ try:
     raise AssertionError("unknown volume accepted")
 except NasError as e:
     assert "not a volume (have: /volume1)" in str(e), e
+# pkg install: dependencies (the store entry's deppkgs) first; a too-old dependency, a missing one or a conflicting
+# package stops before anything is installed; an install task that finishes without the package says why
+from fakenas import PackageCenterSession  # noqa: E402
+_manage.time.sleep = lambda s: None
+
+
+def _install(sess, pid):
+    return _manage.pkg(sess, types.SimpleNamespace(action="install", pkg_id=pid, volume=None, timeout=5))
+
+
+def _installs(sess):
+    return [p["name"] for a, m, p in sess.sent if m == "install"]
+
+
+_pc = PackageCenterSession()
+_il, _id = _install(_pc, "MailPlus-Server")
+assert _installs(_pc) == ["Perl", "MailPlus-Server"] and _id["dependencies_installed"] == [
+    {"id": "Perl", "version": "5.34.1-0301"}] and _id["version"] == "4.1.2-31787", (_pc.sent, _id)
+assert _il[0].startswith("dependency Perl 5.34.1-0301 installed") and _il[-1].startswith("MailPlus-Server 4.1.2"), _il
+for _have, _want in (({"Perl": "5.30.0-0100"}, "needs Perl >= 5.34.1-0300; Perl 5.30.0-0100 is installed"),
+                     ({"Zarafa": "7.0-1"}, "conflicts with the installed Zarafa 7.0-1"),
+                     ({"HighAvailability": "2.0.1-0100", "Perl": "5.34.1-0301"},
+                      "conflicts with the installed HighAvailability 2.0.1-0100 (HighAvailability < 2.0.2-0125)")):
+    _pc = PackageCenterSession(_have)
+    try:
+        _install(_pc, "MailPlus-Server")
+        raise AssertionError(f"installed next to {_have}")
+    except NasError as e:
+        assert _want in str(e) and "nothing was installed" in str(e), e
+    assert _installs(_pc) == [], _pc.sent
+_pc = PackageCenterSession({"HighAvailability": "2.0.3-0001", "Perl": "5.34.1-0301"})  # newer HA: no conflict
+assert _install(_pc, "MailPlus-Server")[1]["dependencies_installed"] == [] and _installs(_pc) == ["MailPlus-Server"]
+_pc = PackageCenterSession()
+try:
+    _install(_pc, "Needy")
+    raise AssertionError("installed without its dependency")
+except NasError as e:
+    assert "Needy needs Ghost, which is not in Package Center's list" in str(e) and _installs(_pc) == [], e
+# the store list unreadable (or the package not in it): straight to the install, as before; the task finishes
+# without the package and the error names the likely cause instead of a timeout
+_manage.APPEAR_TIMEOUT = -1
+_pc = PackageCenterSession(store_ok=False)
+try:
+    _install(_pc, "MailPlus-Server")
+    raise AssertionError("no error when the package never appeared")
+except NasError as e:
+    assert "install task of MailPlus-Server finished, but MailPlus-Server is not in the package list" in str(e), e
+    assert "dependency" in str(e) and "timed out" not in str(e), e
+assert _installs(_pc) == ["MailPlus-Server"]
+_pc = PackageCenterSession(store=[{"id": "Other", "version": "1.0-1", "deppkgs": {"Perl": ""}}])
+try:  # a known store entry whose dependency is not installed: the message names it
+    _manage._install_one(_pc, "Other", "/volume1", 5, _pc.store["Other"])
+    raise AssertionError("no error")
+except NasError as e:
+    assert "Other needs Perl, which is not installed (nas pkg install Perl)" in str(e), e
+# the plan: printed before anything is installed and returned as `planned`
+import contextlib as _cl, io as _io  # noqa: E401,E402
+_err = _io.StringIO()
+with _cl.redirect_stderr(_err):
+    _pd = _install(PackageCenterSession(), "MailPlus-Server")[1]
+assert _pd["planned"] == ["Perl", "MailPlus-Server"] and "plan: install Perl, MailPlus-Server (dependencies first)" in \
+    _err.getvalue(), (_pd, _err.getvalue())
+# conditions: only '' / None mean any version; another string, an empty object or a non-object deppkgs /
+# conflictpkgs stops before anything is installed; a dependency cycle too; and a conflict between two packages the
+# plan would install
+assert _manage._matches("1.0-1", None) and _manage._matches("1.0-1", "")
+for _bad in (">=5.40", {}, ["x"]):
+    try:
+        _manage._matches("1.0-1", _bad)
+        raise AssertionError(f"condition {_bad!r} accepted")
+    except NasError as e:
+        assert "version condition this tool does not know" in str(e), e
+for _store, _want in (([{"id": "A", "version": "1-1", "deppkgs": ">=5.40"}], "deppkgs of A is not a list of packages"),
+                      ([{"id": "A", "version": "1-1", "conflictpkgs": ["Z"]}], "conflictpkgs of A is not a list"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": "x>1"}}, {"id": "B", "version": "1-1"}],
+                       "version condition this tool does not know"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": ""}},
+                        {"id": "B", "version": "1-1", "deppkgs": {"C": ""}},
+                        {"id": "C", "version": "1-1", "deppkgs": {"A": ""}}], "dependencies form a cycle (A -> B -> C -> A)"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": "", "C": ""}},
+                        {"id": "B", "version": "1-1", "conflictpkgs": {"C": ""}}, {"id": "C", "version": "1-1"}],
+                       "B conflicts with C 1-1 (C), which installing A would install too")):
+    _pc = PackageCenterSession(store=_store)
+    try:
+        _install(_pc, "A")
+        raise AssertionError(f"installed: {_store}")
+    except NasError as e:
+        assert _want in str(e) and "nothing was installed" in str(e) and _installs(_pc) == [], (_want, str(e))
+# versions: upstream parts padded (7.1 == 7.1.0), then the build; an unknown condition stops
+assert _manage._matches("1.2.1-0050", {">=": "1.2-0100"}) and _manage._version_cmp("7.1-0001", "7.1.0-0001") == 0
+assert _manage._matches("5.34.1-0301", {">=": "5.34.1-0300"}) and not _manage._matches("5.34.1-0299", {">=": "5.34.1-0300"})
+assert _manage._matches("2.0.1-0100", {"<": "2.0.2-0125"}) and not _manage._matches("2.0.10-0001", {"<": "2.0.2-0125"})
+assert _manage._matches("1.0", "") and _manage._version_cmp("5.34.1", "5.34.1-0000") == 0
+try:
+    _manage._matches("1.0-1", {"!=": "1.0-1"})
+    raise AssertionError("unknown operator accepted")
+except NasError as e:
+    assert "version condition" in str(e) and "nothing was installed" in str(e), e
+# a shared dependency: the stricter condition counts too
+_pc = PackageCenterSession(store=[{"id": "A", "version": "1-1", "deppkgs": {"C": {">=": "1-0"}, "B": ""}},
+                                  {"id": "B", "version": "1-1", "deppkgs": {"C": {">=": "3-0"}}},
+                                  {"id": "C", "version": "2-0"}])
+try:
+    _install(_pc, "A")
+    raise AssertionError("C 2-0 accepted for C >= 3-0")
+except NasError as e:
+    assert "B needs C >= 3-0; Package Center offers C 2-0" in str(e) and _installs(_pc) == [], e
+# the store list times out: the install goes ahead as before
+_pc = PackageCenterSession({"Perl": "5.34.1-0301"})
+_real = _pc.call
+_pc.call = lambda a, m, params=None, version=None, timeout=None: (_ for _ in ()).throw(NasError("timed out")) if a.endswith(
+    "Package.Server") else _real(a, m, params, version, timeout)
+assert _install(_pc, "MailPlus-Server")[1]["dependencies_installed"] == [] and _installs(_pc) == ["MailPlus-Server"]
+# the main package fails after its dependency went in: the message says what was installed
+_pc = PackageCenterSession()
+_real2 = _pc.call
+_pc.call = lambda a, m, params=None, version=None, timeout=None: {"ok": False, "error": {"code": 4500}, "version": 1} if (
+    m == "install" and params["name"] == "MailPlus-Server") else _real2(a, m, params, version, timeout)
+try:
+    _install(_pc, "MailPlus-Server")
+    raise AssertionError("no error")
+except NasError as e:
+    assert "code 4500" in str(e) and "installed before it: Perl 5.34.1-0301" in str(e), e
+
+# api --batch: one session, calls in order, one JSON line each; writes need --allow-write before anything is sent
+import tempfile  # noqa: E402
+from nas.errors import InputRequired  # noqa: E402
+
+
+class _Raw:
+    def __init__(self):
+        self.sent = []
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        self.sent.append((api, method, version, params))
+        if api == "SYNO.Gone":
+            raise NasError("SYNO.Gone: timed out")
+        if method == "get_broken":
+            return {"ok": False, "error": {"code": 103}, "version": version}
+        return {"ok": True, "data": {"echo": params}, "version": version or 1}
+
+
+def _batch_file(calls):
+    fd, path = tempfile.mkstemp(dir=_env.TMP, suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        f.write(calls if isinstance(calls, str) else json.dumps(calls))
+    return path
+
+
+def _api(sess, *argv):
+    out = commands.raw_api(sess, cli.parse_args(["api", *argv]))
+    return out if len(out) == 3 else (out[0], out[1], 0)
+
+
+_r = _Raw()
+_f = _batch_file([{"api": "SYNO.A", "method": "get", "version": 2, "params": {"id": 7}}, {"api": "SYNO.Gone", "method": "list"},
+                  {"api": "SYNO.A", "method": "get_broken"}, {"api": "SYNO.A", "method": "list"}])
+lines, data, rc = _api(_r, "--batch", _f)
+assert rc == 1 and data["failed"] == 2 and [x["ok"] for x in data["results"]] == [True, False, False, True], data
+assert _r.sent[0] == ("SYNO.A", "get", 2, {"id": 7}) and len(_r.sent) == 4, _r.sent
+assert [json.loads(l)["method"] for l in lines] == ["get", "list", "get_broken", "list"] and "timed out" in json.loads(lines[1])["error"]
+assert data["results"][0]["data"] == {"echo": {"id": 7}} and "103" in data["results"][2]["error"], data
+_r = _Raw()
+_f = _batch_file([{"api": "SYNO.A", "method": "get"}, {"api": "SYNO.A", "method": "set", "params": {"x": 1}}])
+try:
+    _api(_r, "--batch", _f)
+    raise AssertionError("a write went through without --allow-write")
+except InputRequired as e:
+    assert "SYNO.A set" in str(e) and "--allow-write" in str(e) and _r.sent == [], e
+lines, data, rc = _api(_r, "--batch", _f, "--allow-write")
+assert rc == 0 and [m for _, m, _, _ in _r.sent] == ["get", "set"], _r.sent
+for bad, want in (("[]", "a JSON list"), ("{not json", "--batch"), ([{"api": "SYNO.A"}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get", "version": "2"}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get", "extra": 1}], "entry 1 is not"),
+                  ([{"api": "SYNO.A", "method": "get"}] * (commands.BATCH_MAX + 1), "at most")):
+    try:
+        _api(_Raw(), "--batch", _batch_file(bad))
+        raise AssertionError(f"accepted {bad!r}")
+    except NasError as e:
+        assert want in str(e), (want, str(e))
+for argv, want in ((["--batch", _f, "SYNO.A", "get"], "no NAME, METHOD"), ([], "usage: nas api")):
+    try:
+        _api(_Raw(), *argv)
+        raise AssertionError(argv)
+    except NasError as e:
+        assert want in str(e), (want, str(e))
+# parameter names that are the request's own fields (api, method, version, _sid, SynoToken) never reach DSM: refused
+# by nas api, --batch, every backend's call_many (Session), and the password backend sets its own fields last
+from nas import backends  # noqa: E402
+for kv in ("api=SYNO.Core.FileServ.SMB", "method=set", "Version=2", "_sid=x", "SynoToken=x", "synotoken=x"):
+    _r = _Raw()
+    try:
+        _api(_r, "SYNO.Core.System", "info", kv)
+        raise AssertionError(kv)
+    except NasError as e:
+        assert "request's own fields" in str(e) and _r.sent == [], (kv, e)
+try:
+    _api(_Raw(), "--batch", _batch_file([{"api": "SYNO.A", "method": "get", "params": {"method": "set"}}]))
+    raise AssertionError("batch with params.method")
+except NasError as e:
+    assert "entry 1: parameter name(s) method" in str(e), e
+_inner = types.SimpleNamespace(name="password", call_many=lambda calls: [{"ok": True, "data": None, "version": 1}])
+_sess = backends.Session(_inner)
+assert _sess.call("SYNO.A", "get", params={"x": 1})["ok"]
+try:
+    _sess.call("SYNO.A", "get", params={"api": "SYNO.B"})
+    raise AssertionError("Session sent a reserved parameter")
+except NasError as e:
+    assert "request's own fields" in str(e), e
+_pb = object.__new__(backends.PasswordBackend)
+_pb._sid, _pb.session_kind, _seen = "SID", "login", []
+_pb._api_info = lambda: {"SYNO.A": {"path": "entry.cgi", "minVersion": 1, "maxVersion": 1, "requestFormat": "JSON"}}
+_pb._http = lambda path, fields, timeout=60: _seen.append(dict(fields)) or {"success": True, "data": {}}
+assert _pb.call_many([{"api": "SYNO.A", "method": "get", "version": 1, "params": {"x": 1}}])[0]["ok"]
+assert (_seen[0]["api"], _seen[0]["method"], _seen[0]["version"], _seen[0]["_sid"]) == ("SYNO.A", "get", "1", "SID")
+try:
+    _pb.call_many([{"api": "SYNO.A", "method": "get", "version": 1, "params": {"_sid": "OTHER"}}])
+    raise AssertionError("the password backend sent a reserved parameter")
+except NasError:
+    assert len(_seen) == 1
 print(f"offline checks ok (python {sys.version.split()[0]})")

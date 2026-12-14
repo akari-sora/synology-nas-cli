@@ -9,8 +9,8 @@ import re
 import sys
 import traceback
 
-from . import (__version__, alert, commands, config, discover, docker, fs, incident, manage, onboard, rootexec,
-               selfmon, storage, tasks, upgrade)
+from . import (__version__, alert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
+               rootexec, selfmon, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -39,11 +39,19 @@ COMMANDS = {
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
     "docker": (docker.docker, "Container Manager: ps | images | projects | logs CONTAINER | project get|build|start|"
-                              "stop|delete ID|NAME | project create NAME --share-path P --compose FILE"),
+                              "stop|delete ID|NAME | project create NAME --share-path P --compose FILE | "
+                              "project update ID|NAME --compose FILE (plan; --yes applies)"),
     "task": (tasks.task, "Task Scheduler: list | create-root NAME --script FILE (--daily HH:MM | --every-min N) | "
                          "run | enable | disable | delete (--yes) NAME|ID"),
     "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
-    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [-o FILE] | put LOCAL_FILE DEST_DIR | rm PATH --yes"),
+    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | put LOCAL_FILE "
+                  "DEST_DIR | rm PATH --yes"),
+    "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
+                        "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
+                        "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
+                        "--domain D | domain add|primary|delete | hostname H | dkim DOMAIN | dns DOMAIN --public-ip IP | "
+                        "antispam|antivirus|postscreen on|off | verify [spf|dkim|dmarc] [on|off] | blacklist-check | "
+                        "send-test TO (writes: plan, --yes applies)"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
                                       "output, exits with its exit code. The script must hold no secrets; Ctrl-C stops the wait, not the "
@@ -55,7 +63,7 @@ COMMANDS = {
     "config": (None, "config init (write an example file) | config show (effective config, secrets masked)"),
     "trust": (None, "list the DSM certificates trusted on first use; --reset ORIGIN forgets one"),
     "mcp": (None, "Model Context Protocol server on stdin/stdout (for AI agents; see docs/MCP.md)"),
-    "api": (commands.raw_api, "raw DSM API call (writes need --allow-write)"),
+    "api": (commands.raw_api, "raw DSM API call, or --batch FILE.json (writes need --allow-write)"),
 }
 
 EPILOGS = {
@@ -73,6 +81,54 @@ staging folder) and every account that can read the staging folder's shared fold
 password, token or key in it; read secrets from a root-only file on the NAS instead. Lines that look like
 secrets (password=..., --password X, token=..., PRIVATE-TOKEN, curl -u user:pass, https://user:pass@host,
 mysql -pX, sshpass -p X, private keys) are refused unless --force: a best-effort hint, not a guarantee.""",
+    "mail": """reads (one sign-in each; status makes all its reads in that one session):
+  nas mail [status]                    package, setup, cluster, SMTP/IMAP/POP3, host name, domains, licenses,
+                                       queue size, anti-spam/anti-virus, diagnosis; exit 1 with problems or a
+                                       read that failed (listed under errors)
+  nas mail queue [--limit 100] [--offset 0]
+  nas mail log [--limit 50] [--since 24h|7d|YYYY-MM-DD|'YYYY-MM-DD HH:MM']   per-message log, newest first
+  nas mail quarantine [virus|content|moderation] [--limit 50]
+  nas mail reported [spam|ham]         mail users reported as spam / not spam
+  nas mail domains | users [--domain ID|NAME] | aliases [--domain ID|NAME] | license
+  nas mail diagnose                    MailPlus Server's own checks; exit 1 when one is not good
+  nas mail security                    anti-spam settings, threat counts, rule update status
+  nas mail dkim DOMAIN                 DKIM on/off, selector, key length and the TXT record to publish
+  nas mail dns DOMAIN --public-ip IP [--hostname mail.DOMAIN] [--dns-server 1.1.1.1]
+                                       the A, MX, SPF, DKIM, DMARC records and the PTR the domain needs,
+                                       each checked against public DNS (UDP/TCP 53 from this computer):
+                                       present, missing, different, generic (ISP-style PTR); exit 1 unless
+                                       all are present
+  nas mail blacklist-check             the last DNS blacklist check MailPlus Server stored; exit 1 if listed
+  nas mail verify [spf|dkim|dmarc]     the SPF, DKIM and DMARC checks on incoming mail (on/off)
+
+writes (print the plan; --dry-run sends nothing; --yes, NAS_YES=1 or y at the prompt applies; --no-input
+without --yes exits 3; IDs are looked up in a fresh list first, an unknown one stops the command):
+  nas mail queue flush ID... | queue flush --all --yes       retry delivery now
+  nas mail queue delete ID... | queue delete --all --yes     remove queued mail (it is not delivered)
+  --all (every queued message) applies only with --yes typed on that command line: with NAS_YES=1, config
+  assume_yes or a yes at the prompt it prints the plan and exits 3.
+  nas mail quarantine KIND release UID...              deliver quarantined mail to its recipients
+  nas mail quarantine KIND delete UID...
+  nas mail antispam-update [--timeout 60]              download new anti-spam rules, wait for the status
+  nas mail setup --domain D [--hostname mail.D] [--volume /volumeN] [--ip A]
+                                                       first setup on this NAS (single server): CreateWizard
+                                                       env_check, get_node_weight, Cluster setup (~25 s), SMTP,
+                                                       IMAP/POP3, primary domain; refused when set up already;
+                                                       --resume: only the steps after Cluster setup
+  nas mail domain add NAME [--desc TEXT] | domain primary NAME|ID | domain delete NAME|ID (not the primary)
+  nas mail hostname mail.example.com                   SMTP host name (every other SMTP setting kept)
+  nas mail dkim DOMAIN [--generate [--bits 2048]] [--enable|--disable] [--selector mail]
+  nas mail antispam on|off | antivirus on|off | postscreen on|off   the other settings are sent back as read
+  nas mail license activate USER... | license deactivate USER...
+  nas mail verify spf|dkim|dmarc on|off               checks on incoming mail; DMARC needs SPF and DKIM on,
+                                                       SPF or DKIM off turns DMARC off too
+  nas mail send-test TO [--from ADDR] [--timeout 60]   one message through MailPlus Server's sendmail (a
+                                                       temporary root task: needs deploy.stage_dir or --stage-dir),
+                                                       then its status in the mail log
+An option that does not belong to the action (e.g. --since on queue delete) stops the command.
+MCP: mail_queue_flush / mail_queue_delete with all: true, mail_quarantine_release with kind virus,
+mail_setup, mail_domain_delete, turning anti-spam, anti-virus or postscreen off and mail_verify_set
+with enabled: false apply only with confirm: true in that call (--auto-confirm does not cover them).""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -192,12 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "docker":
             sp.add_argument("action", choices=["ps", "images", "projects", "project", "logs"])
             sp.add_argument("ref", nargs="?", metavar="SUB|CONTAINER",
-                            help="logs: container name; project: get, create, build, start, stop or delete")
+                            help="logs: container name; project: get, create, update, build, start, stop or delete")
             sp.add_argument("name", nargs="?", metavar="ID|NAME", help="project id or exact name (create: the new name)")
             sp.add_argument("--share-path", metavar="PATH",
                             help="project create: File Station folder for the project, e.g. /docker/NAME "
                                  "(created if missing)")
-            sp.add_argument("--compose", metavar="FILE", help="project create: local compose file")
+            sp.add_argument("--compose", metavar="FILE", help="project create / update: local compose file")
             sp.add_argument("--no-acl", action="store_true",
                             help="project create: make missing bind-mount folders as root without ACL (mode 755), "
                                  "for images that check folder permissions (PostgreSQL)")
@@ -205,7 +261,10 @@ def build_parser() -> argparse.ArgumentParser:
                             help="project create --no-acl: File Station folder for the root script's result "
                                  "(default: deploy.stage_dir)")
             sp.add_argument("--show-compose", action="store_true",
-                            help="project get: print lines that look like secrets too (redacted by default)")
+                            help="project get / update: print lines that look like secrets too (redacted by default)")
+            sp.add_argument("--dry-run", action="store_true", help="project update: print the plan (the diff); send nothing")
+            sp.add_argument("--summary", action="store_true",
+                            help="project update: counts and image: lines only, no diff lines (what nas mcp returns)")
             sp.add_argument("--lines", type=int, metavar="N",
                             help="logs: last N lines (default 100); build/start/stop: tail lines to print (default 20)")
             sp.add_argument("--timeout", type=int, default=3600,
@@ -229,11 +288,55 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "fs":
             sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
             sp.add_argument("paths", nargs="*", metavar="PATH",
-                            help="File Station paths (/SHARE/dir/file); put: LOCAL_FILE DEST_DIR")
+                            help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR")
+            sp.add_argument("--secret", action="store_true",
+                            help="get: write LOCAL with mode 600 (other downloads: 0666 minus the umask); not to stdout")
+            sp.add_argument("--no-follow", action="store_true",
+                            help="get: LOCAL is the file itself; an existing folder or link there is refused, never "
+                                 "written through (what nas mcp uses)")
             sp.add_argument("-o", "--output", metavar="FILE",
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")
             sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
+        if name == "mail":
+            sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
+            sp.add_argument("rest", nargs="*", metavar="ARG",
+                            help="queue: flush|delete ID...; quarantine: KIND [release|delete UID...]; reported: spam|ham")
+            sp.add_argument("--limit", type=int, help="list length (queue 100, log 50, quarantine/reported 50; at most "
+                                                      f"{mail.MAX_ITEMS})")
+            sp.add_argument("--offset", type=int, help="queue, quarantine, reported: skip N entries (default 0)")
+            sp.add_argument("--since", help="log: 30m, 24h, 7d, YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (this computer's time)")
+            sp.add_argument("--domain", metavar="ID|NAME", help="users, aliases: one domain (default: every domain); setup: the primary mail domain")
+            sp.add_argument("--all", action="store_true",
+                            help="queue flush|delete: every queued message instead of IDs; applies only with --yes "
+                                 "on the same command line (NAS_YES, assume_yes and the prompt do not count)")
+            sp.add_argument("--dry-run", action="store_true", help="writes: print the plan; send nothing")
+            sp.add_argument("--timeout", type=int,
+                            help="antispam-update: seconds to wait for the status; send-test: for the mail log entry "
+                                 "(default 60)")
+            c = sp.add_argument_group("setup, domains, DKIM, DNS, test message")
+            c.add_argument("--hostname", metavar="HOST", help="setup: SMTP host name (default mail.DOMAIN); dns: the "
+                                                              "mail host to check (default: MailPlus Server's)")
+            c.add_argument("--volume", metavar="/volumeN", help="setup: volume for the mail data (default: the "
+                                                                "package's volume)")
+            c.add_argument("--ip", metavar="IP", help="setup: the NAS address MailPlus Server uses (default: the only "
+                                                      "one CreateWizard get_node_ip_list reports)")
+            c.add_argument("--resume", action="store_true",
+                           help="setup: send only the steps after Cluster setup (SMTP, IMAP/POP3, primary domain), "
+                                "for a setup that stopped there")
+            c.add_argument("--desc", metavar="TEXT", help="domain add: description")
+            c.add_argument("--generate", action="store_true", help="dkim: generate a new key pair")
+            c.add_argument("--bits", type=int, choices=[1024, 2048, 4096], help="dkim --generate: key length "
+                                                                                 "(default 2048)")
+            c.add_argument("--enable", action="store_true", help="dkim: sign outgoing mail")
+            c.add_argument("--disable", action="store_true", help="dkim: stop signing")
+            c.add_argument("--selector", metavar="S", help="dkim: selector (default: the current one, else mail)")
+            c.add_argument("--public-ip", metavar="IP", help="dns: the public IPv4 address mail comes from")
+            c.add_argument("--dns-server", metavar="IP", help="dns: resolver to ask (default 1.1.1.1)")
+            c.add_argument("--from", dest="sender", metavar="ADDR", help="send-test: sender (default postmaster@ "
+                                                                          "the primary domain)")
+            c.add_argument("--stage-dir", metavar="PATH", help="send-test: File Station folder for the root task's "
+                                                               "result (default: deploy.stage_dir)")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -366,8 +469,11 @@ def build_parser() -> argparse.ArgumentParser:
                                                              "~/.config/synology-nas-cli/config.json)")
         if name == "mcp":
             sp.add_argument("--auto-confirm", action="store_true",
-                            help="incident_fix applies the plan when a call has no confirm argument "
-                                 "(confirm: false stays a dry run; NAS_YES and assume_yes do not apply to MCP)")
+                            help="write tools (incident_fix, mail_queue_flush, mail_queue_delete, "
+                                 "mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) apply when "
+                                 "a call has no confirm argument (confirm: false stays a dry run; mail_queue_flush / "
+                                 "mail_queue_delete with all: true and mail_quarantine_release with kind virus need "
+                                 "confirm: true; NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "
@@ -376,8 +482,11 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("action", choices=["init", "show"])
             sp.add_argument("--force", action="store_true", help="init: overwrite an existing file")
         if name == "api":
-            sp.add_argument("api_name", metavar="NAME", help="e.g. SYNO.Core.System")
-            sp.add_argument("method", metavar="METHOD", help="e.g. info")
+            sp.add_argument("api_name", nargs="?", metavar="NAME", help="e.g. SYNO.Core.System")
+            sp.add_argument("method", nargs="?", metavar="METHOD", help="e.g. info")
+            sp.add_argument("--batch", metavar="FILE.json",
+                            help="a JSON list of {api, method, version, params}: every call in one session, one JSON "
+                                 "line per result; writes need --allow-write as single calls do")
             sp.add_argument("params", nargs="*", metavar="k=v")
             sp.add_argument("--version", type=int, dest="version", help="API version (default: highest that works)")
             sp.add_argument("--allow-write", action="store_true", help="permit non-read methods")
@@ -408,6 +517,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.json = args.json or "--json" in found
     args.no_input = args.no_input or "--no-input" in found
     args.assume_yes = assume_yes(args.global_yes or "--yes" in found)
+    args.yes_flag = bool(args.global_yes or "--yes" in found)  # typed on this command line (not NAS_YES / assume_yes)
     if args.assume_yes:
         args.yes = True
     elif not hasattr(args, "yes"):

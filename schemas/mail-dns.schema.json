@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-dns",
+  "title": "nas --json mail dns DOMAIN --public-ip IP",
+  "type": "object",
+  "required": ["domain", "hostname", "public_ip", "dns_server", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "domain": {"type": "string"},
+    "hostname": {"type": "string", "description": "the mail host (A and MX target)"},
+    "public_ip": {"type": "string"},
+    "dns_server": {"type": "string", "description": "the resolver asked (UDP/TCP 53 from this computer)"},
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "name", "type", "expected", "found", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["A", "MX", "SPF", "DKIM", "DMARC", "PTR"]},
+          "name": {"type": "string"},
+          "type": {"type": "string", "enum": ["A", "MX", "TXT", "PTR"]},
+          "expected": {"type": ["string", "null"], "description": "the value to publish (null: DKIM without a key)"},
+          "found": {"type": "array", "items": {"type": "string"}},
+          "status": {"type": "string", "enum": ["present", "missing", "different", "unchecked", "generic"],
+                     "description": "generic: a PTR that looks like an ISP's default name"},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}

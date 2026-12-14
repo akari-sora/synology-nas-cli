@@ -140,6 +140,11 @@ fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP))
 fs.fs(fss, cli.parse_args(["fs", "mkdir", "/docker/app/data"]))
 check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls"]))[1])
 check("fs-ls", fs.fs(fss, cli.parse_args(["fs", "ls", "/docker/app"]))[1])
+with open(fss.real("/docker/app/.env"), "w") as f:
+    f.write("TOKEN=x\n")
+_dl = tempfile.mkdtemp(dir=_env.TMP)
+check("fs-get", fs.fs(fss, cli.parse_args(["fs", "get", "/docker/app/.env", os.path.join(_dl, "a.env"), "--secret"]))[1])
+check("fs-get", fs.fs(fss, cli.parse_args(["fs", "get", "/docker/app/.env", _dl + "/"]))[1])
 _script = os.path.join(_env.TMP, "schema-root-exec.sh")
 with open(_script, "w") as f:
     f.write("echo hi\nexit 2\n")
@@ -157,4 +162,97 @@ check("docker-project", docker.docker(ds, cli.parse_args(["docker", "project", "
 check("docker-logs", docker.docker(ds, cli.parse_args(["docker", "logs", "gitlab"]))[1])
 ds.streams[("build_stream", GITLAB_ID)] = "x\nExit Code: 0\n"
 check("docker-stream", docker.docker(ds, cli.parse_args(["docker", "project", "build", "gitlab"]))[1])
+_compose = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "compose.yaml")
+with open(_compose, "w") as f:
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n    environment:\n      - TOKEN=x\n")
+check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
+                                                                  _compose, "--dry-run"]))[1])
+check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
+                                                                  _compose, "--summary", "--dry-run"]))[1])
+check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
+                                                                  _compose, "--yes"]))[1])
+check("docker-project-update", docker.docker(ds, cli.parse_args(["docker", "project", "update", "gitlab", "--compose",
+                                                                  _compose]))[1])  # the same: nothing to do
+
+# mail
+from fakenas import MailSession  # noqa: E402
+from nas import mail  # noqa: E402
+from nas.errors import NasError, set_no_input  # noqa: E402
+mail.time.sleep = lambda s: None
+set_no_input(True)
+ms = MailSession()
+
+
+def mj(*argv):
+    return mail.mail(ms, cli.parse_args(["mail", *argv]))[1]
+
+
+check("mail-status", mj())
+ms.fail[("Diagnosis", "mailserver_check")] = 5566
+check("mail-status", mj("status"))
+ms.installed = False
+check("mail-status", mj("status"))
+ms = MailSession()
+check("mail-queue", mj("queue"))
+check("mail-log", mj("log", "--since", "2026-01-01"))
+check("mail-quarantine", mj("quarantine"))
+check("mail-quarantine", mj("reported"))
+check("mail-change", mj("queue", "delete", "4B1F2C0A9"))
+check("mail-change", mj("queue", "flush", "--all", "--yes"))
+check("mail-change", mj("queue", "delete", "--all", "--yes"))
+check("mail-change", mj("queue", "delete", "--all", "--yes"))  # empty queue
+check("mail-change", mj("quarantine", "virus", "release", "41", "--yes"))
+check("mail-change", mj("antispam-update", "--yes"))
+_real_call = ms.call
+ms.call = lambda a, m, params=None, version=None, timeout=None: (_ for _ in ()).throw(NasError("timed out")) if (
+    m == "list" and a.endswith("Queue") and any(x == "flush" for _, x, _, _ in ms.sent)) else _real_call(a, m, params, version, timeout)
+ms.queue = [{"id": "Q1", "sender": "a@example.com"}]
+check("mail-change", mj("queue", "flush", "Q1", "--yes"))  # verify_error
+
+# mail configuration
+from nas import dnsq  # noqa: E402
+ms = MailSession()
+ms.initialized = False
+check("mail-config", mj("setup", "--domain", "example.org"))
+check("mail-config", mj("setup", "--domain", "example.org", "--yes"))
+ms = MailSession()
+ms.domains = []
+check("mail-config", mj("setup", "--domain", "example.org", "--resume", "--dry-run"))
+ms = MailSession()
+check("mail-config", mj("domain", "add", "example.net", "--desc", "x", "--yes"))
+check("mail-config", mj("domain", "primary", "example.net", "--yes"))
+check("mail-config", mj("domain", "primary", "example.net"))  # nothing to do
+check("mail-config", mj("domain", "delete", "example.com", "--dry-run"))
+check("mail-config", mj("hostname", "mx.example.com", "--yes"))
+ms = MailSession()
+check("mail-dkim", mj("dkim", "example.com"))
+check("mail-config", mj("dkim", "example.com", "--generate", "--enable", "--yes"))
+check("mail-dkim", mj("dkim", "example.com"))
+for _what in ("antispam", "antivirus", "postscreen"):
+    check("mail-config", mj(_what, "on", "--yes"))
+    check("mail-config", mj(_what, "off"))  # not confirmed
+check("mail-config", mj("license", "activate", "bob", "--yes"))
+check("mail-config", mj("license", "deactivate", "bob", "alice", "--dry-run"))
+check("mail-verify", mj("verify"))
+check("mail-verify", mj("verify", "dmarc"))
+check("mail-config", mj("verify", "dkim", "on", "--yes"))
+check("mail-config", mj("verify", "spf", "off", "--dry-run"))
+check("mail-config", mj("verify", "dkim", "on"))  # nothing to do
+check("mail-blacklist", mj("blacklist-check"))
+ms.blacklist = [{"blacklist": "bl.example.net", "listed": True}]
+check("mail-blacklist", mj("blacklist-check"))
+check("mail-config", mj("send-test", "bob@example.com", "--stage-dir", "/docker/.stage", "--dry-run"))
+_real_query = dnsq.query
+dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: {("mail.example.com", "A"): ["192.0.2.7"]}.get((n, t), [])
+check("mail-dns", mj("dns", "example.com", "--public-ip", "192.0.2.7"))
+dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: (_ for _ in ()).throw(dnsq.DnsError("timed out"))
+check("mail-dns", mj("dns", "example.com", "--public-ip", "192.0.2.7"))
+dnsq.query = _real_query
+
+# api --batch
+_batch = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "calls.json")
+with open(_batch, "w") as f:
+    json.dump([{"api": "SYNO.Core.System", "method": "info", "version": 1}, {"api": "SYNO.Nope", "method": "get"}], f)
+check("api-batch", commands.raw_api(Minimal(), cli.parse_args(["api", "--batch", _batch]))[1])
+
 print(f"schema checks ok (python {sys.version.split()[0]})")

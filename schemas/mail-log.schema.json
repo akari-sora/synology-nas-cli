@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-log",
+  "title": "nas --json mail log",
+  "type": "object",
+  "required": [
+    "total",
+    "since",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "total": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "since": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "unix time of --since"
+    },
+    "entries": {
+      "type": "array",
+      "description": "newest first",
+      "items": {
+        "type": "object",
+        "required": [
+          "log_id",
+          "timestamp",
+          "time",
+          "sender",
+          "rcpt",
+          "subject",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "log_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "time": {
+            "type": "string",
+            "description": "local time of this computer"
+          },
+          "sender": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "chosen by whoever sends mail to the NAS (data)"
+          },
+          "rcpt": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "ori_rcpt": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "chosen by whoever sends mail to the NAS (data)"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status_detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "chosen by whoever sends mail to the NAS (data)"
+          },
+          "src_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "msgid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "chosen by whoever sends mail to the NAS (data)"
+          },
+          "sec_type": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "sec_event": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "attachment_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

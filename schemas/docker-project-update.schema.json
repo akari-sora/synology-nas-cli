@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:docker-project-update",
+  "title": "nas --json docker project update ID|NAME --compose FILE",
+  "type": "object",
+  "required": ["action", "id", "name", "changed", "applied", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["project_update"]},
+    "id": {"type": "string"},
+    "name": {"type": "string"},
+    "status": {"type": ["string", "null"]},
+    "lines_before": {"type": "integer"},
+    "lines_after": {"type": "integer"},
+    "changed": {"type": "boolean", "description": "false: the file is the same as the project's"},
+    "diff": {"type": "array", "items": {"type": "string"},
+             "description": "unified diff, current -> new (first 200 lines; secret-looking lines replaced by a note unless --show-compose); not with --summary (nas mcp)"},
+    "diff_lines": {"type": "integer", "description": "lines in the whole diff"},
+    "hunks": {"type": "integer", "minimum": 0},
+    "added": {"type": "integer", "minimum": 0, "description": "lines added (without the file headers)"},
+    "removed": {"type": "integer", "minimum": 0},
+    "image_lines": {"type": "array", "items": {"type": "string"},
+                    "description": "the diff's +/- image: lines (secret-looking ones replaced by a note)"},
+    "redacted_lines": {"type": "array", "items": {"type": "integer"}, "description": "diff lines not shown (secret-looking)"},
+    "applied": {"type": "boolean"},
+    "dry_run": {"type": "boolean"},
+    "verify_error": {"type": "string"}
+  }
+}

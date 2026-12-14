@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-status",
+  "title": "nas --json mail status",
+  "type": "object",
+  "required": [
+    "installed",
+    "package",
+    "problems",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "installed": {
+      "type": "boolean",
+      "description": "false: no MailPlus-Server package; only package, problems and errors follow"
+    },
+    "package": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "version",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "initialized": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Util initial_check plusserver_initialized"
+    },
+    "migrating": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "servers": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "server_name",
+          "ip"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "server_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "balancer_enabled": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "cluster_healthy": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "need_upgrade": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "smtp": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enable_smtp": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "smtp_port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enable_smtp_ssl": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "smtp_ssl_port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enable_smtp_tls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "smtp_tls_port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "account_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message_size_limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "MB"
+        },
+        "max_recipients": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enable_smtp_auth": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "imap_pop3": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "enable_imap",
+        "enable_imaps",
+        "enable_pop3",
+        "enable_pop3s"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enable_imap": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "enable_imaps": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "enable_pop3": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "enable_pop3s": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "domains": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_primary",
+          "user_num"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_primary": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "user_num": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "license": {
+      "type": "object",
+      "required": [
+        "limit",
+        "active"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "active": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "queue_total": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "security": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "anti_spam_status",
+        "anti_virus_status",
+        "threat_count",
+        "last_updated_time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "anti_spam_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "anti_virus_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threat_count": {
+          "type": "object",
+          "description": "spam, virus, dnsbl, content, attachment, blacklist, spf, dkim, dmarc, mcp: counts"
+        },
+        "last_updated_time": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "unix time"
+        }
+      }
+    },
+    "diagnosis": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "good, warning, ..."
+          }
+        }
+      }
+    },
+    "problems": {
+      "type": "array",
+      "description": "what needs attention; non-empty: exit 1",
+      "items": {
+        "type": "string"
+      }
+    },
+    "errors": {
+      "type": "object",
+      "description": "read name -> error text for each call that failed (exit 1)"
+    }
+  }
+}

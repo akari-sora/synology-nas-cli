@@ -27,6 +27,7 @@ from .ioc import clean
 CT, RES, IMG, PRJ, LOG = ("SYNO.Docker.Container", "SYNO.Docker.Container.Resource", "SYNO.Docker.Image",
                           "SYNO.Docker.Project", "SYNO.Docker.Container.Log")
 _EXIT = re.compile(r"Exit Code:\s*(-?\d+)\s*$")
+COMPOSE_MAX = 256 * 1024  # project update: a compose file larger than this is not one
 
 
 def _ports(host_config: dict) -> list:
@@ -447,6 +448,76 @@ def project_stream(s, args, method: str):
                    "tail": tail}, (0 if code == 0 else 1)
 
 
+def _is_compose(text: str) -> bool:
+    """A compose file: YAML with a top-level `services:` key, or JSON (also YAML) whose top-level object has
+    "services"."""
+    if re.search(r"(?m)^(services|\"services\"|'services')[ \t]*:", text):
+        return True
+    if text.lstrip().startswith("{"):
+        try:
+            d = json.loads(text)
+        except ValueError:
+            return False
+        return isinstance(d, dict) and "services" in d
+    return False
+
+
+def project_update(s, args):
+    """Replace a project's compose file (SYNO.Docker.Project update {id, content}); `project build` applies it."""
+    from .mail import _apply
+    from .rootexec import redact
+    if not args.compose:
+        raise NasError("usage: nas docker project update ID|NAME --compose FILE")
+    try:
+        with open(os.path.expanduser(args.compose), encoding="utf-8-sig") as f:  # a BOM is fine
+            content = f.read(COMPOSE_MAX + 1)
+    except (OSError, UnicodeDecodeError) as e:
+        raise NasError(f"--compose {args.compose}: " + (e.strerror if isinstance(e, OSError) and e.strerror
+                                                        else "not a UTF-8 text file"))
+    if len(content) > COMPOSE_MAX or not _is_compose(content):
+        raise NasError(f"--compose {args.compose}: not a compose file (a YAML file with a top-level `services:` key, "
+                       f"at most {COMPOSE_MAX // 1024} KB); nothing was sent")
+    p = _find_project(s, args.ref)
+    cur = (need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}).get("content") or ""
+    data = {"action": "project_update", "id": p["id"], "name": p["name"], "status": p["status"],
+            "lines_before": len(cur.splitlines()), "lines_after": len(content.splitlines())}
+    if content == cur:
+        return [f"project {p['name']}: the compose file is the same; nothing to do"], dict(
+            data, changed=False, applied=False, dry_run=bool(args.dry_run)), 0
+    import difflib
+    diff = [l for l in difflib.unified_diff(cur.splitlines(), content.splitlines(), "current", "new", lineterm="")]
+    shown, hidden = redact("\n".join(diff), "--show-compose") if not args.show_compose else ("\n".join(diff), [])
+    shown = shown.split("\n")[:200]
+    body = [l for l in diff if not l.startswith(("---", "+++"))]
+    images = [l for l in diff if re.match(r"^[-+][ \t-]*image[ \t]*:", l)]
+    images = [x for x in redact("\n".join(images), "--show-compose")[0].split("\n") if x] if images else []
+    data.update(changed=True, diff_lines=len(diff), hunks=sum(1 for l in body if l.startswith("@@")),
+                added=sum(1 for l in body if l.startswith("+")), removed=sum(1 for l in body if l.startswith("-")),
+                image_lines=images, redacted_lines=hidden)
+    head = [f"Plan: replace the compose file of project {p['name']} ({p['id']}; {data['lines_before']} -> "
+            f"{data['lines_after']} lines; {PRJ} update v1 {{id, content}})"]
+    tail = [f"The running containers keep the old definition until: nas docker project build {p['name']}"]
+    if args.summary:  # nas mcp: counts and image: lines, never other lines of the local file
+        lines = head + [f"{data['hunks']} hunk(s), +{data['added']} -{data['removed']} lines"] + \
+            [clean(l, 400) for l in images] + tail
+    else:
+        data["diff"] = shown
+        lines = head + [clean(l, 400) for l in shown] + \
+            ([f"(diff lines {', '.join(map(str, hidden))} look like secrets and are not shown; --show-compose shows "
+              "them)"] if hidden else []) + tail
+
+    def send():
+        need(PRJ, s.call(PRJ, "update", version=1, params={"id": p["id"], "content": content}))
+
+    def verify():
+        now = (need(PRJ, s.call(PRJ, "get", version=1, params={"id": p["id"]})) or {}).get("content") or ""
+        return [f"project {p['name']}: compose file " + ("replaced" if now == content else "NOT replaced (DSM "
+                                                                                          "reports other content)")
+                + f". Next: nas docker project build {p['name']}"], now == content
+
+    return _apply(args, f"Replace the compose file of {p['name']}", lines, data, send, verify)
+
+
 def project_delete(s, args):
     p = _find_project(s, args.ref)
     if p["status"] == "RUNNING":
@@ -500,13 +571,20 @@ def docker(s, args):
     if act == "logs":
         return logs(s, args)
     sub, args.ref = args.ref, args.name
-    if sub not in ("get", "create", "build", "start", "stop", "delete") or not args.ref:
+    if sub not in ("get", "create", "update", "build", "start", "stop", "delete") or not args.ref:
         raise NasError("usage: nas docker project {get|build|start|stop|delete} ID|NAME | "
-                       "project create NAME --share-path /docker/NAME --compose FILE [--no-acl]")
+                       "project create NAME --share-path /docker/NAME --compose FILE [--no-acl] | "
+                       "project update ID|NAME --compose FILE")
+    if getattr(args, "dry_run", False) and sub != "update":
+        raise NasError("--dry-run goes with nas docker project update")
+    if getattr(args, "summary", False) and sub != "update":
+        raise NasError("--summary goes with nas docker project update")
     if sub == "get":
         return project_get(s, args.ref, bool(getattr(args, "show_compose", False)))
     if sub == "create":
         return project_create(s, args)
+    if sub == "update":
+        return project_update(s, args)
     if sub == "delete":
         return project_delete(s, args)
     return project_stream(s, args, sub + "_stream")

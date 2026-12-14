@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:mail-verify",
+  "title": "nas --json mail verify [spf|dkim|dmarc] (read)",
+  "type": "object",
+  "required": ["spf", "dkim", "dmarc"],
+  "additionalProperties": false,
+  "properties": {
+    "spf": {"type": "boolean", "description": "SPF check on incoming mail (enable_spf)"},
+    "dkim": {"type": "boolean", "description": "DKIM check on incoming mail (enable_dkim; signing is per domain: nas mail dkim)"},
+    "dmarc": {"type": "boolean", "description": "DMARC check on incoming mail (needs SPF and DKIM on)"},
+    "reject_spf_soft_fail": {"type": ["boolean", "null"]},
+    "dkim_key_min_length": {"type": ["integer", "null"], "description": "bits; shorter keys fail"},
+    "dane": {"type": ["boolean", "null"], "description": "DANE for outgoing mail (enable_dane)"},
+    "dane_level": {"type": ["string", "null"]}
+  }
+}

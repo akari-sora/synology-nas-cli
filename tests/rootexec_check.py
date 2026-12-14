@@ -11,7 +11,7 @@ import _env
 
 from nas import cli, rootexec, selfmon
 from nas.errors import NasError
-from fakenas import FileStationSession
+from fakenas import FileStationSession, ok
 
 selfmon.time.sleep = lambda s: None
 _env.use_config({"deploy": {"stage_dir": "/docker/.nas-cli-deploy"}})
@@ -139,6 +139,54 @@ finally:
     rootexec.os.geteuid = real_euid
 assert (lines, rc, data["backend"]) == (["local"], 7, "local"), (lines, rc, data)
 assert json.loads(json.dumps(data)) == data
+# A cached session whose file predates the account field: the owner comes from DSM (Initdata), as `nas whoami` does,
+# instead of stopping with "the signed-in account is unknown".
+from nas import incident
+s4 = FileStationSession(os.path.join(ROOT, "nas4"), extra=lambda api, method, p: (
+    ok({"Session": {"user": "ops", "is_admin": True}})
+    if (api, method) == ("SYNO.Core.Desktop.Initdata", "get") else None))
+s4.backend.account = None
+assert incident.current_account(s4) == "ops" and s4.backend.account == "ops", s4.backend.account
+assert ("SYNO.Core.Desktop.Initdata", "get", {}) in s4.sent, s4.sent
+s5 = FileStationSession(os.path.join(ROOT, "nas5"), extra=lambda api, method, p: (
+    ok({"Session": {}}) if (api, method) == ("SYNO.Core.Desktop.Initdata", "get") else None))
+s5.backend.account = None
+try:
+    from nas import ioc
+    ioc.run_root_python(s5, "print(1)", {}, "nas-t", "the test", timeout=5)
+    raise AssertionError("an account DSM cannot name must still stop the run")
+except NasError as e:
+    assert "signed-in account is unknown" in str(e), e
+# the account current_account() returns is the result folder's owner, also when the backend keeps no account field
+s6 = FileStationSession(os.path.join(ROOT, "nas6"), shares=("files",), extra=lambda api, method, p: (
+    ok({"Session": {"user": "ops", "is_admin": True}})
+    if (api, method) == ("SYNO.Core.Desktop.Initdata", "get") else None))
+
+
+class _NoAccount:
+    origin = s6.backend.origin
+    account = property(lambda self: None)  # read-only: current_account() cannot store what DSM answered
+
+
+s6.backend = _NoAccount()
+owners, real_program = [], ioc.root_program
+
+
+def _spy(code, token, cfg_s, out, owner):
+    owners.append(owner)
+    raise NasError("stopped after root_program")
+
+
+ioc.root_program = _spy
+try:
+    ioc.run_root_python(s6, "print(1)", {}, "nas-t", "the test", timeout=5)
+    raise AssertionError("root_program was not reached")
+except NasError as e:
+    assert "stopped after root_program" in str(e), e
+finally:
+    ioc.root_program = real_program
+assert owners == ["ops"], owners
+
 a = cli.parse_args(["root-exec", "--script", "-", "--force", "--json"])
 assert a.script == "-" and a.force and a.json and a.timeout == 300
 print(f"root-exec checks ok (python {sys.version.split()[0]})")

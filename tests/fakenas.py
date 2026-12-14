@@ -449,6 +449,12 @@ class DockerSession(FileStationSession):
         if (api, method) == ("SYNO.Docker.Project", "delete"):
             self.projects.pop(p["id"], None)
             return ok(None)
+        if (api, method) == ("SYNO.Docker.Project", "update"):
+            assert set(p) == {"id", "content"}, p
+            if p["id"] not in self.projects:
+                return err(2101)
+            self.projects[p["id"]]["content"] = p["content"]
+            return ok(None)
         if (api, method) == ("SYNO.Docker.Container.Log", "get"):
             assert p["sort_dir"] == "DESC" and p["offset"] == 0
             logs = [{"created": "2026-12-12T03:27:12.%dZ" % i, "stream": "stdout", "text": "line %d\x1b[31m\n" % i}
@@ -463,3 +469,307 @@ class DockerSession(FileStationSession):
         if body is None:
             return 200, {}, '{"error":{"code":2101},"success":false}', {}
         return 200, {}, body, {}
+
+
+class MailSession:
+    """MailPlus Server 4.1 (SYNO.MailPlusServer.*): answers shaped like the ones a DS920+ (DSM 7.4.1, MailPlus Server
+    4.1.2) gave on 2026-12-14, with invented names. Writes change the state; `fail[(api, method)] = code` makes a call
+    fail, `installed = False` unregisters every MailPlus API. `sent` holds (api, method, version, params)."""
+
+    backend_name = "password"
+    MP = "SYNO.MailPlusServer."
+
+    def __init__(self):
+        self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account="ops")
+        self.sent, self.fail, self.installed, self.pkg_status = [], {}, True, "running"
+        self.queue = [{"id": "4B1F2C0A9", "sender": "alice@example.com", "rcpt": "bob@example.net", "size": 2048,
+                       "reason": "connect to mx.example.net[192.0.2.25]:25: Connection timed out"},
+                      {"id": "7D3E5A11C", "sender": "carol@example.com", "rcpt": "dave@example.org", "size": 512,
+                       "reason": "host mx.example.org said: 451 try again later"}]
+        self.log = [{"log_id": i, "msgid": f"<m{i}@mail.example.com>", "hostname": "nas", "sender": "alice@example.com",
+                     "rcpt": ["bob"], "ori_rcpt": ["bob@example.com"], "subject": f"report {i}" + ("\x1b[31m" if i == 3 else ""),
+                     "status": "complete", "status_detail": "", "src_ip": "192.0.2.50", "timestamp": 1797000000 + 60 * i,
+                     "update_timestamp": 1797000000 + 60 * i, "sec_type": [], "sec_event": [], "attachment_count": 0}
+                    for i in range(1, 6)]
+        self.quarantine = {
+            "Security.VirusQuarantine": [{"mail_uid": 41, "time": 1797000100, "sender": "x@example.net",
+                                          "recipient": "alice@example.com", "subject": "invoice", "virus": "EICAR-Test"}],
+            "Security.MCPQuarantine": [], "Security.ModerationQuarantine": []}
+        self.spam_update = "none"
+        self.update_polls = 0
+        self.initialized = self.clustered = self.cluster_healthy = True
+        self.env_check_answer = {}
+        self.domains = [{"domain_id": 1, "name": "example.com", "is_primary": True, "user_num": 2, "desc": "",
+                         "default_alias_pattern": "<a>", "domain_admin": False, "sharing_peer_count": 0}]
+        self.users = {1: [{"id": 1026, "name": "alice", "is_activated": True, "role": "user", "aliases": [{"alias": "info"}],
+                           "result_group_role": "", "is_under_group_control": False},
+                          {"id": 1027, "name": "bob", "is_activated": False, "role": "user", "aliases": []}]}
+        self.license_limit = 5
+        self.general = {"hostname": "mail.example.com", "message_size_limit": 10, "max_recipients": 1000,
+                        "enable_smtp_auth": True, "banner": "", "max_hops": 50, "ignore_lan_auth": False,
+                        "reject_header_from_mismatch": True, "reject_login_name_mismatch": True, "security_auth": True,
+                        "skip_login_mismatch_check": False}
+        self.spam = {"enable": False, "enable_auto_update": True, "enable_auto_learn": False, "enable_greylist": False,
+                     "enable_postscreen": False, "move_spam_into_junk": True, "report_spam_account": "alice",
+                     "primary_domain": "example.com", "required_score": 5, "bitdefender": {},
+                     "bitdefender_spam_types": ["spam"], "rspamd": {"db_version": 1}, "spam_engine": "rspamd",
+                     "status": "none"}
+        self.av = {"enable": False, "anti_virus_engine": "clamav", "status": "stop", "virus_action": "reject",
+                   "virus_auto_update": True, "frequency": 15, "clamav": {"engine_version": ""}}
+        self.dkim = {1: {"dkim_public_key": "", "dkim_selector": "", "dkim_sign_key_length": -1,
+                         "enable_dkim_sign": False}}
+        self.blacklist = None  # None: code 5587 (no cached check)
+        # Security v3 get_authentication as a DS920+ answered it (2026-12-14)
+        self.auth = {"dane_level": "dane", "dkim_key_min_length": 1024, "enable_dane": False, "enable_dkim": False,
+                     "enable_dmarc": False, "enable_spf": True, "reject_spf_soft_fail": False}
+
+    def config(self, name, method, version, p):
+        """Setup, domains, host name, DKIM, filters, licenses, blacklist cache; None when not one of these."""
+        key = (name, method, version)
+        if key == ("CreateWizard", "get_node_ip_list", 1):
+            return ok({"host_ip_list": ["192.0.2.10"]})
+        if key == ("CreateWizard", "env_check", 7):
+            assert p == {"peer_info": [{"server": "192.0.2.10", "account": "", "password": ""}]}, p
+            return ok(self.env_check_answer)
+        if key == ("CreateWizard", "get_node_weight", 1):
+            assert p == {"server": "192.0.2.10", "account": "", "password": ""}, p
+            return ok({"weight": 42})
+        if key == ("Cluster", "setup", 3):
+            assert p["mailer_info"] == [{"ip": "192.0.2.10", "weight": 42}], p
+            self.setup_params = p
+            self.clustered = self.initialized = True
+            return ok(None)
+        if key in (("Service.SMTP", "set", 1), ("IMAP_POP3", "set", 1)):
+            return ok(None)
+        if key == ("SMTP.General", "set", 3):
+            assert set(p) >= {"hostname", "message_size_limit", "max_recipients"}, p
+            self.general["hostname"] = p["hostname"]
+            return ok(None)
+        if key == ("Domain", "create_primary", 1):
+            self.domains = [{"domain_id": 1, "name": p["name"], "is_primary": True, "user_num": 0, "desc": ""}]
+            self.users, self.dkim = {1: []}, {1: dict(self.dkim.get(1, {}))}
+            self.initialized = True
+            return ok(None)
+        if key == ("Domain", "create", 1):
+            assert set(p) == {"name", "desc", "default_alias_pattern", "is_automatically_adding_users"}, p
+            did = max([d["domain_id"] for d in self.domains] + [0]) + 1
+            self.domains.append({"domain_id": did, "name": p["name"], "is_primary": False, "user_num": 0,
+                                 "desc": p["desc"]})
+            self.users[did], self.dkim[did] = [], {"dkim_public_key": "", "dkim_selector": "",
+                                                   "dkim_sign_key_length": -1, "enable_dkim_sign": False}
+            return ok({"domain_id": did})
+        if key == ("Domain", "set_primary", 1):
+            assert set(p) == {"domain_id"} and isinstance(p["domain_id"], int), p
+            for d in self.domains:
+                d["is_primary"] = d["domain_id"] == p["domain_id"]
+            return ok(None)
+        if key == ("Domain", "delete", 1):
+            assert set(p) == {"domain_ids"} and all(isinstance(x, int) for x in p["domain_ids"]), p
+            self.domains = [d for d in self.domains if d["domain_id"] not in p["domain_ids"]]
+            return ok(None)
+        if key == ("Domain", "get_security", 2):
+            return ok(dict(self.dkim[p["domain_id"]]))
+        if key == ("Domain", "generate_dkim_key", 2):
+            assert set(p) == {"domain_id", "dkim_sign_key_length"}, p
+            k = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA" + "x" * (300 if p["dkim_sign_key_length"] > 1024 else 120)
+            self.dkim[p["domain_id"]].update(dkim_public_key=k, dkim_sign_key_length=p["dkim_sign_key_length"])
+            return ok({"dkim_public_key": k})
+        if key == ("Domain", "set_security", 2):
+            assert set(p) == {"domain_id", "enable_dkim_sign", "dkim_selector"}, p
+            self.dkim[p["domain_id"]].update(enable_dkim_sign=p["enable_dkim_sign"], dkim_selector=p["dkim_selector"])
+            return ok(None)
+        if key == ("Security", "set_spam", 4):
+            assert set(p) <= {"spamassassin", "enable_postscreen", "enable_greylist"}, p
+            # the settings dialogs send the whole get_spam object back (engine objects included), as read
+            assert "spamassassin" not in p or set(p["spamassassin"]) == set(self.spam), p
+            if "spamassassin" in p:
+                self.spam.update({k: v for k, v in p["spamassassin"].items() if k != "status"})
+            self.spam.update(enable_postscreen=p["enable_postscreen"], enable_greylist=p["enable_greylist"])
+            self.set_spam_params = p
+            return ok(None)
+        if key == ("Security", "get_authentication", 3):
+            return ok(copy.deepcopy(self.auth))
+        if key == ("Security", "set_authentication", 3):
+            # the UI sends the whole form: every key get_authentication answered
+            assert set(p) == {"authentication"} and set(p["authentication"]) == set(self.auth), p
+            a = p["authentication"]
+            if a["enable_dmarc"] and not (a["enable_spf"] and a["enable_dkim"]):
+                return {"ok": False, "error": {"code": 5566}, "version": 3}
+            self.auth.update(a)
+            return ok(None)
+        if key == ("Security", "get_antivirus", 3):
+            return ok(copy.deepcopy(self.av))
+        if key == ("Security", "set_antivirus", 3):
+            assert set(p) == {"anti_virus"} and set(p["anti_virus"]) == set(self.av), p  # the whole object
+            self.av.update({k: v for k, v in p["anti_virus"].items() if k != "status"})
+            self.av["status"] = "starting" if self.av["enable"] else "stop"
+            return ok(None)
+        if key == ("License", "edit_activate_member", 1):
+            assert set(p) == {"activate_list", "deactivate_list", "unselect_list"}, p
+            for lst, on in ((p["activate_list"], True), (p["deactivate_list"], False)):
+                for e in lst:
+                    assert e["type"] == "user", e
+                    for us in self.users.values():
+                        for u in us:
+                            if u["name"] == e["name"]:
+                                u["is_activated"] = on
+            return ok({"default_active": False, "total": self._active()})
+        if key == ("Diagnosis", "blacklist_check_cache", 1):
+            return err(5587) if self.blacklist is None else ok({"result": copy.deepcopy(self.blacklist)})
+        return None
+
+    def _active(self):
+        return len({u["name"] for us in self.users.values() for u in us if u["is_activated"]})
+
+    def handle(self, api, method, version, p):
+        MP = self.MP
+        if api == "SYNO.Core.Package" and method == "list":
+            pk = [{"id": "Perl", "version": "5.34.1-0301", "additional": {"status": "running"}}]
+            if self.installed:
+                pk.append({"id": "MailPlus-Server", "version": "4.1.2-31787", "additional": {
+                    "status": self.pkg_status, "installed_info": {"path": "/volume1/@appstore/MailPlus-Server"}}})
+            return ok({"packages": pk})
+        if not api.startswith(MP) or not self.installed:
+            return {"ok": False, "noapi": True}
+        name = api[len(MP):]
+        if (name, method) in self.fail:
+            return {"ok": False, "error": {"code": self.fail[(name, method)]}, "version": version}
+        got = self.config(name, method, version, p)
+        if got is not None:
+            return got
+
+        def page(items, key):
+            off, lim = int(p.get("offset", 0)), int(p.get("limit", 50))
+            return ok({key: copy.deepcopy(items[off:off + lim]), "total": len(items)})
+
+        reads = {
+            ("Util", "initial_check", 2): lambda: ok({"plusserver_initialized": self.initialized, "mailserver_initialized": 0,
+                                                    "is_migrating": False, "is_account_type_migrating": False,
+                                                    "is_sha_running": False}),
+            ("ServerList", "list", 1): lambda: ok({"server_list": [{"ip": "192.0.2.10", "server_name": "nas",
+                                                                   "deletable": False}] if self.clustered else [],
+                                                  "balancer_enabled": False, "cluster_syncing": False}),
+            ("Cluster", "check_health", 1): lambda: ok({"cluster_is_health": self.cluster_healthy}),
+            ("Version", "check", 1): lambda: ok({"need_upgrade": False}),
+            ("Service.SMTP", "get", 1): lambda: ok({"enable_smtp": True, "smtp_port": 25, "enable_smtp_ssl": True,
+                                                   "smtp_ssl_port": 465, "enable_smtp_tls": True, "smtp_tls_port": 587,
+                                                   "account_type": "local", "account_domain_name": ""}),
+            ("SMTP.General", "get", 3): lambda: ok(dict(self.general)),
+            ("IMAP_POP3", "get", 1): lambda: ok({"enable_imap": True, "enable_imaps": True, "enable_pop3": False,
+                                                "enable_pop3s": True, "security_imappop3_auth": True}),
+            ("Domain", "list", 1): lambda: page(self.domains, "domains"),
+            ("Domain.User", "list", 1): lambda: page(self.users.get(p.get("domain_id"), []), "users"),
+            ("Alias", "list", 2): lambda: page([{"alias": "sales", "member_count": 2, "description": "team"}]
+                                               if p.get("domain_id") == 1 else [], "alias_list"),
+            ("License", "get_user_limit", 1): lambda: ok({"limit": self.license_limit}),
+            ("License", "get_active_user_num", 1): lambda: ok({"total": self._active()}),
+            ("License", "list_active_member", 1): lambda: ok({"member_list": [{"name": "1026", "type": "alice"}]}),
+            ("Queue", "list", 1): lambda: page(self.queue, "items"),
+            ("Audit.TransactionLog", "list", 1): lambda: page(
+                [x for x in self.log if "time_from" not in p or x["timestamp"] >= int(json.loads(p["time_from"]))],
+                "items"),
+            ("SecurityDashboard", "get_threat_info", 1): lambda: ok({
+                "anti_spam_status": "disabled", "anti_virus_status": "disabled", "last_updated_time": 1797000000,
+                "threat_count": {"spam": 3, "virus": 1, "dnsbl": 0, "content": 0, "attachment": 0, "blacklist": 0,
+                                 "spf": 0, "dkim": 0, "dmarc": 0, "mcp": 0}}),
+            ("Diagnosis", "mailserver_check", 2): lambda: ok({"settings": [
+                {"key": "smtp_auth_enabled", "status": "good"}, {"key": "enable_dkim", "status": "warning"}]}),
+            ("Security", "get_spam", 4): lambda: ok(copy.deepcopy(self.spam)),
+            ("Security", "get_anti_spam_update_status", 1): self._update_status,
+            ("Spam.ReportedSpam", "list", 1): lambda: page([{"mail_uid": 7, "time": 1797000200,
+                                                            "sender": "y@example.net", "recipient": "bob@example.com",
+                                                            "subject": "win"}], "mail_list"),
+            ("Spam.ReportedHam", "list", 1): lambda: page([], "mail_list"),
+        }
+        for qname, items in self.quarantine.items():
+            v = 2 if qname == "Security.VirusQuarantine" else 1
+            reads[(qname, "list", v)] = lambda items=items: page(items, "mail_list")
+        if (name, method, version) in reads:
+            return reads[(name, method, version)]()
+        if (name, method, version) in (("Queue", "flush", 1), ("Queue", "delete", 1)):
+            assert set(p) == {"queue_list"} and all(isinstance(x, str) for x in p["queue_list"]), p
+            if method == "delete":
+                self.queue = [q for q in self.queue if q["id"] not in p["queue_list"]]
+            return ok(None)
+        if (name, method, version) in (("Queue", "flush_all", 1), ("Queue", "delete_all", 1)):
+            assert p == {}, p
+            if method == "delete_all":
+                self.queue = []
+            return ok(None)
+        if name in self.quarantine and method in ("release", "delete") and version == (
+                2 if name == "Security.VirusQuarantine" else 1):
+            assert set(p) == {"mail_uid_list"} and all(isinstance(x, int) for x in p["mail_uid_list"]), p
+            self.quarantine[name] = [m for m in self.quarantine[name] if m["mail_uid"] not in p["mail_uid_list"]]
+            return ok(None)
+        if (name, method, version) == ("Security", "update_anti_spam", 1):
+            self.spam_update, self.update_polls = "updating", 0
+            return ok(None)
+        if (name, method) in {(n, m) for n, m, _ in reads}:
+            return {"ok": False, "error": {"code": 104}, "version": version}
+        return {"ok": False, "error": {"code": 103}, "version": version}
+
+    def _update_status(self):
+        if self.spam_update == "updating":
+            self.update_polls += 1
+            if self.update_polls >= 2:
+                self.spam_update = "success"
+        return ok({"status": self.spam_update})
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        p = params or {}
+        self.sent.append((api, method, version, copy.deepcopy(p)))
+        return self.handle(api, method, version, p)
+
+    def call_many(self, calls):
+        return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
+
+
+# Package Center entries as SYNO.Core.Package.Server list v2 gave them on a DS920+ (DSM 7.4.1) on 2026-12-14
+# (fields cut down); Needy and Ghost are made up.
+STORE = [
+    {"id": "MailPlus-Server", "version": "4.1.2-31787", "deppkgs": {"Perl": {">=": "5.34.1-0300"}},
+     "conflictpkgs": {"HighAvailability": {"<": "2.0.2-0125"}, "Zarafa": ""}},
+    {"id": "Perl", "version": "5.34.1-0301", "deppkgs": None, "conflictpkgs": None},
+    {"id": "Needy", "version": "1.0.0-0001", "deppkgs": {"Ghost": ""}, "conflictpkgs": None},
+]
+
+
+class PackageCenterSession:
+    """Package Center: installed packages (id -> version), the store list, install tasks. As on DSM, the install task
+    of a package whose dependency is not installed finishes without an error and without the package."""
+
+    backend_name = "password"
+
+    def __init__(self, installed=None, store=None, store_ok=True):
+        self.installed, self.store_ok = dict(installed or {}), store_ok
+        self.store = {p["id"]: p for p in (STORE if store is None else store)}
+        self.sent, self.tasks = [], {}
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        p = params or {}
+        self.sent.append((api, method, p))
+        if (api, method) == ("SYNO.Core.Package", "list"):
+            return ok({"packages": [{"id": k, "version": v, "additional": {
+                "status": "running", "startable": True, "installed_info": {"path": "/volume1/@appstore/" + k}}}
+                for k, v in sorted(self.installed.items())]})
+        if (api, method) == ("SYNO.Core.Package.Setting.Volume", "get"):
+            return ok({"default_vol": "/volume1"})
+        if (api, method) == ("SYNO.Core.Package.Server", "list"):
+            assert version == 2, version
+            if not self.store_ok:
+                return err(102)
+            return ok({"packages": copy.deepcopy(list(self.store.values())), "beta_packages": [], "banners": [],
+                       "categories": []})
+        if (api, method) == ("SYNO.Core.Package.Installation", "install"):
+            entry = self.store.get(p["name"]) or {}
+            self.tasks[p["name"]] = all(d in self.installed for d in entry.get("deppkgs") or {})
+            return ok({"taskid": "@SYNOPKG_DOWNLOAD_" + p["name"]})
+        if (api, method) == ("SYNO.Core.Package.Installation", "status"):
+            pid = p["task_id"][len("@SYNOPKG_DOWNLOAD_"):]
+            if self.tasks.pop(pid, False):
+                self.installed[pid] = (self.store.get(pid) or {}).get("version", "1.0-0001")
+            return ok({"finished": True})
+        return err(102)
+
+    def call_many(self, calls):
+        return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]

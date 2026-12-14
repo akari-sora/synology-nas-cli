@@ -239,7 +239,8 @@ def run_as_root(s, body: bytes, timeout: int, task: str = TASK, tolerate_errors:
         staged, cfg["script_path"] = _stage_file(s, f"{task}-{secrets.token_hex(6)}.sh", body)
         cfg["script_sha256"] = hashlib.sha256(body).hexdigest()
         cfg["script_size"] = len(body)
-        cfg["owner"] = getattr(s.backend, "account", None)
+        from .incident import current_account
+        cfg["owner"] = current_account(s)
     try:
         d = run_root_python(s, ROOT_EXEC, cfg, f"{task}-{secrets.token_hex(4)}", "root script",
                             timeout=wait or timeout + 120, tolerate_errors=tolerate_errors)
