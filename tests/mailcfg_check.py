@@ -111,6 +111,47 @@ s.fail[("CreateWizard", "env_check")] = 5566
 msg = str(raises(NasError, run, s, "setup", "--domain", "example.org", "--yes", want="CreateWizard env_check failed"))
 assert "(nothing else was sent; not sent: CreateWizard get_node_weight, Cluster setup, " in msg, msg
 assert "Only checks were sent" in msg, msg
+# a request that gets no answer (timeout, dropped connection) may have been applied: the message says so, keeps the
+# sent / not-sent list and the way on, and the error keeps its class (its exit code)
+from nas.errors import Unreachable  # noqa: E402
+for step, want in (("setup", "if Cluster setup went through, nas mail setup --domain example.org --hostname "
+                             "mail.example.org --resume --yes sends the rest"),
+                   ("IMAP_POP3", "send the remaining steps with: nas mail setup --domain example.org")):
+    s = MailSession()
+    s.initialized = s.clustered = False
+    s.domains = []
+    real = s.call
+    s.call = (lambda real: lambda a, m, params=None, version=None, timeout=None: (_ for _ in ()).throw(
+        Unreachable("timed out")) if step in (a + " " + m) else real(a, m, params, version, timeout))(real)
+    e = raises(Unreachable, run, s, "setup", "--domain", "example.org", "--yes", want="no answer (timed out)")
+    assert "it may have been applied on the NAS (sent before it: CreateWizard env_check, CreateWizard " \
+           "get_node_weight" in str(e) and want in str(e) and "not sent:" in str(e), str(e)
+    assert type(e) is Unreachable and e.exit_code == 6
+    if step == "setup":
+        assert "if not: MailPlus Server's wizard undoes a failed setup with Cluster cleanup" in str(e), str(e)
+# --resume needs a healthy, initialized cluster, checked again after the confirmation
+s = MailSession()
+s.domains = []
+s.cluster_healthy = False
+raises(NasError, run, s, "setup", "--domain", "example.org", "--resume", want="cluster_is_health true")
+s.cluster_healthy, s.initialized = True, False
+raises(NasError, run, s, "setup", "--domain", "example.org", "--resume", want="plusserver_initialized true")
+s.initialized = True
+lines, data, rc = run(s, "setup", "--domain", "example.org", "--resume", "--dry-run")
+assert any("default SMTP and IMAP/POP3 settings again" in l for l in lines), lines
+real = s.call
+
+
+def unhealthy_after_plan(a, m, params=None, version=None, timeout=None):
+    r = real(a, m, params, version, timeout)
+    if m == "check_health":
+        s.cluster_healthy = False  # changes while the plan waits for a yes
+    return r
+
+
+s.call = unhealthy_after_plan
+raises(NasError, run, s, "setup", "--domain", "example.org", "--resume", "--yes", want="cluster_is_health true")
+assert writes(s) == [], writes(s)
 s = MailSession()
 s.initialized = s.clustered = False
 s.env_check_answer = {"has_fail": True}
@@ -215,6 +256,10 @@ s = MailSession()
 del s.spam["spam_engine"]  # an answer that is not the object this tool knows is not sent back
 raises(NasError, run, s, "antispam", "on", "--yes", want="answered without spam_engine")
 assert writes(s) == []
+lines, data, rc = run(s, "postscreen", "on", "--yes")  # postscreen needs only the two keys it sends
+assert rc == 0 and s.set_spam_params == {"enable_postscreen": True, "enable_greylist": False}, s.set_spam_params
+del s.spam["enable_greylist"]
+raises(NasError, run, s, "postscreen", "off", "--yes", want="answered without enable_greylist")
 s = MailSession()
 del s.general["max_recipients"]
 raises(NasError, run, s, "hostname", "mx.example.com", "--yes", want="answered without max_recipients")
@@ -420,6 +465,20 @@ for m in (msg([], flags=0x0100), msg([], qtype=16), msg([], qname=b"\x05other\x0
     except dnsq.DnsError as e:  # a query, another question or another id: not this answer
         assert isinstance(e, dnsq._Mismatch), e
 assert dnsq.parse(msg([(1, bytes([192, 0, 2, 9]), None)]), 7, 1, "EXAMPLE.com.") == (["192.0.2.9"], False)
+# REFUSED / SERVFAIL without the question section: reported as that rcode (same id and QR), not waited out
+for rcode in (1, 2, 5):
+    try:
+        dnsq.parse(struct.pack(">HHHHHH", 7, 0x8180 | rcode, 0, 0, 0, 0), 7, 1, "example.com")
+        raise AssertionError(rcode)
+    except dnsq.DnsError as e:
+        assert not isinstance(e, dnsq._Mismatch) and f"rcode {rcode}" in str(e), e
+assert dnsq.parse(struct.pack(">HHHHHH", 7, 0x8183, 0, 0, 0, 0), 7, 1, "example.com") == ([], False)
+for m in (struct.pack(">HHHHHH", 8, 0x8185, 0, 0, 0, 0), struct.pack(">HHHHHH", 7, 0x0105, 0, 0, 0, 0)):
+    try:
+        dnsq.parse(m, 7, 1, "example.com")
+        raise AssertionError(m)
+    except dnsq._Mismatch:
+        pass
 try:
     dnsq.query("example.com", "A", "127.0.0.1", 0.3, port + 1 if port < 65535 else port - 1)
     raise AssertionError("no error without a resolver")

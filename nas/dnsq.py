@@ -81,6 +81,11 @@ def _parse(msg: bytes, tid: int, qtype: int, qname: str | None) -> tuple:
     if not flags & 0x8000:
         raise _Mismatch("not an answer (QR not set)")
     off = 12
+    rcode = flags & 0xF
+    if qd == 0 and rcode:  # REFUSED, FORMERR, SERVFAIL ... may come without the question: still this query's answer
+        if rcode == 3:
+            return [], False
+        raise DnsError(f"resolver answered rcode {rcode}")
     if qd != 1:
         raise _Mismatch("answer without the question")
     name, off = _name(msg, off)
@@ -90,7 +95,6 @@ def _parse(msg: bytes, tid: int, qtype: int, qname: str | None) -> tuple:
     off += 4
     if (rtype_q, rclass_q) != (qtype, 1) or (qname is not None and name.lower() != qname.rstrip(".").lower()):
         raise _Mismatch("answer for another question")
-    rcode = flags & 0xF
     if rcode == 3:  # NXDOMAIN
         return [], False
     if rcode:

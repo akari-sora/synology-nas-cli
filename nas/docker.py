@@ -448,6 +448,20 @@ def project_stream(s, args, method: str):
                    "tail": tail}, (0 if code == 0 else 1)
 
 
+def _is_compose(text: str) -> bool:
+    """A compose file: YAML with a top-level `services:` key, or JSON (also YAML) whose top-level object has
+    "services"."""
+    if re.search(r"(?m)^(services|\"services\"|'services')[ \t]*:", text):
+        return True
+    if text.lstrip().startswith("{"):
+        try:
+            d = json.loads(text)
+        except ValueError:
+            return False
+        return isinstance(d, dict) and "services" in d
+    return False
+
+
 def project_update(s, args):
     """Replace a project's compose file (SYNO.Docker.Project update {id, content}); `project build` applies it."""
     from .mail import _apply
@@ -455,12 +469,12 @@ def project_update(s, args):
     if not args.compose:
         raise NasError("usage: nas docker project update ID|NAME --compose FILE")
     try:
-        with open(os.path.expanduser(args.compose), encoding="utf-8") as f:
+        with open(os.path.expanduser(args.compose), encoding="utf-8-sig") as f:  # a BOM is fine
             content = f.read(COMPOSE_MAX + 1)
     except (OSError, UnicodeDecodeError) as e:
         raise NasError(f"--compose {args.compose}: " + (e.strerror if isinstance(e, OSError) and e.strerror
                                                         else "not a UTF-8 text file"))
-    if len(content) > COMPOSE_MAX or not re.search(r"(?m)^services:[ \t]*(#.*)?$", content):
+    if len(content) > COMPOSE_MAX or not _is_compose(content):
         raise NasError(f"--compose {args.compose}: not a compose file (a YAML file with a top-level `services:` key, "
                        f"at most {COMPOSE_MAX // 1024} KB); nothing was sent")
     p = _find_project(s, args.ref)

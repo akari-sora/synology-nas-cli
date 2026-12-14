@@ -110,6 +110,18 @@ finally:
     os.umask(old_umask)
 assert plain["bytes"] == 12 and plain["mode"] == "644", plain
 assert stat.S_IMODE(os.stat(os.path.join(ROOT, "plain.txt")).st_mode) == 0o644
+# --no-follow (what nas mcp uses): LOCAL is the file itself; a folder or link there is refused, never written through
+outside = os.path.join(ROOT, "outside")
+os.mkdir(outside)
+os.symlink(outside, os.path.join(ROOT, "link-to-dir"))
+for target in (os.path.join(ROOT, "link-to-dir"), outside):
+    raises(NasError, fs.fs, s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt", target,
+                                               "--no-follow"]), want="is not a regular file")
+assert os.listdir(outside) == []
+got = fs.fs(s, cli.parse_args(["--force", "fs", "get", "/docker/nascli-test/hello.txt",
+                               os.path.join(ROOT, "plain.txt"), "--no-follow", "--secret"]))[1]
+assert got["mode"] == "600" and open(os.path.join(ROOT, "plain.txt"), "rb").read() == b"hello\x00world\n"
+raises(NasError, run, "ls", "/docker", "--no-follow", want="--no-follow goes with nas fs get")
 # an empty LOCAL / -o is refused (it would mean standard output)
 for argv in (("get", "/docker/nascli-test/hello.txt", ""), ("get", "/docker/nascli-test/hello.txt", "-o", "")):
     raises(NasError, run, *argv, want="LOCAL / -o is empty")

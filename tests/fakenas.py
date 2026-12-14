@@ -497,7 +497,7 @@ class MailSession:
             "Security.MCPQuarantine": [], "Security.ModerationQuarantine": []}
         self.spam_update = "none"
         self.update_polls = 0
-        self.initialized = self.clustered = True
+        self.initialized = self.clustered = self.cluster_healthy = True
         self.env_check_answer = {}
         self.domains = [{"domain_id": 1, "name": "example.com", "is_primary": True, "user_num": 2, "desc": "",
                          "default_alias_pattern": "<a>", "domain_admin": False, "sharing_peer_count": 0}]
@@ -534,7 +534,7 @@ class MailSession:
         if key == ("Cluster", "setup", 3):
             assert p["mailer_info"] == [{"ip": "192.0.2.10", "weight": 42}], p
             self.setup_params = p
-            self.clustered = True
+            self.clustered = self.initialized = True
             return ok(None)
         if key in (("Service.SMTP", "set", 1), ("IMAP_POP3", "set", 1)):
             return ok(None)
@@ -636,7 +636,7 @@ class MailSession:
             ("ServerList", "list", 1): lambda: ok({"server_list": [{"ip": "192.0.2.10", "server_name": "nas",
                                                                    "deletable": False}] if self.clustered else [],
                                                   "balancer_enabled": False, "cluster_syncing": False}),
-            ("Cluster", "check_health", 1): lambda: ok({"cluster_is_health": True}),
+            ("Cluster", "check_health", 1): lambda: ok({"cluster_is_health": self.cluster_healthy}),
             ("Version", "check", 1): lambda: ok({"need_upgrade": False}),
             ("Service.SMTP", "get", 1): lambda: ok({"enable_smtp": True, "smtp_port": 25, "enable_smtp_ssl": True,
                                                    "smtp_ssl_port": 465, "enable_smtp_tls": True, "smtp_tls_port": 587,

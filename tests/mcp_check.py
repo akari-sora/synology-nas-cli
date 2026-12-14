@@ -444,21 +444,21 @@ for local in (key, "/etc/hosts" if os.path.exists("/etc/hosts") else key):
     assert "secret-body" not in r["content"][0]["text"] and "localhost" not in r["content"][0]["text"], r
 body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc, "confirm": True}))
 assert body["applied"] and ds.projects[GITLAB_ID]["content"] == open(newc).read(), body
-# fs_get: only into mcp.download_dir (made with mode 700), a plain file name, never into the result; an existing
-# file only with force and confirm: true
+# fs_get: only into mcp.download_dir (made, or kept, at mode 700), a plain file name, mode 600, never into the result;
+# an existing regular file only with force and confirm: true; never through a folder or a link
 fss = FileStationSession(tempfile.mkdtemp(dir=_env.TMP), shares=("docker",))
 os.makedirs(fss.real("/docker/app"))
 with open(fss.real("/docker/app/.env"), "w") as f:
     f.write("TOKEN=not-in-the-result\n")
 from nas import config as _c2  # noqa: E402
 dl = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "downloads")
-_c2.get()["mcp"]["download_dir"] = dl
+_c2.get()["mcp"]["download_dir"] = dl + "//"  # normalized
 fsrv = mcp.Server(lambda: fss)
-r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env", "secret": True})
+r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env"})
 dest = os.path.join(dl, "app.env")
 assert not r["isError"] and "not-in-the-result" not in r["content"][0]["text"] and J(r)["output"] == dest, r
 assert open(dest).read() == "TOKEN=not-in-the-result\n" and oct(os.stat(dest).st_mode & 0o777) == "0o600"
-assert oct(os.stat(dl).st_mode & 0o777) == "0o700", "the download folder is made with mode 700"
+assert J(r)["mode"] == "600" and oct(os.stat(dl).st_mode & 0o777) == "0o700", "made with mode 700, files 600"
 for a in ({}, {"force": True}, {"force": True, "confirm": False}, {"confirm": True}):
     r = fsrv.call_tool("fs_get", dict({"path": "/docker/app/.env", "local": "app.env"}, **a))
     assert r["isError"] and "force: true with confirm: true" in r["content"][0]["text"], (a, r)
@@ -466,15 +466,57 @@ os.chmod(dest, 0o644)
 r = mcp.Server(lambda: fss, auto_confirm=True).call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env",
                                                                        "force": True})
 assert r["isError"], "--auto-confirm does not replace a file: confirm: true in the call"
+os.chmod(dl, 0o755)  # an existing download folder of this user is set back to 700
 r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "app.env", "force": True, "confirm": True})
-assert not r["isError"] and J(r)["mode"] != "600", r  # replaced, without secret: the usual mode
+assert not r["isError"] and J(r)["mode"] == "600" and oct(os.stat(dest).st_mode & 0o777) == "0o600", r
+assert oct(os.stat(dl).st_mode & 0o777) == "0o700"
 assert J(fsrv.call_tool("fs_get", {"path": "/docker/app/.env"}))["output"] == os.path.join(dl, ".env")
 for bad in ("../escape", "sub/file", "..", "/etc/passwd", "a\\b"):
     r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": bad})
     assert r["isError"] and "a file name in the download folder" in r["content"][0]["text"], (bad, r)
 assert not os.path.exists(os.path.join(os.path.dirname(dl), "escape"))
+# a link or folder at the name is never written through, also with force and confirm: true
+outside = tempfile.mkdtemp(dir=_env.TMP)
+os.symlink(outside, os.path.join(dl, "evil"))
+os.symlink(os.path.join(outside, "f"), os.path.join(dl, "evil-file"))
+os.mkdir(os.path.join(dl, "sub"))
+for name in ("evil", "evil-file", "sub"):
+    r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": name, "force": True, "confirm": True})
+    assert r["isError"] and "is not a regular file" in r["content"][0]["text"], (name, r)
+assert os.listdir(outside) == [] and os.listdir(os.path.join(dl, "sub")) == []
+# the download folder itself: a link, a file or a dangling link is refused as an error, not a crash
+base = tempfile.mkdtemp(dir=_env.TMP)
+for kind in ("link", "file", "dangling"):
+    p_ = os.path.join(base, kind)
+    if kind == "link":
+        os.symlink(outside, p_)
+    elif kind == "file":
+        open(p_, "w").close()
+    else:
+        os.symlink(os.path.join(base, "nowhere"), p_)
+    _c2.get()["mcp"]["download_dir"] = p_
+    r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env", "local": "x"})
+    assert r["isError"] and "mcp.download_dir" in r["content"][0]["text"], (kind, r)
+assert os.listdir(outside) == []
+for bad_dir in ("", "relative/dir"):
+    _c2.get()["mcp"]["download_dir"] = bad_dir
+    r = fsrv.call_tool("fs_get", {"path": "/docker/app/.env"})
+    assert r["isError"] and "must be an absolute path" in r["content"][0]["text"], r
+_c2.get()["mcp"]["download_dir"] = dl
 assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.env", "local": ""}})["error"][
     "code"] == -32602, "an empty local is refused (it would mean standard output)"
+assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.env", "secret": True}})["error"][
+    "code"] == -32602, "every MCP download is mode 600: no secret argument"
+# mail_setup resume: true is --resume, with the same strict confirm
+assert mcp.TOOLS["mail_setup"][3]({"domain": "example.org", "resume": True, "_auto": True}) == [
+    "mail", "setup", "--domain", "example.org", "--resume", "--dry-run"]
+assert mcp.TOOLS["mail_setup"][3]({"domain": "example.org", "resume": True, "confirm": True})[-2:] == ["--resume", "--yes"]
+ms = MailSession()
+ms.domains = []
+body = J(mcp.Server(lambda: ms, auto_confirm=True).call_tool("mail_setup", {"domain": "example.org", "resume": True}))
+assert body["resume"] and body["dry_run"] and not body["applied"], body
+body = J(mcp.Server(lambda: ms).call_tool("mail_setup", {"domain": "example.org", "resume": True, "confirm": True}))
+assert body["applied"] and body["primary_domain"] == "example.org", body
 
 # --auto-confirm: incident_fix applies without confirm; confirm: false stays a dry run (also with NAS_YES=1)
 auto = mcp.Server(factory, auto_confirm=True)

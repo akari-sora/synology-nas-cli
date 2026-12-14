@@ -288,6 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR")
             sp.add_argument("--secret", action="store_true",
                             help="get: write LOCAL with mode 600 (other downloads: 0666 minus the umask); not to stdout")
+            sp.add_argument("--no-follow", action="store_true",
+                            help="get: LOCAL is the file itself; an existing folder or link there is refused, never "
+                                 "written through (what nas mcp uses)")
             sp.add_argument("-o", "--output", metavar="FILE",
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")

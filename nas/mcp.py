@@ -274,14 +274,17 @@ TOOLS = {
                              WRITE, lambda a: ["mail", "antispam-update"] + _opt(a, "timeout") + _apply(a)),
     "mail_setup": ("First MailPlus Server setup on this NAS (single server): the wizard's calls (CreateWizard "
                    "env_check / get_node_weight, Cluster setup, SMTP, IMAP/POP3 and the primary domain). Returns the "
-                   "plan; the call itself needs confirm: true. For a NAS where MailPlus Server is not set up yet.",
+                   "plan; the call itself needs confirm: true. For a NAS where MailPlus Server is not set up yet. "
+                   "resume: true sends only the steps after Cluster setup, for a setup that stopped there (the "
+                   "error of that setup says so).",
                    _obj({"domain": {"type": "string", "description": "primary mail domain, e.g. example.com"},
                          "hostname": {"type": "string", "description": "SMTP host name (default mail.DOMAIN)"},
                          "volume": {"type": "string", "description": "/volumeN for the mail data"},
                          "ip": {"type": "string", "description": "the NAS address to use"},
+                         "resume": {"type": "boolean", "description": "only the steps after Cluster setup"},
                          "confirm": _CONFIRM}, ["domain"]), WRITE,
                    lambda a: ["mail", "setup", "--domain", a["domain"]] + _opt(a, "hostname") + _opt(a, "volume")
-                   + _opt(a, "ip") + _strict(a)),
+                   + _opt(a, "ip") + _flag(a, "resume") + _strict(a)),
     "mail_domain_add": ("Add a mail domain. Returns the plan; confirm: true adds it and returns its domain_id.",
                         _obj({"name": {"type": "string"}, "desc": {"type": "string"}, "confirm": _CONFIRM}, ["name"]),
                         WRITE, lambda a: ["mail", "domain", "add", a["name"]] + _opt(a, "desc") + _apply(a)),
@@ -357,15 +360,16 @@ TOOLS = {
                               lambda a: ["docker", "project", "update", a["project"], "--compose", a["compose"],
                                          "--summary"] + _apply(a)),
     "fs_get": ("Download one File Station file into the download folder on this computer (config mcp.download_dir, "
-               "default ~/Downloads/nas-cli, created with mode 700); the content stays out of the result. local: a "
-               "file name in that folder (default: the NAS file's name). secret: mode 600. A file that exists is "
-               "replaced only with force: true and confirm: true in the call. Returns path, output, bytes, mode.",
+               "default ~/Downloads/nas-cli, kept at mode 700); the file gets mode 600 and its content stays out of "
+               "the result. local: a file name in that folder (default: the NAS file's name). A regular file that "
+               "exists is replaced only with force: true and confirm: true in the call; the name has to be a regular "
+               "file or free (not a folder or link). Returns path, output, bytes, mode.",
                _obj({"path": {"type": "string", "description": "File Station path, e.g. /docker/app/.env"},
                      "local": {"type": "string", "minLength": 1,
                                "description": "file name in the download folder (no '/' or '..')"},
-                     "secret": {"type": "boolean"}, "force": {"type": "boolean", "description": "replace a file"},
+                     "force": {"type": "boolean", "description": "replace a file"},
                      "confirm": _CONFIRM}, ["path"]), WRITE,
-               lambda a: ["fs", "get", a["path"], a["_local"]] + _flag(a, "secret")
+               lambda a: ["fs", "get", a["path"], a["_local"], "--secret", "--no-follow"]
                + (["--force"] if a.get("force") and a.get("confirm") is True else [])),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
@@ -457,22 +461,37 @@ def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:
 
 
 def download_target(a: dict) -> str:
-    """fs_get: the local file, always a plain name inside mcp.download_dir (made with mode 700 when missing); an
-    existing file only with force and confirm: true."""
-    d = os.path.expanduser(config.get()["mcp"]["download_dir"] or "")
-    if not os.path.isabs(d):
-        raise NasError(f"mcp.download_dir {d!r} must be an absolute path (or start with ~)")
-    name = a.get("local") or a["path"].rstrip("/").rsplit("/", 1)[-1]
+    """fs_get: the local file, always a plain name inside mcp.download_dir (made, or kept, at mode 700 when this
+    user owns it); an existing regular file only with force and confirm: true; never a folder or a link."""
+    import stat
+    raw = str(config.get()["mcp"]["download_dir"] or "").strip()
+    d = os.path.expanduser(raw)
+    if not raw or not os.path.isabs(d):
+        raise NasError(f"mcp.download_dir {raw!r} must be an absolute path (or start with ~)")
+    d = os.path.normpath(d)
+    name = (a.get("local") or a["path"].rstrip("/").rsplit("/", 1)[-1]).strip()
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
         raise NasError(f"local {name!r}: a file name in the download folder {d} (no '/' or '..')")
-    if not os.path.isdir(d):
-        os.makedirs(d, mode=0o700)
-        os.chmod(d, 0o700)
-    if os.path.islink(d):
-        raise NasError(f"mcp.download_dir {d} is a symbolic link; point the setting at the folder itself")
-    target = os.path.join(d, name)
-    if os.path.lexists(target) and not (a.get("force") and a.get("confirm") is True):
-        raise NasError(f"{target} exists: force: true with confirm: true in the call replaces it")
+    try:
+        if os.path.islink(d):
+            raise NasError(f"mcp.download_dir {d} is a symbolic link; point the setting at the folder itself")
+        if not os.path.lexists(d):
+            os.makedirs(d, mode=0o700)
+            os.chmod(d, 0o700)
+        st = os.lstat(d)
+        if not stat.S_ISDIR(st.st_mode):
+            raise NasError(f"mcp.download_dir {d} is not a folder")
+        if hasattr(os, "getuid") and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) != 0o700:
+            os.chmod(d, 0o700)
+        target = os.path.join(d, name)
+        if os.path.lexists(target):
+            if not stat.S_ISREG(os.lstat(target).st_mode):
+                raise NasError(f"{target} exists and is not a regular file (a folder or a link): not written; "
+                               "pick another local name")
+            if not (a.get("force") and a.get("confirm") is True):
+                raise NasError(f"{target} exists: force: true with confirm: true in the call replaces it")
+    except OSError as e:
+        raise NasError(f"mcp.download_dir {d}: {e.strerror or e}")
     return target
 
 

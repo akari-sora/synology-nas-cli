@@ -104,10 +104,13 @@ def _fetch(s, path: str, dest: str) -> int:
     return NasFiles(s).fetch(path, None, dest)
 
 
-def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bool = False) -> tuple:
+def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bool = False,
+        no_follow: bool = False) -> tuple:
     """Download one file. The local file gets the usual mode for a new file (0666 minus the umask); secret: mode 600
     and stdout is refused. Without force an existing LOCAL is never replaced, also when it appears during the
-    download (the file is linked into place, which fails when the name exists)."""
+    download (the file is linked into place, which fails when the name exists). no_follow: LOCAL is the file
+    itself; an existing folder or symbolic link there is refused instead of written into or through."""
+    import stat
     if output is not None and not output.strip():
         raise NasError("LOCAL / -o is empty: give a local file or folder (leave both out for standard output)")
     if secret and not output:
@@ -121,7 +124,9 @@ def get(s, path: str, output: str | None, force: bool, as_json: bool, secret: bo
     try:
         if output:
             out = os.path.abspath(os.path.expanduser(output))
-            if os.path.isdir(out):
+            if no_follow and os.path.lexists(out) and not stat.S_ISREG(os.lstat(out).st_mode):
+                raise NasError(f"{out} exists and is not a regular file (a folder or a link); nothing was written")
+            if not no_follow and os.path.isdir(out):
                 name = posixpath.basename(path)  # the requested path, not the name the NAS reports
                 if name in ("", ".", "..") or "/" in name:
                     raise NasError(f"{path}: no file name to save under in {out}; give -o a file path")
@@ -230,8 +235,9 @@ def rm(s, path: str, yes: bool, timeout: float) -> tuple:
 
 def fs(s, args):
     act, paths = args.action, list(args.paths or [])
-    if getattr(args, "secret", False) and act != "get":
-        raise NasError("--secret goes with nas fs get")
+    for flag in ("secret", "no_follow"):
+        if getattr(args, flag, False) and act != "get":
+            raise NasError(f"--{flag.replace('_', '-')} goes with nas fs get")
     want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 2), "rm": (1, 1), "put": (2, 2)}[act]
     if not want[0] <= len(paths) <= want[1]:
         usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH",
@@ -246,7 +252,7 @@ def fs(s, args):
         if len(paths) == 2 and args.output:
             raise NasError("give the local file once: LOCAL or -o FILE")
         return get(s, fs_path(paths[0]), paths[1] if len(paths) == 2 else args.output, args.force, args.json,
-                   bool(getattr(args, "secret", False)))
+                   bool(getattr(args, "secret", False)), bool(getattr(args, "no_follow", False)))
     if act == "put":
         return put(s, paths[0], fs_path(paths[1]), args.force)
     return rm(s, fs_path(paths[0]), args.yes, args.timeout)

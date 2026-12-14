@@ -199,6 +199,17 @@ for body in ("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAsecretbody\n-----END OPEN
 with open(bad, "wb") as f:
     f.write(b"\xff\xfe services:\n")
 raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a UTF-8 text file")
+# a UTF-8 BOM is fine, and so is a JSON compose file (a top-level object with "services")
+for body, want in (("\ufeffservices:\n  gitlab:\n    image: gitlab/gitlab-ce:19.9\n", "services:"),
+                   (json.dumps({"services": {"gitlab": {"image": "gitlab/gitlab-ce:19.9"}}}, indent=2), '"services"')):
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write(body)
+    lines, data, rc = run(s, "project", "update", "gitlab", "--compose", bad, "--dry-run")
+    assert rc == 0 and data["changed"] and data["dry_run"], (lines, data)
+    assert not any("\ufeff" in l for l in data["diff"]) and any(want in l for l in data["diff"]), data["diff"]
+with open(bad, "w") as f:
+    f.write(json.dumps({"x": {"services": {}}}))
+raises(NasError, run, s, "project", "update", "gitlab", "--compose", bad, want="not a compose file")
 # --summary (what nas mcp passes): counts and image: lines, no diff lines
 with open(new, "w") as f:
     f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.8 # pinned\n    environment:\n      - TOKEN=abc123\n")

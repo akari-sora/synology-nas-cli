@@ -68,24 +68,29 @@ def _step(c: dict) -> str:
     return (c["api"][len(MP):] if c["api"].startswith(MP) else c["api"]) + " " + c["method"]
 
 
-def _send(s, calls: list, timeouts: dict | None = None, before: list = (), hint: str = "", after: list = ()) -> list:
+def _send(s, calls: list, timeouts: dict | None = None, before: list = (), hint: str = "", after: list = (),
+          unsure_hint: str | None = None) -> list:
     """Send the calls in order. A failure names the step, every call that went through before it (`before`: calls
     an earlier _send of the same change sent), the ones not sent (with `after`: the later stages), and `hint` (how
-    to finish or undo)."""
+    to finish or undo). When the request itself failed (timeout, dropped connection) the step may have been applied
+    on the NAS: the message says so and gives `unsure_hint` (default `hint`); the error keeps its class (exit code)."""
     done = []
     for n, c in enumerate(calls):
-        r = s.call(c["api"], c["method"], params=c["params"], version=c["version"],
-                   timeout=(timeouts or {}).get(c["method"]))
+        sent = list(before) + done
+        context = ((f" (sent before it: {', '.join(_step(x) for x in sent)}" if sent else " (nothing else was sent")
+                   + (f"; not sent: {', '.join(_step(x) for x in list(calls[n + 1:]) + list(after))})"
+                      if list(calls[n + 1:]) + list(after) else ")"))
+        try:
+            r = s.call(c["api"], c["method"], params=c["params"], version=c["version"],
+                       timeout=(timeouts or {}).get(c["method"]))
+        except NasError as e:
+            more = unsure_hint if unsure_hint is not None else hint
+            raise type(e)(f"{_step(c)}: no answer ({e}); it may have been applied on the NAS{context}. "
+                          "Check with nas mail status before repeating anything" + (f"; {more}" if more else "."))
         try:
             d = _need(c["api"], r)
         except NasError as e:
-            sent = list(before) + done
-            raise NasError(f"{_step(c)} failed: {e}"
-                           + (f" (sent before it: {', '.join(_step(x) for x in sent)}" if sent else
-                              " (nothing else was sent")
-                           + (f"; not sent: {', '.join(_step(x) for x in list(calls[n + 1:]) + list(after))})"
-                              if list(calls[n + 1:]) + list(after) else ")")
-                           + (f". {hint}" if hint else ""))
+            raise NasError(f"{_step(c)} failed: {e}{context}" + (f". {hint}" if hint else ""))
         done.append(dict(c, answer=d))
     return done
 
@@ -204,9 +209,11 @@ def setup(s, args):
             raise NasError("CreateWizard get_node_weight gave no weight; only the checks were sent")
         cluster["params"]["mailer_info"][0]["weight"] = weight
         data["weight"] = weight
-        _send(s, [cluster], {"setup": 300}, before=first, after=rest,
-              hint="MailPlus Server's wizard undoes a failed setup with Cluster cleanup before the next try: "
+        cleanup = ("MailPlus Server's wizard undoes a failed setup with Cluster cleanup before the next try: "
                    "nas api SYNO.MailPlusServer.Cluster cleanup --version 1 --allow-write, then nas mail setup again.")
+        _send(s, [cluster], {"setup": 300}, before=first, after=rest, hint=cleanup,
+              unsure_hint=f"if Cluster setup went through, {resume} sends the rest (it checks first); if not: "
+                          + cleanup)
         _send(s, rest, before=first + [cluster],
               hint=f"The cluster is set up; send the remaining steps with: {resume}")
 
@@ -229,16 +236,21 @@ def _setup_verify(s, data: dict, domain: str, hostname: str):
     return verify
 
 
-def _setup_resume(s, args, domain: str, hostname: str):
-    """The steps after Cluster setup (SMTP, SMTP.General, IMAP/POP3, primary domain), for a setup that stopped
-    there: refused when no MailPlus server is listed (Cluster setup did not run) or a primary domain exists."""
-    for opt in ("volume", "ip"):
-        if getattr(args, opt, None):
-            raise NasError(f"--resume does not take --{opt} (Cluster setup is done already)")
+def _resume_check(s, domain: str) -> None:
+    """--resume only where Cluster setup went through: a server listed, the cluster healthy, MailPlus Server
+    initialized, and no primary domain yet."""
     servers = (_need(MP + "ServerList", s.call(MP + "ServerList", "list", version=1)) or {}).get("server_list") or []
     if not servers:
         raise NasError("--resume: no MailPlus server is listed (ServerList), so Cluster setup has not run: "
                        "nas mail setup without --resume; nothing was sent")
+    health = _need(MP + "Cluster", s.call(MP + "Cluster", "check_health", version=1)) or {}
+    if health.get("cluster_is_health") is not True:
+        raise NasError("--resume: Cluster check_health does not answer cluster_is_health true; the cluster is not "
+                       "ready for the remaining steps (nas mail status); nothing was sent")
+    init = _need(MP + "Util", s.call(MP + "Util", "initial_check", version=2)) or {}
+    if init.get("plusserver_initialized") is not True:
+        raise NasError("--resume: Util initial_check does not answer plusserver_initialized true, so Cluster setup "
+                       "did not finish (nas mail status; the wizard's way back is Cluster cleanup); nothing was sent")
     doms = _domains(s)
     prim = [d for d in doms if d["is_primary"]]
     if prim:
@@ -247,14 +259,26 @@ def _setup_resume(s, args, domain: str, hostname: str):
     if any((d["name"] or "").lower() == domain for d in doms):
         raise NasError(f"--resume: {domain} exists but is not primary: nas mail domain primary {domain}; "
                        "nothing was sent")
+
+
+def _setup_resume(s, args, domain: str, hostname: str):
+    """The steps after Cluster setup (SMTP, SMTP.General, IMAP/POP3, primary domain), for a setup that stopped
+    there; checked before the plan and again right before sending (_resume_check)."""
+    for opt in ("volume", "ip"):
+        if getattr(args, opt, None):
+            raise NasError(f"--resume does not take --{opt} (Cluster setup is done already)")
+    _resume_check(s, domain)
     values = setup_values(domain, hostname)
     calls = [_call(MP + "Service.SMTP", "set", 1, values), _call(GENERAL, "set", 3, values),
              _call(MP + "IMAP_POP3", "set", 1, values), _call(DOMAIN, "create_primary", 1, values)]
     data = {"action": "setup", "resume": True, "domain": domain, "hostname": hostname, "calls": calls}
     lines = _plan(f"finish the MailPlus Server setup: SMTP, IMAP/POP3 and primary domain {domain}, host name "
-                  f"{hostname} (Cluster setup went through before)", calls)
+                  f"{hostname} (Cluster setup went through before)", calls) + [
+        "NOTE: this sends the setup wizard's default SMTP and IMAP/POP3 settings again (SMTP on 25/465/587 with "
+        "authentication, 10 MB messages, IMAP/POP3 with SSL): any of them changed since are set back."]
 
     def send():
+        _resume_check(s, domain)  # again: the state may have changed while the plan waited for a yes
         _send(s, calls, hint=f"Run {' '.join(['nas mail setup --domain', domain, '--hostname', hostname])} "
                              "--resume --yes again once the cause is fixed.")
 
@@ -519,6 +543,7 @@ def dns(s, args):
 # tool knows: sending it back could reset what is missing).
 GENERAL_KEYS = ("hostname", "message_size_limit", "max_recipients", "enable_smtp_auth")
 SPAM_KEYS = ("enable", "enable_postscreen", "enable_greylist", "spam_engine", "required_score")
+POSTSCREEN_KEYS = ("enable_postscreen", "enable_greylist")  # postscreen sends only these two back
 AV_KEYS = ("enable", "anti_virus_engine", "virus_action")
 
 
@@ -551,7 +576,7 @@ def toggle(s, args, what: str):
         raise NasError(f"usage: nas mail {what} on|off")
     want = args.rest[0] == "on"
     read = (lambda: _read_settings(s, SECURITY, "get_antivirus", 3, AV_KEYS)) if what == "antivirus" else (
-        lambda: _read_settings(s, SECURITY, "get_spam", 4, SPAM_KEYS))
+        lambda: _read_settings(s, SECURITY, "get_spam", 4, POSTSCREEN_KEYS if what == "postscreen" else SPAM_KEYS))
     field = "enable_postscreen" if what == "postscreen" else "enable"
     cur = read()
     calls = [_toggle_call(what, cur, want)]
