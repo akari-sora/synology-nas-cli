@@ -4,7 +4,7 @@
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776ab.svg)](pyproject.toml) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-success.svg)](pyproject.toml)
 
 공식 저장소, 릴리스 및 이슈: https://gitlab.com/aa22396584/synology-nas-cli
 
@@ -236,7 +236,17 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 
 ### MCP 서버 (`nas mcp`)
 
-`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 다음 62개의 도구를 노출합니다: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `mail_status`, `mail_queue`, `mail_queue_flush`, `mail_queue_delete`, `mail_log`, `mail_quarantine`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim`, `mail_dkim_set`, `mail_dns`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_blacklist_check`, `mail_send_test`, `mail_verify`, `mail_verify_set`, `docker_project_update`, `fs_get`, `fs_put`, `share_list`, `share_create`, `api_read_batch`, `api_read`.
+`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 65개의 도구를 노출합니다. 각 도구에는 읽기 전용인지 쓰기인지가 표시되어 있어, 클라이언트가 변경을 일으키는 도구를 호출하기 전에 확인할 수 있습니다:
+
+| 영역 | 읽기 | 변경 |
+|---|---|---|
+| 설정 및 검색 | `doctor`, `discover`, `whoami` | `setup` (이 컴퓨터의 설정 파일에 기록) |
+| 시스템 | `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `time`, `task_list`, `pkg_list`, `volume_list`, `tailscale_status` | - |
+| 인시던트 및 알림 | `alert`, `incident_audit` | `incident_fix` |
+| 컨테이너(Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
+| 파일과 공유 폴더(File Station) | `fs_ls`, `share_list` | `fs_get` (NAS가 아니라 이 컴퓨터에 파일 하나를 기록), `fs_put`, `share_create` |
+| MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
+| DSM Web API 직접 호출 | `api_read`, `api_read_batch` | - |
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -308,6 +318,7 @@ MailPlus Server: `nas mail`(`nas mail status`와 같음)은 한 번의 로그인
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 및 MCP `_meta.exit_code` 정의 (`0`–`7`, `130`).
 - [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, `api-batch`에 대한 JSON 스키마.
 - [`llms.txt`](llms.txt) — LLM 에이전트용 진입점 색인.
+- [`CHANGELOG.md`](CHANGELOG.md) — 릴리스별 변경 사항. [`SECURITY.md`](SECURITY.md) — 취약점 신고 방법과 코드가 지키는 안전장치. [`CONTRIBUTING.md`](CONTRIBUTING.md) — 테스트, 규칙, 새 명령어 추가 체크리스트. (모두 영문)
 
 ## License
 

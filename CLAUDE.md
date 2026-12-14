@@ -23,7 +23,8 @@
 - `README.<lang>.md` (zh-TW, zh-CN, ja, ko, de, es, fr) and `docs/INCIDENT-C3RB3R.<lang>.md` (zh-TW, zh-CN): translations of the user-facing pages; update them with README.md / the incident page.
 - `docs/assets/`: `demo.gif` / `demo.mp4` (re-record: `cd docs/assets && vhs demo/demo.tape`; `demo/nas` runs the CLI against `tests/fakenas.py`), `social-preview.png`; `agent-demo.gif` / `.mp4` and `agent-demo.zh-TW.*`: Claude Code given one prompt in a throwaway copy of the repo whose `bin/nas` and `nas` are `demo/nas`, recorded with vhs and cut to the active parts.
 - `skills/`: agent skills (`synology-nas/SKILL.md`, `synology-ransomware-response/SKILL.md`) and installers (`install.sh`, `install.ps1`).
-- `tests/`: offline checks (`*_check.py`, shared setup in `_env.py`, fake DSM in `fakenas.py`, `install_check.sh` for `skills/install.sh`, `guard_check.sh` for the pre-push guard), `run_offline.sh`, optional `smoke_live.sh`.
+- `SECURITY.md` (how to report a vulnerability; the safeguards listed there are checked by the tests), `CONTRIBUTING.md`, `CHANGELOG.md` (add a line under "Unreleased" with every user-visible change), `.gitlab-ci.yml` and `.github/workflows/tests.yml` (both run `tests/run_offline.sh` on Python 3.8 and a current Python).
+- `tests/`: offline checks (`*_check.py`, shared setup in `_env.py`, fake DSM in `fakenas.py`, `install_check.sh` for `skills/install.sh`, `guard_check.sh` for the pre-push guard; `docs_check.py` holds the docs to the code: links, `nas ...` examples, flags, the version, and the hand-kept lists of MCP tools, schemas, exit codes and modules), `run_offline.sh`, optional `smoke_live.sh`.
 - `tools/install-pre-push-guard.sh`: the opt-in pre-push guard (see below).
 
 ## Conventions

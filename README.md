@@ -4,7 +4,7 @@
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776ab.svg)](pyproject.toml) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-success.svg)](pyproject.toml)
 
 Canonical repository, releases and issues: https://gitlab.com/aa22396584/synology-nas-cli
 
@@ -25,10 +25,14 @@ Not affiliated with Synology Inc. "Synology", "DSM" and "QuickConnect" are trade
 - [`nas incident fix`](#nas-incident-fix)
 - [MCP server and agent skills](#mcp-server-and-agent-skills)
 - [Alerts and webhooks](#alerts-and-webhooks)
+- [Containers, files, root scripts and system settings](#containers-files-root-scripts-and-system-settings)
 - [MailPlus Server](#mailplus-server)
 - [Command reference summary](#command-reference-summary)
 - [What changes the NAS](#what-changes-the-nas)
 - [Tests](#tests)
+- [Security, contributing and changelog](#security-contributing-and-changelog)
+- [Support](#support)
+- [License](#license)
 
 ## Hand it to your agent
 
@@ -341,7 +345,17 @@ Order: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### MCP server (`nas mcp`)
 
-`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 65 tools: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `mail_status`, `mail_queue`, `mail_queue_flush`, `mail_queue_delete`, `mail_log`, `mail_quarantine`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim`, `mail_dkim_set`, `mail_dns`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_blacklist_check`, `mail_send_test`, `mail_verify`, `mail_verify_set`, `docker_project_update`, `fs_get`, `fs_put`, `share_list`, `share_create`, `api_read_batch`, and `api_read`.
+`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 65 tools. Each tool is annotated as read-only or as a write, so a client can ask before it calls one that changes something:
+
+| Area | Read | Change something |
+|---|---|---|
+| Setup and discovery | `doctor`, `discover`, `whoami` | `setup` (writes the config file on this computer) |
+| System | `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `time`, `task_list`, `pkg_list`, `volume_list`, `tailscale_status` | - |
+| Incident and alerts | `alert`, `incident_audit` | `incident_fix` |
+| Containers (Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
+| Files and shared folders (File Station) | `fs_ls`, `share_list` | `fs_get` (writes one file on this computer, never the NAS), `fs_put`, `share_create` |
+| MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
+| Raw DSM Web API | `api_read`, `api_read_batch` | - |
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -518,6 +532,7 @@ nas mcp [--auto-confirm]                                      # MCP server on st
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI and MCP `_meta.exit_code` definitions (`0`–`7`, `130`).
 - [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, and `api-batch`.
 - [`llms.txt`](llms.txt) — Entry-point index for LLM agents.
+- [`CHANGELOG.md`](CHANGELOG.md) — What changed in each release. [`SECURITY.md`](SECURITY.md) — How to report a vulnerability and the safeguards the code keeps. [`CONTRIBUTING.md`](CONTRIBUTING.md) — Tests, conventions and the checklist for a new command.
 
 ## What changes the NAS
 
@@ -535,6 +550,14 @@ tests/run_offline.sh      # all offline tests with python3, and with Python 3.8 
 tests/smoke_live.sh       # optional: read-only commands against your NAS (uses your config)
 NAS_E2E_LIVE=1 python3 tests/update_pack_e2e_check.py   # optional: Update-pack flow with Synology's real download API, CDN and packs, installed into a fake DSM on 127.0.0.1 (no NAS)
 ```
+
+The offline tests need no NAS and no network beyond `127.0.0.1`: each command runs against a fake DSM (`tests/fakenas.py`) that checks the calls it receives. `tests/docs_check.py` keeps this README, its translations and `docs/` in step with the code: links and anchors, every `nas ...` example and option, the version, and the lists of MCP tools, schemas and exit codes. CI (`.gitlab-ci.yml`, and `.github/workflows/tests.yml` on the mirror) runs the same script on Python 3.8 and on a current Python.
+
+## Security, contributing and changelog
+
+- [`SECURITY.md`](SECURITY.md): report a vulnerability in a confidential GitLab issue, not a public one. It also lists the safeguards every command keeps (reads and writes apart, secrets off the command line, one pinned connection to DSM, private root-script results).
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to run the tests, the conventions a change must keep, and the checklist for a new command or MCP tool.
+- [`CHANGELOG.md`](CHANGELOG.md): what changed in each release; the full notes are in [`docs/releases/`](docs/releases/).
 
 ---
 

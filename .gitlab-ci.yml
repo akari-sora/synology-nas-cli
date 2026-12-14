@@ -1,0 +1,38 @@
+# Offline tests on every merge request, on the default branch and on tags.
+# No NAS and no network beyond 127.0.0.1: every command runs against the fake DSM in tests/fakenas.py.
+# Python 3.8 is the interpreter DSM 7 ships (`--backend local`, `alert-deploy`); the other job is a current Python.
+# The full images (not -slim) are used on purpose: the tests need `git` and `openssl`.
+stages:
+  - test
+
+.offline:
+  stage: test
+  script:
+    - python3 --version
+    - tests/run_offline.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+offline-python-3.8:
+  extends: .offline
+  image: python:3.8
+
+offline-python-3.13:
+  extends: .offline
+  image: python:3.13
+
+# The package builds and the installed `nas` console script starts.
+package:
+  stage: test
+  image: python:3.13
+  script:
+    - python3 -m pip install --quiet build
+    - python3 -m build --wheel --outdir dist .
+    - python3 -m pip install --quiet dist/*.whl
+    - cd / && nas --version && nas --help > /dev/null
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG

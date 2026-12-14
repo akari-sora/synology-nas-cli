@@ -195,9 +195,13 @@ def l1_result_folder_and_file_are_private():
             q = json.loads(re.search(r"path=([^&]+)", path).group(1).replace("%22", '"').replace("%2F", "/")
                            .replace("%5B", "[").replace("%5D", "]").replace("%2C", ","))[0]
             rp = s.real(q)
+            got = real_raw(path, *a, **kw)
+            # after the download, not before it: the root task may write the result between a check here and the
+            # read, and that read is the last one (the file is deleted only when root_exec returns)
             if os.path.exists(rp):
                 modes.append((stat.S_IMODE(os.stat(os.path.dirname(rp)).st_mode),
                               stat.S_IMODE(os.stat(rp).st_mode), os.path.dirname(q) != STAGE))
+            return got
         return real_raw(path, *a, **kw)
     s.http_raw = http_raw
     rootexec.root_exec(s, cli.parse_args(["root-exec", "--script", script("echo private\n")]))
