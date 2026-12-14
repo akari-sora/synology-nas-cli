@@ -596,6 +596,84 @@ def toggle(s, args, what: str):
                   calls, data, verify, refresh=lambda: [_toggle_call(what, read(), want)])
 
 
+# --- inbound checks: SPF, DKIM, DMARC ------------------------------------------------------------------------------
+
+# Security v3 get_authentication answers the whole form of Security > Authentication (enable_spf,
+# reject_spf_soft_fail, enable_dkim, dkim_key_min_length, enable_dmarc, enable_dane, dane_level); the UI sends all of
+# it back as set_authentication {authentication: {...}}. DMARC checks need SPF and DKIM checks on: the UI disables and
+# clears DMARC when either goes off.
+VERIFY = {"spf": "enable_spf", "dkim": "enable_dkim", "dmarc": "enable_dmarc"}
+AUTH_KEYS = ("enable_spf", "enable_dkim", "enable_dmarc")
+
+
+def _auth_state(cur: dict) -> dict:
+    return {k: bool(cur.get(f)) for k, f in VERIFY.items()}
+
+
+def _verify_change(cur: dict, check: str, want: bool) -> tuple:
+    """(the whole authentication object with the change, checks turned off with it) as the UI does it."""
+    new = dict(cur, **{VERIFY[check]: want})
+    also = []
+    if check == "dmarc" and want and not (cur.get("enable_spf") and cur.get("enable_dkim")):
+        raise NasError("DMARC checks need SPF and DKIM checks on (MailPlus Server's settings enforce it): "
+                       "nas mail verify spf on / nas mail verify dkim on first; nothing was sent")
+    if check in ("spf", "dkim") and not want and cur.get("enable_dmarc"):
+        new["enable_dmarc"] = False
+        also.append("dmarc")
+    return new, also
+
+
+def verify(s, args):
+    """`nas mail verify [spf|dkim|dmarc] [on|off]`: the checks MailPlus Server makes on incoming mail."""
+    rest = list(args.rest)
+    if len(rest) > 2 or (rest and rest[0] not in VERIFY) or (len(rest) == 2 and rest[1] not in ("on", "off")):
+        raise NasError("usage: nas mail verify [spf|dkim|dmarc] [on|off]")
+    read = lambda: _read_settings(s, SECURITY, "get_authentication", 3, AUTH_KEYS)  # noqa: E731
+    cur = read()
+    st = _auth_state(cur)
+    if len(rest) < 2:
+        shown = [rest[0]] if rest else list(VERIFY)
+        lines = [f"{k.upper():<6} check on incoming mail: {'on' if st[k] else 'off'}" for k in shown]
+        if not rest or rest[0] == "spf":
+            lines.append(f"       SPF soft fail rejected: {'yes' if cur.get('reject_spf_soft_fail') else 'no'}")
+        if not rest or rest[0] == "dkim":
+            lines.append(f"       DKIM keys shorter than {_t(cur.get('dkim_key_min_length'))} bits fail")
+        if not st["dmarc"] and not (st["spf"] and st["dkim"]) and (not rest or rest[0] == "dmarc"):
+            lines.append("       DMARC checks need SPF and DKIM checks on first")
+        return lines, dict(st, reject_spf_soft_fail=cur.get("reject_spf_soft_fail"),
+                           dkim_key_min_length=cur.get("dkim_key_min_length"), dane=cur.get("enable_dane"),
+                           dane_level=cur.get("dane_level"))
+    check, want = rest[0], rest[1] == "on"
+    data = {"action": "verify", "check": check, "want": want, "before": st}
+    if st[check] == want:
+        return [f"{check.upper()} check is {'on' if want else 'off'} already; nothing to do"], dict(
+            data, calls=[], applied=False, dry_run=bool(args.dry_run)), 0
+    new, also = _verify_change(cur, check, want)
+    data["also_off"] = also
+
+    def call(obj):
+        return _call(SECURITY, "set_authentication", 3, {"authentication": obj},
+                     "the authentication settings as read" + (", DMARC off with it" if also else "")
+                     + f", {VERIFY[check]} changed")
+
+    def refresh():
+        fresh, more = _verify_change(read(), check, want)
+        data["also_off"] = more
+        return [call(fresh)]
+
+    def verify_():
+        now = _auth_state(read())
+        data["after"] = now
+        ok = now[check] == want and all(not now[k] for k in data["also_off"])
+        return [", ".join(f"{k.upper()} {'on' if v else 'off'}" for k, v in now.items())], ok
+
+    extra = ["NOTE: turning SPF or DKIM checks off turns DMARC checks off too (MailPlus Server needs both for "
+             "DMARC)."] if also else []
+    return _write(s, args, f"Turn {check.upper()} checks {'on' if want else 'off'}",
+                  f"turn {check.upper()} checks on incoming mail {'on' if want else 'off'}", [call(new)], data, verify_,
+                  lines_extra=extra, refresh=refresh)
+
+
 # --- licenses ----------------------------------------------------------------------------------------------------------
 
 def _accounts(s) -> dict:

@@ -50,8 +50,8 @@ COMMANDS = {
                         "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
                         "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
                         "--domain D | domain add|primary|delete | hostname H | dkim DOMAIN | dns DOMAIN --public-ip IP | "
-                        "antispam|antivirus|postscreen on|off | blacklist-check | send-test TO (writes: plan, --yes "
-                        "applies)"),
+                        "antispam|antivirus|postscreen on|off | verify [spf|dkim|dmarc] [on|off] | blacklist-check | "
+                        "send-test TO (writes: plan, --yes applies)"),
     "alert": (alert.alert, "health/security checks for a scheduler; exit 1 when something needs attention"),
     "root-exec": (rootexec.root_exec, "run a shell script once as root on the NAS (temporary root task); prints its "
                                       "output, exits with its exit code. The script must hold no secrets; Ctrl-C stops the wait, not the "
@@ -99,6 +99,7 @@ mysql -pX, sshpass -p X, private keys) are refused unless --force: a best-effort
                                        present, missing, different, generic (ISP-style PTR); exit 1 unless
                                        all are present
   nas mail blacklist-check             the last DNS blacklist check MailPlus Server stored; exit 1 if listed
+  nas mail verify [spf|dkim|dmarc]     the SPF, DKIM and DMARC checks on incoming mail (on/off)
 
 writes (print the plan; --dry-run sends nothing; --yes, NAS_YES=1 or y at the prompt applies; --no-input
 without --yes exits 3; IDs are looked up in a fresh list first, an unknown one stops the command):
@@ -119,13 +120,15 @@ without --yes exits 3; IDs are looked up in a fresh list first, an unknown one s
   nas mail dkim DOMAIN [--generate [--bits 2048]] [--enable|--disable] [--selector mail]
   nas mail antispam on|off | antivirus on|off | postscreen on|off   the other settings are sent back as read
   nas mail license activate USER... | license deactivate USER...
+  nas mail verify spf|dkim|dmarc on|off               checks on incoming mail; DMARC needs SPF and DKIM on,
+                                                       SPF or DKIM off turns DMARC off too
   nas mail send-test TO [--from ADDR] [--timeout 60]   one message through MailPlus Server's sendmail (a
                                                        temporary root task: needs deploy.stage_dir or --stage-dir),
                                                        then its status in the mail log
 An option that does not belong to the action (e.g. --since on queue delete) stops the command.
 MCP: mail_queue_flush / mail_queue_delete with all: true, mail_quarantine_release with kind virus,
-mail_setup, mail_domain_delete and turning anti-spam, anti-virus or postscreen off apply only with
-confirm: true in that call (--auto-confirm does not cover them).""",
+mail_setup, mail_domain_delete, turning anti-spam, anti-virus or postscreen off and mail_verify_set
+with enabled: false apply only with confirm: true in that call (--auto-confirm does not cover them).""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open

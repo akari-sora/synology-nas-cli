@@ -233,6 +233,11 @@ for _what in ("antispam", "antivirus", "postscreen"):
     check("mail-config", mj(_what, "off"))  # not confirmed
 check("mail-config", mj("license", "activate", "bob", "--yes"))
 check("mail-config", mj("license", "deactivate", "bob", "alice", "--dry-run"))
+check("mail-verify", mj("verify"))
+check("mail-verify", mj("verify", "dmarc"))
+check("mail-config", mj("verify", "dkim", "on", "--yes"))
+check("mail-config", mj("verify", "spf", "off", "--dry-run"))
+check("mail-config", mj("verify", "dkim", "on"))  # nothing to do
 check("mail-blacklist", mj("blacklist-check"))
 ms.blacklist = [{"blacklist": "bl.example.net", "listed": True}]
 check("mail-blacklist", mj("blacklist-check"))

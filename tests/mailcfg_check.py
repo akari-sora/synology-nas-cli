@@ -23,7 +23,7 @@ set_no_input(True)
 MP = "SYNO.MailPlusServer."
 READS = {"list", "get", "get_spam", "initial_check", "get_user_limit", "get_active_user_num", "get_security",
          "get_antivirus", "get_node_ip_list", "blacklist_check_cache", "list_active_member", "get_threat_info",
-         "mailserver_check", "check_health", "check"}
+         "mailserver_check", "check_health", "check", "get_authentication"}
 
 
 def run(s, *argv):
@@ -278,6 +278,51 @@ def banner_meanwhile(api, method, params=None, version=None, timeout=None):
 s.call = banner_meanwhile
 lines, data, rc = run(s, "hostname", "mx.example.com", "--yes")
 assert rc == 0 and params(s, "set")[-1]["banner"] == "changed meanwhile" and s.general["hostname"] == "mx.example.com"
+
+# --- inbound checks: the whole authentication object back, DMARC needs SPF and DKIM ------------------------------
+s = MailSession()
+lines, data, rc = run(s, "verify")
+assert rc == 0 and (data["spf"], data["dkim"], data["dmarc"]) == (True, False, False) and writes(s) == [], data
+assert lines[0].startswith("SPF    check on incoming mail: on") and any("need SPF and DKIM" in l for l in lines), lines
+assert run(s, "verify", "dkim")[1]["dkim"] is False
+raises(NasError, run, s, "verify", "dmarc", "on", "--yes", want="DMARC checks need SPF and DKIM checks on")
+lines, data, rc = run(s, "verify", "dkim", "on")
+assert rc == 3 and not data["applied"] and writes(s) == [], "no --yes: nothing sent"
+assert data["calls"][0]["params"] == {"authentication": dict(MailSession().auth, enable_dkim=True)}, data["calls"]
+lines, data, rc = run(s, "verify", "dkim", "on", "--yes")
+assert rc == 0 and data["applied"] and s.auth["enable_dkim"] and data["after"] == {"spf": True, "dkim": True,
+                                                                                    "dmarc": False}, data
+lines, data, rc = run(s, "verify", "dmarc", "on", "--yes")
+assert rc == 0 and s.auth["enable_dmarc"] and params(s, "set_authentication")[-1] == {
+    "authentication": dict(MailSession().auth, enable_dkim=True, enable_dmarc=True)}, params(s, "set_authentication")
+assert run(s, "verify", "dmarc", "on")[0][0] == "DMARC check is on already; nothing to do"
+lines, data, rc = run(s, "verify", "spf", "off", "--dry-run")  # SPF off takes DMARC with it, as the UI does
+assert rc == 0 and data["also_off"] == ["dmarc"] and any("turns DMARC checks off too" in l for l in lines), lines
+assert data["calls"][0]["params"]["authentication"]["enable_dmarc"] is False and s.auth["enable_spf"]
+lines, data, rc = run(s, "verify", "spf", "off", "--yes")
+assert rc == 0 and (s.auth["enable_spf"], s.auth["enable_dmarc"], s.auth["enable_dkim"]) == (False, False, True), s.auth
+# read again after the confirmation: a change made meanwhile is kept
+s = MailSession()
+real_auth = s.call
+
+
+def min_length_meanwhile(api, method, params=None, version=None, timeout=None):
+    r = real_auth(api, method, params, version, timeout)
+    if method == "get_authentication":
+        s.auth["dkim_key_min_length"] = 2048
+    return r
+
+
+s.call = min_length_meanwhile
+lines, data, rc = run(s, "verify", "dkim", "on", "--yes")
+assert rc == 0 and params(s, "set_authentication")[0]["authentication"]["dkim_key_min_length"] == 2048
+s = MailSession()
+del s.auth["enable_dmarc"]
+raises(NasError, run, s, "verify", "spf", "off", "--yes", want="answered without enable_dmarc")
+assert writes(s) == []
+for bad in (("verify", "arc"), ("verify", "spf", "maybe"), ("verify", "spf", "on", "x")):
+    raises(NasError, run, MailSession(), *bad, want="usage: nas mail verify")
+raises(NasError, run, MailSession(), "verify", "spf", "--dry-run", want="verify does not take --dry-run")
 
 # --- licenses -----------------------------------------------------------------------------------------------------------
 s = MailSession()

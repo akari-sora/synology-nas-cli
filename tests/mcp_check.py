@@ -117,12 +117,13 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_dkim", "mail_dkim_set", "mail_dns", "mail_antispam_set", "mail_antivirus_set",
                       "mail_postscreen_set", "mail_license_activate", "mail_license_deactivate",
                       "mail_blacklist_check", "mail_send_test", "docker_project_update", "fs_get", "api_read_batch",
+                      "mail_verify", "mail_verify_set",
                       "api_read"}, set(tools)
-assert len(tools) == 60
+assert len(tools) == 62
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
                "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
                "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",
-               "mail_license_activate", "mail_license_deactivate", "mail_send_test"}
+               "mail_license_activate", "mail_license_deactivate", "mail_send_test", "mail_verify_set"}
 for n, x in tools.items():  # every mail tool says whether it writes; writes take confirm
     if n.startswith("mail_"):
         want = mcp.WRITE if n in MAIL_WRITES else mcp.LAN if n == "mail_dns" else mcp.READ
@@ -507,6 +508,22 @@ assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.
     "code"] == -32602, "an empty local is refused (it would mean standard output)"
 assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.env", "secret": True}})["error"][
     "code"] == -32602, "every MCP download is mode 600: no secret argument"
+# mail_verify reads; mail_verify_set: on applies on --auto-confirm, off needs confirm: true in the call
+ms = MailSession()
+asrv = mcp.Server(lambda: ms, auto_confirm=True)
+body = J(mcp.Server(lambda: ms).call_tool("mail_verify", {}))
+assert (body["spf"], body["dkim"], body["dmarc"]) == (True, False, False), body
+assert J(mcp.Server(lambda: ms).call_tool("mail_verify", {"check": "dkim"}))["dkim"] is False
+body = J(asrv.call_tool("mail_verify_set", {"check": "dkim", "enabled": True}))
+assert body["applied"] and ms.auth["enable_dkim"], body
+body = J(asrv.call_tool("mail_verify_set", {"check": "spf", "enabled": False}))
+assert body["dry_run"] and not body["applied"] and ms.auth["enable_spf"], body
+body = J(asrv.call_tool("mail_verify_set", {"check": "spf", "enabled": False, "confirm": True}))
+assert body["applied"] and not ms.auth["enable_spf"], body
+r = asrv.call_tool("mail_verify_set", {"check": "dmarc", "enabled": True})
+assert r["isError"] and "need SPF and DKIM" in r["content"][0]["text"], r
+assert rpc("tools/call", {"name": "mail_verify_set", "arguments": {"check": "arc", "enabled": True}})["error"][
+    "code"] == -32602
 # mail_setup resume: true is --resume, with the same strict confirm
 assert mcp.TOOLS["mail_setup"][3]({"domain": "example.org", "resume": True, "_auto": True}) == [
     "mail", "setup", "--domain", "example.org", "--resume", "--dry-run"]

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:synology-nas-cli:schema:mail-config",
-  "title": "nas --json mail setup, domain add|primary|delete, hostname, dkim DOMAIN (with a change), antispam|antivirus|postscreen on|off, license activate|deactivate, send-test",
+  "title": "nas --json mail setup, domain add|primary|delete, hostname, dkim DOMAIN (with a change), antispam|antivirus|postscreen on|off, license activate|deactivate, send-test, verify CHECK on|off",
   "type": "object",
   "required": ["action", "applied", "dry_run"],
   "additionalProperties": false,
   "properties": {
     "action": {"type": "string", "enum": ["setup", "domain_add", "domain_primary", "domain_delete", "hostname", "dkim",
                                           "antispam", "antivirus", "postscreen", "license_activate",
-                                          "license_deactivate", "send_test"]},
+                                          "license_deactivate", "send_test", "verify"]},
     "calls": {
       "type": "array",
       "description": "exactly what is (or would be) sent, in order; empty: nothing to do",
@@ -40,7 +40,10 @@
     "primary_domain": {"type": ["string", "null"]},
     "before": {"description": "hostname: string; antispam|antivirus|postscreen: boolean; dkim: {enabled, selector, key_length}"},
     "after": {"description": "the value read back after the change (dkim: the whole DKIM state with the TXT record)"},
-    "want": {"type": "boolean", "description": "antispam|antivirus|postscreen: the state asked for"},
+    "want": {"type": "boolean", "description": "antispam|antivirus|postscreen|verify: the state asked for"},
+    "check": {"type": "string", "enum": ["spf", "dkim", "dmarc"], "description": "verify: the inbound check changed"},
+    "also_off": {"type": "array", "items": {"type": "string", "enum": ["dmarc"]},
+                 "description": "verify: checks turned off with it (DMARC needs SPF and DKIM)"},
     "status": {"type": ["string", "null"], "description": "antivirus/antispam: engine status; send-test: mail log status"},
     "status_detail": {"type": ["string", "null"]},
     "users": {"type": "array", "items": {"type": "string"}, "description": "license: the accounts changed"},

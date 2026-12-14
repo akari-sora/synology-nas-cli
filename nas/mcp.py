@@ -342,6 +342,19 @@ TOOLS = {
                                 _obj({"users": {"type": "array", "items": {"type": "string"}}, "confirm": _CONFIRM},
                                      ["users"]), WRITE,
                                 lambda a: ["mail", "license", "deactivate"] + list(a["users"]) + _apply(a)),
+    "mail_verify": ("The checks MailPlus Server makes on incoming mail: SPF, DKIM and DMARC on or off (Security "
+                    "get_authentication), with the SPF soft-fail and DKIM key-length settings.",
+                    _obj({"check": {"type": "string", "enum": ["spf", "dkim", "dmarc"],
+                                    "description": "one check (default: all three)"}}), READ,
+                    lambda a: ["mail", "verify"] + ([a["check"]] if a.get("check") else [])),
+    "mail_verify_set": ("Turn the SPF, DKIM or DMARC check on incoming mail on or off (Security set_authentication, "
+                        "the other authentication settings sent back as read). DMARC needs SPF and DKIM on; turning "
+                        "SPF or DKIM off turns DMARC off too. Returns the plan; confirm: true applies it. Turning a "
+                        "check off needs confirm: true in the call.",
+                        _obj({"check": {"type": "string", "enum": ["spf", "dkim", "dmarc"]},
+                              "enabled": {"type": "boolean"}, "confirm": _CONFIRM}, ["check", "enabled"]), WRITE,
+                        lambda a: ["mail", "verify", a["check"], "on" if a["enabled"] else "off"]
+                        + (_apply(a) if a["enabled"] else _strict(a))),
     "mail_blacklist_check": ("The last DNS blacklist check MailPlus Server ran (Diagnosis blacklist_check_cache): each "
                              "blacklist and its result.", _obj(), READ, lambda a: ["mail", "blacklist-check"]),
     "mail_send_test": ("Send one test message with MailPlus Server's sendmail (a temporary root task) and report its "
@@ -415,7 +428,8 @@ POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project
               "mail_dkim": ("domain",), "mail_dkim_set": ("domain", "selector"),
               "mail_dns": ("domain", "public_ip", "hostname", "dns_server"), "mail_license_activate": ("users",),
               "mail_license_deactivate": ("users",), "mail_send_test": ("to", "from"),
-              "docker_project_update": ("project", "compose"), "fs_get": ("path", "local")}
+              "docker_project_update": ("project", "compose"), "fs_get": ("path", "local"),
+              "mail_verify": ("check",), "mail_verify_set": ("check",)}
 
 
 def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:

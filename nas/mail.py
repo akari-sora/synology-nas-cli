@@ -38,7 +38,7 @@ QUARANTINE = {"virus": (MP + "Security.VirusQuarantine", 2), "content": (MP + "S
 REPORTED = {"spam": (MP + "Spam.ReportedSpam", 1), "ham": (MP + "Spam.ReportedHam", 1)}
 ACTIONS = ("status", "queue", "log", "quarantine", "reported", "domains", "users", "aliases", "license", "diagnose",
            "security", "antispam-update", "setup", "domain", "hostname", "dkim", "dns", "antispam", "antivirus",
-           "postscreen", "blacklist-check", "send-test")
+           "postscreen", "blacklist-check", "send-test", "verify")
 LIMITS = {"queue": 100, "log": 50, "quarantine": 50, "reported": 50}
 # update states taken as "still running" (the real ones were not observed; idle is "none"); any other is final
 _BUSY = re.compile(r"(updating|downloading|running|in_progress|processing|pending|queued|checking|busy)", re.I)
@@ -675,6 +675,8 @@ def _options(act: str, rest: list) -> tuple:
         return f"license {rest[0]}", {"--dry-run"}
     if act == "domain" and rest[:1] == ["add"]:
         return "domain add", {"--desc", "--dry-run"}
+    if act == "verify" and len(rest) == 2:
+        return f"verify {rest[0]} {rest[1]}", {"--dry-run"}
     return act, {"queue": {"--limit", "--offset"}, "quarantine": {"--limit", "--offset"},
                  "reported": {"--limit", "--offset"}, "log": {"--limit", "--since"}, "users": {"--domain"},
                  "aliases": {"--domain"}, "antispam-update": {"--timeout", "--dry-run"},
@@ -689,7 +691,8 @@ def _options(act: str, rest: list) -> tuple:
 def mail(s, args):
     act = args.action
     if args.rest and act not in ("queue", "quarantine", "reported", "antispam-update", "license", "domain", "hostname",
-                                 "dkim", "dns", "antispam", "antivirus", "postscreen", "send-test", "blacklist-check"):
+                                 "dkim", "dns", "antispam", "antivirus", "postscreen", "send-test", "blacklist-check",
+                                 "verify"):
         raise NasError(f"nas mail {act} takes no further arguments (got {clean(' '.join(args.rest), 80)})")
     given = {o for o, v in (("--limit", args.limit), ("--offset", args.offset), ("--since", args.since),
                             ("--domain", args.domain), ("--timeout", args.timeout), ("--hostname", args.hostname),
@@ -722,4 +725,4 @@ def mail(s, args):
             "diagnose": diagnose, "security": security, "antispam-update": antispam_update,
             "setup": mailcfg.setup, "domain": mailcfg.domain_cmd, "hostname": mailcfg.hostname_cmd,
             "dkim": mailcfg.dkim, "dns": mailcfg.dns, "blacklist-check": mailcfg.blacklist_check,
-            "send-test": mailcfg.send_test}[act](s, args)
+            "send-test": mailcfg.send_test, "verify": mailcfg.verify}[act](s, args)

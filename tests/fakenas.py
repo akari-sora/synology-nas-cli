@@ -519,6 +519,9 @@ class MailSession:
         self.dkim = {1: {"dkim_public_key": "", "dkim_selector": "", "dkim_sign_key_length": -1,
                          "enable_dkim_sign": False}}
         self.blacklist = None  # None: code 5587 (no cached check)
+        # Security v3 get_authentication as a DS920+ answered it (2026-12-14)
+        self.auth = {"dane_level": "dane", "dkim_key_min_length": 1024, "enable_dane": False, "enable_dkim": False,
+                     "enable_dmarc": False, "enable_spf": True, "reject_spf_soft_fail": False}
 
     def config(self, name, method, version, p):
         """Setup, domains, host name, DKIM, filters, licenses, blacklist cache; None when not one of these."""
@@ -583,6 +586,16 @@ class MailSession:
                 self.spam.update({k: v for k, v in p["spamassassin"].items() if k != "status"})
             self.spam.update(enable_postscreen=p["enable_postscreen"], enable_greylist=p["enable_greylist"])
             self.set_spam_params = p
+            return ok(None)
+        if key == ("Security", "get_authentication", 3):
+            return ok(copy.deepcopy(self.auth))
+        if key == ("Security", "set_authentication", 3):
+            # the UI sends the whole form: every key get_authentication answered
+            assert set(p) == {"authentication"} and set(p["authentication"]) == set(self.auth), p
+            a = p["authentication"]
+            if a["enable_dmarc"] and not (a["enable_spf"] and a["enable_dkim"]):
+                return {"ok": False, "error": {"code": 5566}, "version": 3}
+            self.auth.update(a)
             return ok(None)
         if key == ("Security", "get_antivirus", 3):
             return ok(copy.deepcopy(self.av))
