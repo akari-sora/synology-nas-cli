@@ -234,19 +234,34 @@ LOAD_INFO_FIELD = {
 
 class FileStationSession:
     """A password-backend session whose File Station is a local folder: share NAME is ROOT/NAME (also its
-    real_path). Handles List (list_share, list, getinfo), CreateFolder, Delete (start/status), upload(),
-    backend.download_to(), http_raw() File Station downloads, and root Task Scheduler tasks, whose scripts run here
-    with /bin/sh (python3 replaced by this interpreter) when the task is run. `extra(api, method, p)` answers
-    anything else (None: code 102). `on_upload(real_path)` runs after each upload."""
+    real_path). Handles SYNO.API.Info query (self.apis), List (list_share with perm.share_right and volume_status,
+    list, getinfo), CreateFolder, Delete (start/status), MD5 (start/status/stop: the MD5 of the local file, after
+    one unfinished poll), Core.Share (list/get/create), upload() (overwrite true / false = skip / absent = 1805;
+    on_chunk sees each block), backend.download_to(), http_raw() File Station downloads, and root Task Scheduler
+    tasks, whose scripts run here with /bin/sh (python3 replaced by this interpreter) when the task is run.
+    `extra(api, method, p)` answers anything else (None: code 102). `on_upload(real_path)` runs after each upload;
+    `before_upload(fields, path)` runs first and may raise or return an answer instead of uploading."""
 
     backend_name = "password"
 
     def __init__(self, root, shares=("docker",), extra=None, account=None):
         import getpass
-        self.root, self.extra, self.on_upload = root, extra, None
+        import itertools
+        import threading
+        self.root, self.extra, self.on_upload, self.before_upload = root, extra, None, None
         self.sent, self.tasks, self.ran, self.deleted = [], {}, [], []
+        self.volume = {"freespace": 4 * 10 ** 12, "totalspace": 8 * 10 ** 12, "readonly": False}
+        self.share_right, self.shares, self.md5_tasks, self.md5_override = {}, {}, {}, {}
+        self.apis = {"SYNO.API.Info": {"minVersion": 1, "maxVersion": 1, "path": "query.cgi"}}
+        for name, top in (("List", 2), ("Upload", 3), ("MD5", 2), ("CreateFolder", 2), ("Delete", 2)):
+            self.apis["SYNO.FileStation." + name] = {"minVersion": 1, "maxVersion": top, "path": "entry.cgi",
+                                                     "requestFormat": "JSON"}
+        self.apis["SYNO.Core.Share"] = {"minVersion": 1, "maxVersion": 1, "path": "entry.cgi", "requestFormat": "JSON"}
+        self._ids, self.lock = itertools.count(1), threading.Lock()
         for share in shares:
             os.makedirs(os.path.join(root, share), exist_ok=True)
+            self.shares[share] = {"name": share, "vol_path": "/volume1", "desc": "", "enable_recycle_bin": False,
+                                  "recycle_bin_admin_only": False, "encryption": 0}
         self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account=account or getpass.getuser(),
                                              confirm_password=lambda: "t", download_to=self.download_to)
 
@@ -256,6 +271,11 @@ class FileStationSession:
     @staticmethod
     def _list(v):
         return json.loads(v) if isinstance(v, str) else list(v)
+
+    @staticmethod
+    def _text(v):
+        """A string field as DSM reads it from a JSON-format API: '"x"' is the string x."""
+        return json.loads(v) if isinstance(v, str) and v.startswith('"') else v
 
     def _record(self, fs_path):
         rp = self.real(fs_path)
@@ -269,8 +289,51 @@ class FileStationSession:
     def call(self, api, method, params=None, version=None, timeout=None):
         p = params or {}
         self.sent.append((api, method, p))
+        if (api, method) == ("SYNO.API.Info", "query"):
+            return ok({n: self.apis[n] for n in str(p.get("query", "")).split(",") if n in self.apis})
         if (api, method) == ("SYNO.FileStation.List", "list_share"):
-            return ok({"shares": [self._record("/" + n) for n in sorted(os.listdir(self.root))]})
+            add = self._list(p.get("additional") or [])
+            shares = []
+            for n in sorted(os.listdir(self.root)):
+                r = self._record("/" + n)
+                r["additional"]["perm"]["share_right"] = self.share_right.get(n, "RW")
+                if "volume_status" in add and self.volume is not None:
+                    r["additional"]["volume_status"] = dict(self.volume)
+                shares.append(r)
+            return ok({"shares": shares})
+        if (api, method) == ("SYNO.FileStation.MD5", "start"):
+            if not os.path.isfile(self.real(p["file_path"])):
+                return err(408)
+            tid = f"MD5_{next(self._ids):04d}"
+            self.md5_tasks[tid] = {"path": p["file_path"], "polls": 0}
+            return ok({"taskid": tid})
+        if (api, method) == ("SYNO.FileStation.MD5", "status"):
+            t = self.md5_tasks.get(self._text(p["taskid"]))
+            if t is None:
+                return err(599)
+            t["polls"] += 1
+            if t["polls"] < 2:
+                return ok({"finished": False})
+            import hashlib
+            with open(self.real(t["path"]), "rb") as f:
+                digest = hashlib.md5(f.read()).hexdigest()
+            return ok({"finished": True, "md5": self.md5_override.get(t["path"], digest)})
+        if (api, method) == ("SYNO.FileStation.MD5", "stop"):
+            self.md5_tasks.pop(self._text(p["taskid"]), None)
+            return ok(None)
+        if (api, method) == ("SYNO.Core.Share", "list"):
+            return ok({"shares": [dict(self.shares[n]) for n in sorted(self.shares)], "total": len(self.shares)})
+        if (api, method) == ("SYNO.Core.Share", "get"):
+            return ok(dict(self.shares[p["name"]])) if p.get("name") in self.shares else err(402)
+        if (api, method) == ("SYNO.Core.Share", "create"):
+            info = p["shareinfo"] if isinstance(p["shareinfo"], dict) else json.loads(p["shareinfo"])
+            if p["name"] in self.shares or info.get("name") != p["name"]:
+                return err(3300)
+            os.makedirs(os.path.join(self.root, p["name"]))
+            self.shares[p["name"]] = {k: info.get(k) for k in ("name", "vol_path", "desc", "enable_recycle_bin",
+                                                               "recycle_bin_admin_only")}
+            self.shares[p["name"]]["encryption"] = 1 if info.get("encryption") else 0
+            return ok({"name": p["name"]})
         if (api, method) == ("SYNO.FileStation.List", "getinfo"):
             return ok({"files": [self._record(x) if os.path.lexists(self.real(x)) else {"code": 408, "path": x}
                                  for x in self._list(p["path"])]})
@@ -341,17 +404,29 @@ class FileStationSession:
     def call_many(self, calls):
         return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
 
-    def upload(self, api, method, version, fields, path, timeout=3600):
+    def upload(self, api, method, version, fields, path, timeout=3600, on_chunk=None):
         self.sent.append((api, method, dict(fields)))
+        if self.before_upload:
+            got = self.before_upload(fields, path)
+            if got is not None:
+                return got
         dest = self.real(fields["path"])
         if not os.path.isdir(dest):
             if fields.get("create_parents") != "true":
                 return err(408)
-            os.makedirs(dest)
+            os.makedirs(dest, exist_ok=True)
         target = os.path.join(dest, os.path.basename(path))
         if os.path.exists(target) and fields.get("overwrite") != "true":
-            return err(414)
-        shutil.copyfile(path, target)
+            # DSM: false skips the upload (success), no overwrite field answers 1805
+            return {"ok": True, "data": {}, "version": version} if fields.get("overwrite") == "false" else err(1805)
+        with open(path, "rb") as src, open(target, "wb") as out:
+            while True:
+                block = src.read(1 << 16)
+                if not block:
+                    break
+                if on_chunk is not None:
+                    on_chunk(block)
+                out.write(block)
         if self.on_upload:
             self.on_upload(target)
         return {"ok": True, "data": {}, "version": version}

@@ -117,9 +117,9 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_dkim", "mail_dkim_set", "mail_dns", "mail_antispam_set", "mail_antivirus_set",
                       "mail_postscreen_set", "mail_license_activate", "mail_license_deactivate",
                       "mail_blacklist_check", "mail_send_test", "docker_project_update", "fs_get", "api_read_batch",
-                      "mail_verify", "mail_verify_set",
+                      "mail_verify", "mail_verify_set", "fs_put", "share_list", "share_create",
                       "api_read"}, set(tools)
-assert len(tools) == 62
+assert len(tools) == 65
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
                "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
                "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",
@@ -133,6 +133,9 @@ assert tools["docker_project_update"]["annotations"] == mcp.WRITE and "confirm" 
     "inputSchema"]["properties"]
 assert tools["fs_get"]["annotations"] == mcp.WRITE and "confirm" in tools["fs_get"]["inputSchema"]["properties"]
 assert tools["api_read_batch"]["annotations"] == mcp.READ
+for n in ("fs_put", "share_create"):
+    assert tools[n]["annotations"] == mcp.WRITE and "confirm" in tools[n]["inputSchema"]["properties"], n
+assert tools["share_list"]["annotations"] == mcp.READ
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -301,7 +304,10 @@ for tool, a in (("fs_ls", {"path": "--help"}), ("docker_logs", {"container": "-h
                 ("mail_send_test", {"to": "-oQ/tmp"}), ("mail_send_test", {"to": "bob@example.com", "from": "-f"}),
                 ("mail_dns", {"domain": "example.com", "public_ip": "-1"}), ("mail_dkim_set", {"domain": "-h"}),
                 ("fs_get", {"path": "-h", "local": "x"}), ("fs_get", {"path": "/docker/a", "local": "--force"}),
-                ("docker_project_update", {"project": "--x", "compose": "c.yaml"})):
+                ("docker_project_update", {"project": "--x", "compose": "c.yaml"}),
+                ("fs_put", {"local": "-r", "dest": "/docker"}), ("fs_put", {"local": "/tmp/x", "dest": "--yes"}),
+                ("share_create", {"name": "--yes"}), ("share_create", {"name": "a", "desc": "-x"}),
+                ("share_create", {"name": "a", "vol": "--dry-run"})):
     r = rpc("tools/call", {"name": tool, "arguments": a})
     assert r["error"]["code"] == -32602 and "start with '-'" in r["error"]["message"], (tool, r)
 # argparse output (usage, --help) never reaches the protocol's stdout, even when an argv gets past the checks
@@ -508,6 +514,41 @@ assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.
     "code"] == -32602, "an empty local is refused (it would mean standard output)"
 assert rpc("tools/call", {"name": "fs_get", "arguments": {"path": "/docker/app/.env", "secret": True}})["error"][
     "code"] == -32602, "every MCP download is mode 600: no secret argument"
+# fs_put: the plan without confirm (nothing written), confirm: true sends; force needs confirm: true in the call,
+# also on an --auto-confirm server; local is an absolute path
+src = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "tree")
+os.makedirs(os.path.join(src, "sub"))
+with open(os.path.join(src, "sub", "a.bin"), "wb") as f:
+    f.write(b"x" * 1000)
+from nas import fs as _fs  # noqa: E402
+_fs.MD5_POLL = 0
+pfs = FileStationSession(tempfile.mkdtemp(dir=_env.TMP), shares=("archive",), account="ops")
+psrv = mcp.Server(lambda: pfs)
+body = J(psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True}))
+assert body["dry_run"] and not os.path.exists(pfs.real("/archive/b")), body
+assert not [x for x in pfs.sent if x[0] in ("SYNO.FileStation.CreateFolder", "SYNO.FileStation.Upload")], pfs.sent
+r = psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True, "jobs": 1, "confirm": True})
+body = J(r)
+assert r["_meta"]["exit_code"] == 0 and body["summary"]["sent"] == 1 and body["summary"]["md5_checked"] == 1, body
+assert open(pfs.real("/archive/b/tree/sub/a.bin"), "rb").read() == b"x" * 1000
+body = J(mcp.Server(lambda: pfs, auto_confirm=True).call_tool("fs_put", {"local": src, "dest": "/archive/b",
+                                                                         "recursive": True, "force": True}))
+assert body["dry_run"] and body["force"] and body["files"][0]["action"] == "resend", "force: only with confirm: true"
+body = J(psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True, "force": True,
+                                   "confirm": True}))
+assert body["summary"]["sent"] == 1 and not body["dry_run"], body
+r = psrv.call_tool("fs_put", {"local": "tree", "dest": "/archive/b", "recursive": True, "confirm": True})
+assert r["isError"] and "an absolute path" in r["content"][0]["text"], r
+# share_list reads; share_create returns the plan, confirm: true creates it and reads it back
+pfs.extra = lambda a, m, p: {"ok": True, "data": {"volumes": [{"vol_path": "/volume1", "status": "normal",
+                                                               "is_writable": True, "size": {"total": "9", "used": "1"}}]}} \
+    if m == "load_info" else None
+assert [x["name"] for x in J(psrv.call_tool("share_list", {}))["shares"]] == ["archive"]
+body = J(psrv.call_tool("share_create", {"name": "copies", "desc": "d", "recycle_bin": True}))
+assert body["dry_run"] and not body["applied"] and "copies" not in pfs.shares, body
+r = psrv.call_tool("share_create", {"name": "copies", "desc": "d", "recycle_bin": True, "confirm": True})
+assert r["_meta"]["exit_code"] == 0 and J(r)["applied"] and J(r)["access"] == "RW", r
+assert pfs.shares["copies"]["enable_recycle_bin"] is True and pfs.shares["copies"]["desc"] == "d"
 # mail_verify reads; mail_verify_set: on applies on --auto-confirm, off needs confirm: true in the call
 ms = MailSession()
 asrv = mcp.Server(lambda: ms, auto_confirm=True)

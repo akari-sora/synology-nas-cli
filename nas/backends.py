@@ -669,10 +669,11 @@ class PasswordBackend:
         return results
 
     def upload(self, api: str, method: str, version: int, fields: dict[str, str], path: str,
-               timeout: float = 3600) -> dict:
+               timeout: float = 3600, on_chunk=None) -> dict:
         """multipart/form-data POST of one file, streamed from disk.
 
-        DSM reads the form fields before `file`, so they go first.
+        DSM reads the form fields before `file`, so they go first. on_chunk(bytes) sees each block of the file as
+        it is sent (a hash computed while streaming, progress); an exception it raises aborts the request.
         """
         check_params(api, method, fields)
         if not self._sid:
@@ -693,6 +694,8 @@ class PasswordBackend:
             yield head
             with open(path, "rb") as f:
                 while chunk := f.read(1 << 20):
+                    if on_chunk is not None:
+                        on_chunk(chunk)
                     yield chunk
             yield tail
 

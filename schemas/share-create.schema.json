@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:share-create",
+  "title": "nas --json share create NAME",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "volume",
+    "description",
+    "recycle_bin",
+    "call",
+    "account",
+    "applied",
+    "dry_run"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "volume": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "recycle_bin": {
+      "type": "boolean"
+    },
+    "account": {
+      "type": "string"
+    },
+    "call": {
+      "type": "object",
+      "required": [
+        "api",
+        "method",
+        "version",
+        "params"
+      ],
+      "properties": {
+        "api": {
+          "enum": [
+            "SYNO.Core.Share"
+          ]
+        },
+        "method": {
+          "enum": [
+            "create"
+          ]
+        },
+        "version": {
+          "type": "integer"
+        },
+        "params": {
+          "type": "object"
+        }
+      }
+    },
+    "applied": {
+      "type": "boolean"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "read_back": {
+      "$ref": "#/$defs/share"
+    },
+    "access": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "share_right read back: RW when the account can write"
+    },
+    "verify_error": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "volume",
+        "real_path",
+        "description",
+        "recycle_bin",
+        "encrypted",
+        "encryption",
+        "access",
+        "free_bytes",
+        "total_bytes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "File Station path /NAME"
+        },
+        "volume": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "real_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null when SYNO.Core.Share list could not be read"
+        },
+        "recycle_bin": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "encrypted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "encryption": {
+          "type": [
+            "integer",
+            "boolean",
+            "string",
+            "null"
+          ],
+          "description": "as DSM reports it"
+        },
+        "access": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "File Station share_right of the signed-in account: RW or RO"
+        },
+        "free_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

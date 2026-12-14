@@ -1,0 +1,422 @@
+"""Offline checks of `nas fs put -r` and `nas share` against fakenas.FileStationSession (File Station on a local
+folder): plan and dry run (reads only), folders, parallel uploads, MD5 while streaming vs the NAS's MD5, resume by
+size, partial files sent again, one retry, a mismatch removes the NAS copy, symbolic links and their manifest, the
+free-space refusal, read-only and missing shares; `share list|create` with plan, confirm and read-back; and
+PasswordBackend.upload's on_chunk against a local HTTP server."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import _env
+
+from nas import cli, fs, share
+from nas.errors import AuthFailed, NasError, set_no_input
+from fakenas import FileStationSession, err, ok
+
+_env.use_config({})
+set_no_input(True)
+fs.MD5_POLL = 0
+BASE = tempfile.mkdtemp(dir=_env.TMP)
+WRITES = {"SYNO.FileStation.CreateFolder", "SYNO.FileStation.Upload", "SYNO.FileStation.Delete", "SYNO.Core.Share"}
+LOAD_INFO = {"volumes": [{"id": "volume_1", "vol_path": "/volume1", "status": "normal", "fs_type": "btrfs",
+                          "is_writable": True, "size": {"total": "8000000000000", "used": "2000000000000"}}]}
+
+
+def session():
+    s = FileStationSession(tempfile.mkdtemp(dir=BASE), shares=("archive",), account="ops",
+                           extra=lambda a, m, p: ok(LOAD_INFO) if m == "load_info" else None)
+    return s
+
+
+def put(s, *argv):
+    err_out = io.StringIO()
+    with contextlib.redirect_stderr(err_out):
+        r = fs.fs(s, cli.parse_args(["fs", "put", *argv]))
+    return r[0], r[1], (r[2] if len(r) > 2 else 0), err_out.getvalue()
+
+
+def raises(exc, fn, *a, want=""):
+    try:
+        fn(*a)
+    except exc as e:
+        assert want in str(e), (want, str(e))
+        return e
+    raise AssertionError(f"{fn.__name__}{a} did not raise {exc.__name__}")
+
+
+def writes(s):
+    return [x for x in s.sent if x[0] in WRITES and x[1] not in ("list", "get")]
+
+
+def tree():
+    """dataset/: a, b/c.bin (2 MB), b/d.json, e/ (empty), links: b/latest.bin -> c.bin, top -> b/d.json (absolute)"""
+    root = os.path.join(tempfile.mkdtemp(dir=BASE), "dataset")
+    os.makedirs(os.path.join(root, "b"))
+    os.makedirs(os.path.join(root, "e"))
+    for name, data in (("a", b"alpha\n"), ("b/c.bin", os.urandom(2_000_000)), ("b/d.json", b'{"k": 1}\n')):
+        with open(os.path.join(root, name), "wb") as f:
+            f.write(data)
+    os.symlink("c.bin", os.path.join(root, "b", "latest.bin"))
+    os.symlink(os.path.join(root, "b", "d.json"), os.path.join(root, "top"))
+    return root
+
+
+def md5(path):
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+# 1. dry run: every read, nothing written; the plan lists send / skip / links / folders / space
+s, src = session(), tree()
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--dry-run")
+assert rc == 0 and data["dry_run"] and not writes(s), writes(s)
+assert {(a, m) for a, m, _ in s.sent} <= {("SYNO.API.Info", "query"), ("SYNO.FileStation.List", "list_share"),
+                                         ("SYNO.FileStation.List", "getinfo"), ("SYNO.FileStation.List", "list")}, s.sent
+assert not os.path.exists(s.real("/archive/backup"))
+assert data["root"] == "/archive/backup/dataset" and data["verify"] == "md5" and data["jobs"] == 2, data
+assert [f["local"] for f in data["files"]] == ["a", "b/c.bin", "b/d.json"], data["files"]
+assert {f["action"] for f in data["files"]} == {"new"} and data["folders_to_create"] == [
+    "/archive/backup/dataset", "/archive/backup/dataset/b", "/archive/backup/dataset/e"], data["folders_to_create"]
+assert data["symlinks"] == [{"path": "b/latest.bin", "target": "c.bin"}, {"path": "top", "target": "b/d.json"}], \
+    data["symlinks"]  # an absolute target inside the tree is written relative
+assert data["manifest"] == "/archive/backup/dataset/.nas-put-symlinks.json"
+sp = data["space"]
+assert sp["source"] == "volume_status" and sp["free"] == 4 * 10 ** 12 and sp["reserve"] == 4 * 10 ** 11 and sp["ok"]
+text = "\n".join(lines)
+assert "Dry run: nothing was sent. 3 file(s) would be checked by MD5" in text and "  send   b/c.bin" in text, text
+assert "b/latest.bin -> c.bin" in text and "write  .nas-put-symlinks.json" in text, text
+
+# 2. the upload: folders (also the empty one), files, MD5 checked, links not followed, manifest written
+lines, data, rc, progress = put(s, "-r", src, "/archive/backup")
+top = s.real("/archive/backup/dataset")
+assert rc == 0, lines
+assert os.path.isdir(os.path.join(top, "e")) and md5(os.path.join(top, "b", "c.bin")) == md5(os.path.join(src, "b", "c.bin"))
+assert not os.path.lexists(os.path.join(top, "b", "latest.bin")) and not os.path.lexists(os.path.join(top, "top"))
+man = json.load(open(os.path.join(top, ".nas-put-symlinks.json")))
+assert man["symlinks"] == data["symlinks"] and man["root"] == "dataset", man
+sm = data["summary"]
+assert (sm["files"], sm["sent"], sm["skipped"], sm["failed"], sm["md5_checked"]) == (3, 3, 0, 0, 3), sm
+assert sm["bytes"] == 2_000_000 + 6 + 9 and data["retry"] == [] and data["manifest_status"] == "sent"
+assert all(f["status"] == "sent" and len(f["md5"]) == 32 for f in data["files"]), data["files"]
+assert "[4/4]" in progress and "MB/s  md5 ok" in progress, progress  # one line per file on stderr, manifest too
+md5_starts = [p for a, m, p in s.sent if (a, m) == ("SYNO.FileStation.MD5", "start")]
+assert len(md5_starts) == 4 and all(p["file_path"].startswith("/archive/backup/dataset/") for p in md5_starts)
+assert all(p["taskid"].startswith('"') for a, m, p in s.sent if a == "SYNO.FileStation.MD5" and m != "start"), \
+    "a task id goes to a JSON-format API as a JSON string"
+ups = [p for a, m, p in s.sent if a == "SYNO.FileStation.Upload"]
+assert all(p["overwrite"] == "false" for p in ups[:3]) and ups[3]["overwrite"] == "true", ups  # manifest replaced
+assert "3 files: 3 sent" in lines[-1] and "3 checked by MD5" in lines[-1], lines
+
+# 3. resume: same size is skipped (no upload of a file), a partial file (other size) is sent again with overwrite
+s.sent.clear()
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup")
+assert rc == 0 and data["summary"]["skipped"] == 3 and data["summary"]["sent"] == 0, data["summary"]
+assert [p["path"] for a, m, p in s.sent if a == "SYNO.FileStation.Upload"] == ["/archive/backup/dataset"]  # manifest
+with open(os.path.join(top, "b", "c.bin"), "r+b") as f:
+    f.truncate(123_456)  # what a stopped upload leaves
+s.sent.clear()
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--dry-run")
+row = next(f for f in data["files"] if f["local"] == "b/c.bin")
+assert row["action"] == "resend" and "resend b/c.bin (2.0 MB; 123456 bytes on the NAS)" in "\n".join(lines), lines
+assert data["space"]["to_send"] == 2_000_000 + len(json.dumps(man, indent=2)) + 1, data["space"]
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup")
+assert rc == 0 and data["summary"]["sent"] == 1 and data["summary"]["skipped"] == 2, data["summary"]
+assert os.path.getsize(os.path.join(top, "b", "c.bin")) == 2_000_000
+up = [p for a, m, p in s.sent if a == "SYNO.FileStation.Upload" and p["path"].endswith("/b")]
+assert up == [{"path": "/archive/backup/dataset/b", "create_parents": "true", "overwrite": "true"}], up
+# --force sends every file again
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--force")
+assert data["summary"]["sent"] == 3 and {f["action"] for f in data["files"]} == {"resend"}, data["summary"]
+
+# 4. MD5 mismatch: the file is failed, its NAS copy removed, exit 1 with the retry list; the next run sends it
+s.sent.clear()
+with open(os.path.join(src, "a"), "wb") as f:
+    f.write(b"alpha, changed\n")
+s.md5_override["/archive/backup/dataset/a"] = "0" * 32
+lines, data, rc, progress = put(s, "-r", src, "/archive/backup")
+assert rc == 1 and data["retry"] == ["a"] and data["summary"]["failed"] == 1, data
+row = next(f for f in data["files"] if f["local"] == "a")
+assert row["status"] == "failed" and "MD5 differs" in row["error"] and "the NAS copy was removed" in row["error"], row
+assert not os.path.exists(os.path.join(top, "a")) and ("SYNO.FileStation.Delete", "start") in [x[:2] for x in s.sent]
+assert "FAILED a: MD5 differs" in progress and "Not sent or not verified" in "\n".join(lines), progress
+del s.md5_override["/archive/backup/dataset/a"]
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup")
+assert rc == 0 and next(f for f in data["files"] if f["local"] == "a")["status"] == "sent", data["files"]
+# an MD5 answer without the md5 field: failed with the field names, copy removed
+s.md5_override["/archive/backup/dataset/a"] = None
+os.remove(os.path.join(top, "a"))
+lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--jobs", "1")
+row = next(f for f in data["files"] if f["local"] == "a")
+assert rc == 1 and "finished without an MD5" in row["error"] and "md5" in row["error"], row
+del s.md5_override["/archive/backup/dataset/a"]
+assert put(s, "-r", src, "/archive/backup")[2] == 0
+
+# 5. one retry: a connection error, then success (overwrite on the retry); twice: failed; a DSM error: no retry
+s2, src2 = session(), tree()
+calls = {"n": 0}
+
+
+def flaky(fields, path):
+    if os.path.basename(path) == "c.bin":
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise NasError("HTTP to https://192.0.2.10:5001 failed: ConnectionResetError: reset")
+    return None
+
+
+s2.before_upload = flaky
+lines, data, rc, progress = put(s2, "-r", src2, "/archive/x", "--verify", "size")
+assert rc == 0 and calls["n"] == 2 and "sending it once more" in progress, progress
+assert data["verify"] == "size" and not [x for x in s2.sent if x[0] == "SYNO.FileStation.MD5"]
+s2.before_upload = lambda fields, path: (_ for _ in ()).throw(NasError("HTTP Error 502: Bad Gateway")) \
+    if path.endswith("d.json") else None
+os.remove(s2.real("/archive/x/dataset/b/d.json"))
+lines, data, rc, _ = put(s2, "-r", src2, "/archive/x")
+row = next(f for f in data["files"] if f["local"] == "b/d.json")
+assert rc == 1 and row["status"] == "failed" and "502" in row["error"] and data["retry"] == ["b/d.json"], row
+s2.before_upload = lambda fields, path: err(416) if path.endswith("d.json") else None
+s2.sent.clear()
+lines, data, rc, _ = put(s2, "-r", src2, "/archive/x")
+assert rc == 1 and len([1 for a, m, p in s2.sent if a == "SYNO.FileStation.Upload" and p["path"].endswith("/b")]) == 1
+# a sign-in failure stops the whole run (exit code of the class), naming the resume
+s2.before_upload = lambda fields, path: (_ for _ in ()).throw(AuthFailed("DSM login failed: code 400"))
+e = raises(AuthFailed, put, s2, "-r", src2, "/archive/x", want="the same command resumes")
+assert e.exit_code == 4
+s2.before_upload = None
+
+# 6. --jobs: two uploads in flight at once (a barrier both must reach), never more than N
+s3, src3 = session(), tree()
+for i in range(4):
+    with open(os.path.join(src3, f"f{i}"), "wb") as f:
+        f.write(os.urandom(1000 + i))
+gate, live, peak, lock = threading.Barrier(2, timeout=10), [0], [0], threading.Lock()
+
+
+def parallel(fields, path):
+    with lock:
+        live[0] += 1
+        peak[0] = max(peak[0], live[0])
+    try:
+        if os.path.basename(path) in ("f0", "f1"):
+            gate.wait()  # raises BrokenBarrierError unless both are sent at the same time
+    finally:
+        with lock:
+            live[0] -= 1
+    return None
+
+
+s3.before_upload = parallel
+lines, data, rc, _ = put(s3, "-r", src3, "/archive/p", "--jobs", "2")
+assert rc == 0 and peak[0] == 2 and data["summary"]["sent"] == 7, (peak, data["summary"])
+raises(NasError, put, s3, "-r", src3, "/archive/p", "--jobs", "9", want="--jobs 9: 1 to 8")
+raises(NasError, put, s3, "-r", src3, "/archive/p", "--jobs", "0", want="1 to 8")
+
+# 7. free space: refused before anything is written (5% of the volume kept free); unknown: refused; load_info fallback
+s4, src4 = session(), tree()
+need_ = put(s4, "-r", src4, "/archive/z", "--dry-run")[1]["space"]["to_send"]  # files + the links' manifest
+assert 2_000_015 < need_ < 2_000_400, need_
+s4.volume = {"freespace": 2_000_000, "totalspace": 10 ** 9, "readonly": False}
+raises(NasError, put, s4, "-r", src4, "/archive/z", want="not enough space")
+assert not writes(s4) and not os.path.exists(s4.real("/archive/z"))
+lines, data, rc, _ = put(s4, "-r", src4, "/archive/z", "--dry-run")
+assert rc == 1 and not data["space"]["ok"] and "would refuse" in lines[-1], lines
+s4.volume = {"freespace": need_ + 5 * 10 ** 7, "totalspace": 10 ** 9}  # 50 MB reserve: just enough
+assert put(s4, "-r", src4, "/archive/z", "--dry-run")[1]["space"]["ok"]
+s4.volume = {"freespace": need_ + 5 * 10 ** 7 - 1, "totalspace": 10 ** 9}
+assert not put(s4, "-r", src4, "/archive/z", "--dry-run")[1]["space"]["ok"]
+s4.volume = None  # no volume_status: load_info of the share's volume (real_path /volume1/...)
+real_rec = s4._record
+s4._record = lambda p: dict(real_rec(p), additional=dict(real_rec(p)["additional"], real_path="/volume1" + p)) \
+    if p.count("/") == 1 else real_rec(p)
+lines, data, rc, _ = put(s4, "-r", src4, "/archive/z", "--dry-run")
+assert data["space"]["source"] == "load_info" and data["space"]["free"] == 6 * 10 ** 12, data["space"]
+assert data["space"]["volume"] == "/volume1" and "free space on /volume1" in "\n".join(lines)
+s4.extra = None
+raises(NasError, put, s4, "-r", src4, "/archive/z", want="could not read the free space")
+assert not writes(s4)
+
+# 8. shares: missing, read-only; DEST_DIR or the folder is a file on the NAS
+s5, src5 = session(), tree()
+raises(NasError, put, s5, "-r", src5, "/nosuch/x", want="no shared folder 'nosuch'")
+s5.share_right["archive"] = "RO"
+raises(NasError, put, s5, "-r", src5, "/archive/x", want="ops can only read /archive")
+s5.share_right["archive"] = "RW"
+with open(s5.real("/archive/file"), "w") as f:
+    f.write("x")
+raises(NasError, put, s5, "-r", src5, "/archive/file", want="is a file on the NAS")
+os.makedirs(s5.real("/archive/y/dataset/b/c.bin"))
+raises(NasError, put, s5, "-r", src5, "/archive/y", want="a folder where it has a file")
+raises(NasError, put, s5, "-r", src5, "/", want="/SHARE or /SHARE/dir")
+assert not writes(s5)
+
+# 9. symbolic links: outside the tree refused unless followed; followed = content sent; loops refused; odd names
+s6, src6 = session(), tree()
+outside = os.path.join(BASE, "outside.txt")
+with open(outside, "w") as f:
+    f.write("outside\n")
+os.symlink(outside, os.path.join(src6, "ext"))
+raises(NasError, put, s6, "-r", src6, "/archive/l", want="points outside")
+assert not writes(s6)
+lines, data, rc, _ = put(s6, "-r", src6, "/archive/l", "--follow-symlinks")
+top6 = s6.real("/archive/l/dataset")
+assert rc == 0 and open(os.path.join(top6, "ext")).read() == "outside\n" and data["symlinks"] == [], data
+assert md5(os.path.join(top6, "b", "latest.bin")) == md5(os.path.join(src6, "b", "c.bin"))
+assert not os.path.exists(os.path.join(top6, ".nas-put-symlinks.json")) and data["manifest"] is None
+os.symlink("..", os.path.join(src6, "b", "up"))
+raises(NasError, put, s6, "-r", src6, "/archive/l", "--follow-symlinks", want="a loop")
+os.remove(os.path.join(src6, "b", "up"))
+os.symlink("missing", os.path.join(src6, "dangling"))
+raises(NasError, put, s6, "-r", src6, "/archive/l", "--follow-symlinks", want="target does not exist")
+os.remove(os.path.join(src6, "dangling"))
+with open(os.path.join(src6, 'say "hi"'), "w") as f:
+    f.write("x")
+raises(NasError, put, s6, "-r", src6, "/archive/l", "--follow-symlinks", want="double quote")
+os.remove(os.path.join(src6, 'say "hi"'))
+os.remove(os.path.join(src6, "ext"))
+with open(os.path.join(src6, ".nas-put-symlinks.json"), "w") as f:
+    f.write("{}")
+raises(NasError, put, s6, "-r", src6, "/archive/l", want="has a file of that name")
+
+# 10. options and the single-file put: a folder needs -r; -r options need a folder; --verify md5 / --dry-run
+s7 = session()
+one = os.path.join(BASE, "one.txt")
+with open(one, "wb") as f:
+    f.write(b"one\n")
+raises(NasError, put, s7, src, "/archive", want="is a folder: nas fs put -r")
+raises(NasError, put, s7, one, "/archive", "--jobs", "2", want="--jobs goes with nas fs put -r")
+raises(NasError, fs.fs, s7, cli.parse_args(["fs", "ls", "/archive", "-r"]), want="--recursive goes with nas fs put")
+lines, data, rc, _ = put(s7, one, "/archive", "--dry-run")
+assert data["dry_run"] and not writes(s7) and "Dry run" in lines[-1], lines
+lines, data = fs.fs(s7, cli.parse_args(["fs", "put", one, "/archive", "--verify", "md5"]))
+assert data == {"local": one, "path": "/archive/one.txt", "bytes": 4, "md5": hashlib.md5(b"one\n").hexdigest()}, data
+s7.md5_override["/archive/one.txt"] = "f" * 32
+raises(NasError, fs.fs, s7, cli.parse_args(["--force", "fs", "put", one, "/archive", "--verify", "md5"]),
+       want="send it again with --force")
+assert fs.fs(s7, cli.parse_args(["fs", "put", "-r", one, "/archive/sub"]))[1]["path"] == "/archive/sub/one.txt"
+del s7.apis["SYNO.FileStation.MD5"]
+raises(NasError, put, s7, "-r", src, "/archive/q", want="SYNO.FileStation.MD5 not registered")
+assert put(s7, "-r", src, "/archive/q", "--verify", "size")[2] == 0
+
+# 11. cli.main: put -r through the whole CLI, --json on stdout, progress on stderr
+s8 = session()
+cli.open_session = lambda *a, **k: s8
+s8.close = lambda: None
+out, errs = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+    rc = cli.main(["--json", "fs", "put", "-r", src, "/archive/cli", "--jobs", "3"])
+doc = json.loads(out.getvalue())
+assert rc == 0 and doc["summary"]["sent"] == 3 and doc["jobs"] == 3 and "md5 ok" in errs.getvalue(), (rc, doc)
+
+# 12. share list / create: plan, dry run, confirm, read back with the account's access
+s9 = session()
+lines, data = share.share(s9, cli.parse_args(["share"]))
+assert [r["name"] for r in data["shares"]] == ["archive"] and data["shares"][0]["access"] == "RW", data
+r0 = data["shares"][0]
+assert (r0["path"], r0["volume"], r0["recycle_bin"], r0["encrypted"], r0["free_bytes"]) == (
+    "/archive", "/volume1", False, False, 4 * 10 ** 12), r0
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--desc", "nightly", "--recycle-bin"]))
+assert rc == 3 and not data["applied"] and "Not applied: add --yes" in lines[-1] and "copies" not in s9.shares
+assert data["call"]["params"]["shareinfo"] == {"name": "copies", "vol_path": "/volume1", "desc": "nightly",
+                                               "name_org": "", "enable_recycle_bin": True,
+                                               "recycle_bin_admin_only": True}, data["call"]
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--dry-run", "--yes"]))
+assert rc == 0 and data["dry_run"] and not [x for x in s9.sent if x[:2] == ("SYNO.Core.Share", "create")]
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--desc", "nightly", "--recycle-bin",
+                                                  "--yes"]))
+assert rc == 0 and data["applied"] and data["access"] == "RW" and "ops can read and write /copies" in lines, lines
+sent = [p for a, m, p in s9.sent if (a, m) == ("SYNO.Core.Share", "create")]
+assert len(sent) == 1 and sent[0]["name"] == "copies", sent
+assert data["read_back"]["recycle_bin"] is True and data["read_back"]["description"] == "nightly"
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "COPIES", "--yes"]), want="exists")
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "bad/name", "--yes"]), want="letters, digits")
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "x", "--vol", "/volume9"]), want="no volume")
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "x", "--vol", "volume1"]), want="/volume1")
+raises(NasError, share.share, s9, cli.parse_args(["share", "list", "--desc", "x"]), want="goes with nas share create")
+raises(NasError, share.share, s9, cli.parse_args(["share", "create"]), want="usage: nas share create NAME")
+# the account cannot write to the new folder: said, with the next step, exit 1
+s9.share_right["ro"] = "RO"
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "ro", "--yes"]))
+assert rc == 1 and data["applied"] and data["access"] == "RO", data
+assert "ops cannot write to /ro (File Station reports RO)" in lines[-1] and "Edit > Permissions" in lines[-1], lines
+# a read-back that differs from the plan: exit 1
+real_call = s9.call
+
+
+def drop_desc(api, method, params=None, version=None, timeout=None):
+    got = real_call(api, method, params, version, timeout)
+    if (api, method) == ("SYNO.Core.Share", "list"):
+        got = ok({"shares": [dict(x, desc="") for x in got["data"]["shares"]]})
+    return got
+
+
+s9.call = drop_desc
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "other", "--desc", "x", "--yes"]))
+assert rc == 1 and "description: '', asked 'x'" in "\n".join(lines), lines
+s9.call = real_call
+# two writable volumes: --vol is needed; a crashed one is not offered
+LOAD_INFO["volumes"].append({"id": "volume_2", "vol_path": "/volume2", "status": "normal", "is_writable": True})
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "x"]), want="--vol: /volume1, /volume2")
+LOAD_INFO["volumes"][1]["status"] = "crashed"
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "x", "--vol", "/volume2"]), want="crashed")
+assert share.share(s9, cli.parse_args(["share", "create", "x", "--dry-run"]))[1]["volume"] == "/volume1"
+LOAD_INFO["volumes"].pop()
+# without SYNO.Core.Share list (not an administrator): File Station's view, the unknown fields null
+s9.call = lambda api, method, params=None, version=None, timeout=None: err(105) if api == "SYNO.Core.Share" else \
+    real_call(api, method, params, version, timeout)
+lines, data = share.share(s9, cli.parse_args(["share", "list"]))
+assert data["errors"] and data["shares"][0]["description"] is None and data["shares"][0]["access"] == "RW", data
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "y", "--yes"]), want="needs an administrator")
+s9.call = real_call
+
+
+# 13. PasswordBackend.upload: fields before the file, the body streamed, on_chunk sees every byte; an exception from
+# on_chunk stops the request
+class Upload(BaseHTTPRequestHandler):
+    got = []
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n)
+        Upload.got.append((self.path, self.headers.get("Content-Type"), body))
+        out = b'{"success": true, "data": {}}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Upload)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+from nas.backends import PasswordBackend  # noqa: E402
+b = PasswordBackend([f"http://127.0.0.1:{srv.server_address[1]}"], use_cache=False)
+b.origin, b._sid, b._info = b.origins[0], "sid1", {"SYNO.FileStation.Upload": {"path": "entry.cgi", "minVersion": 1,
+                                                                                 "maxVersion": 3}}
+big = os.path.join(BASE, "big.bin")
+with open(big, "wb") as f:
+    f.write(os.urandom(3 * (1 << 20) + 17))
+h, seen = hashlib.md5(), []
+r = b.upload("SYNO.FileStation.Upload", "upload", 2, {"path": "/archive", "create_parents": "true",
+                                                       "overwrite": "false"}, big,
+             on_chunk=lambda c: (h.update(c), seen.append(len(c))))
+path_, ctype, body = Upload.got[-1]
+assert r["ok"] and h.hexdigest() == md5(big) and sum(seen) == os.path.getsize(big) and len(seen) == 4, (r, seen)
+assert body.index(b'name="overwrite"') < body.index(b'name="file"; filename="big.bin"') and open(big, "rb").read() in body
+assert "_sid=sid1" in path_ and "multipart/form-data" in ctype
+
+
+def boom(c):
+    raise fs._Stopped("stopped")
+
+
+raises(NasError, b.upload, "SYNO.FileStation.Upload", "upload", 2, {"path": "/archive"}, big, 60, boom)
+srv.shutdown()
+print(f"fs put / share checks ok (python {sys.version.split()[0]})")

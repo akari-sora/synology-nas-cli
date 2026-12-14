@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:share-list",
+  "title": "nas --json share list",
+  "type": "object",
+  "required": [
+    "shares",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "shares": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/share"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "volume",
+        "real_path",
+        "description",
+        "recycle_bin",
+        "encrypted",
+        "encryption",
+        "access",
+        "free_bytes",
+        "total_bytes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "File Station path /NAME"
+        },
+        "volume": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "real_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null when SYNO.Core.Share list could not be read"
+        },
+        "recycle_bin": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "encrypted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "encryption": {
+          "type": [
+            "integer",
+            "boolean",
+            "string",
+            "null"
+          ],
+          "description": "as DSM reports it"
+        },
+        "access": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "File Station share_right of the signed-in account: RW or RO"
+        },
+        "free_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

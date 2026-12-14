@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-put",
+  "title": "nas --json fs put LOCAL_FILE DEST_DIR",
+  "type": "object",
+  "required": [
+    "local",
+    "path",
+    "bytes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "local": {
+      "type": "string",
+      "description": "absolute local path"
+    },
+    "path": {
+      "type": "string",
+      "description": "File Station path of the uploaded file"
+    },
+    "bytes": {
+      "type": "integer"
+    },
+    "md5": {
+      "type": "string",
+      "description": "--verify md5: the MD5 both sides agree on"
+    },
+    "dry_run": {
+      "type": "boolean"
+    }
+  }
+}

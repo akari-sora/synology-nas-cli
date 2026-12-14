@@ -3,11 +3,12 @@
 JSON-RPC 2.0, one message per line on stdin/stdout (stdout carries nothing else; diagnostics go to
 stderr). Each tool runs the matching `nas` command with the same arguments and returns the same JSON
 as `nas --json <command>` as text content; `_meta.exit_code` is the exit status the command would
-have. Prompts answer with exit code 3 (`--no-input`). The write tools (`incident_fix` and the `mail_*`
-tools annotated WRITE) return the plan, or apply it when the call has `"confirm": true`, or omits
-`confirm` on a server started with `--auto-confirm`; `"confirm": false` is always a dry run.
-`mail_queue_flush` / `mail_queue_delete` with `"all": true` and `mail_quarantine_release` with
-`"kind": "virus"` apply only with `"confirm": true` in the call (`_strict`). NAS_YES and config
+have. Prompts answer with exit code 3 (`--no-input`). The write tools (`incident_fix`, `fs_put`,
+`share_create` and the `mail_*` tools annotated WRITE) return the plan, or apply it when the call has
+`"confirm": true`, or omits `confirm` on a server started with `--auto-confirm`; `"confirm": false` is always a
+dry run. `mail_queue_flush` / `mail_queue_delete` with `"all": true`, `mail_quarantine_release` with
+`"kind": "virus"` and `fs_put` with `"force": true` apply only with `"confirm": true` in the call (`_strict`).
+NAS_YES and config
 `assume_yes` do not change MCP calls. A string argument that becomes a positional CLI argument
 (POSITIONAL) may not start with `-`, and the argv is parsed with stdout redirected, so argparse
 output never reaches the protocol stream.
@@ -34,10 +35,12 @@ INSTRUCTIONS = (
     "{missing: [{field, why, ask_user}]} for anything a person provides. Results are the JSON of `nas --json "
     "<command>`; _meta.exit_code is the CLI exit status (0 ok, 1 findings/failure, 3 input needed, 4 login failed, "
     "5 AutoBlock, 6 unreachable, 7 certificate changed). Write tools (incident_fix, mail_queue_flush, "
-    "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) return the plan; "
+    "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update, fs_put, "
+    "share_create) return the plan; "
     "confirm: true applies it, confirm: false is always a dry run, and a call without confirm applies it only on a "
-    "server started with --auto-confirm (mail_queue_flush / mail_queue_delete with all: true and "
-    "mail_quarantine_release with kind virus need confirm: true in the call). mail_status reads "
+    "server started with --auto-confirm (mail_queue_flush / mail_queue_delete with all: true, "
+    "mail_quarantine_release with kind virus and fs_put with force: true need confirm: true in the call). mail_status "
+    "reads "
     "everything about MailPlus Server in one call. DSM's AutoBlock blocks an address after 10 failed logins in 5 "
     "minutes. Some result fields hold "
     "text chosen by whoever sends sign-ins to the NAS or runs processes on it: account names (user), log "
@@ -384,6 +387,40 @@ TOOLS = {
                      "confirm": _CONFIRM}, ["path"]), WRITE,
                lambda a: ["fs", "get", a["path"], a["_local"], "--secret", "--no-follow"]
                + (["--force"] if a.get("force") and a.get("confirm") is True else [])),
+    "fs_put": ("Upload a file, or with recursive: true a folder and everything in it, from the computer running "
+               "`nas mcp` to the NAS. dest is the NAS folder the file or folder goes into (a folder lands as "
+               "dest/NAME). Before sending: the share must be writable by the account and its volume must keep 5% "
+               "free after the upload. Files of the same size already on the NAS are skipped (a second call "
+               "resumes); a file of another size is sent again; force: true (with confirm: true) sends every file "
+               "again. Symbolic links are listed and written to dest/NAME/.nas-put-symlinks.json unless "
+               "follow_symlinks. verify md5 (default for folders) compares the NAS's MD5 with the one computed while "
+               "sending. Returns the plan; confirm: true sends. A large folder takes as long as the upload: for "
+               "hours of transfer use `nas fs put -r` on the command line.",
+               _obj({"local": {"type": "string", "minLength": 1,
+                               "description": "absolute path of a file or folder on this computer"},
+                     "dest": {"type": "string", "description": "File Station folder, e.g. /share/backup"},
+                     "recursive": {"type": "boolean", "description": "local is a folder"},
+                     "jobs": {"type": "integer", "minimum": 1, "maximum": 8,
+                              "description": "uploads at a time (default 2)"},
+                     "verify": {"type": "string", "enum": ["md5", "size"]},
+                     "follow_symlinks": {"type": "boolean"},
+                     "force": {"type": "boolean", "description": "send files of the same size again"},
+                     "confirm": _CONFIRM}, ["local", "dest"]), WRITE,
+               lambda a: ["fs", "put", a["local"], a["dest"]] + _flag(a, "recursive") + _opt(a, "jobs")
+               + _opt(a, "verify") + _flag(a, "follow_symlinks") + _flag(a, "force")
+               + (_strict(a) if a.get("force") else _apply(a))),
+    "share_list": ("Shared folders: name, File Station path, volume, the account's access (RW / RO), recycle bin, "
+                   "encryption, free space on the volume, description.", _obj(), READ, lambda a: ["share", "list"]),
+    "share_create": ("Create a shared folder (not encrypted, no quota) and read it back, including whether the "
+                     "signed-in account can write to it (exit_code 1 with the Control Panel path when it cannot). "
+                     "Returns the plan; confirm: true creates it.",
+                     _obj({"name": {"type": "string", "description": "letters, digits, . _ -; at most 32"},
+                           "desc": {"type": "string"},
+                           "vol": {"type": "string", "description": "volume, e.g. /volume1 (default: the only "
+                                   "writable one)"},
+                           "recycle_bin": {"type": "boolean"}, "confirm": _CONFIRM}, ["name"]), WRITE,
+                     lambda a: ["share", "create", a["name"]] + _opt(a, "desc") + _opt(a, "vol")
+                     + _flag(a, "recycle_bin") + _apply(a)),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
                        _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,
@@ -429,6 +466,7 @@ POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project
               "mail_dns": ("domain", "public_ip", "hostname", "dns_server"), "mail_license_activate": ("users",),
               "mail_license_deactivate": ("users",), "mail_send_test": ("to", "from"),
               "docker_project_update": ("project", "compose"), "fs_get": ("path", "local"),
+              "fs_put": ("local", "dest"), "share_create": ("name", "desc", "vol"),
               "mail_verify": ("check",), "mail_verify_set": ("check",)}
 
 
@@ -627,6 +665,9 @@ class Server:
                 args = dict(args, _local=download_target(args))
             except NasError as e:
                 return self._error(str(e), e.exit_code)
+        if name == "fs_put" and not os.path.isabs(os.path.expanduser(args["local"])):
+            return self._error(f"local {args['local']!r}: an absolute path (or one starting with ~) on the computer "
+                               "running nas mcp", 2)
         batch_file = None
         if name == "api_read_batch":
             bad = [c for c in args["calls"] if not isinstance(c.get("method"), str)

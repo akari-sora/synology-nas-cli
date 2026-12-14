@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from . import (__version__, alert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
-               rootexec, selfmon, storage, tasks, upgrade)
+               rootexec, selfmon, share, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -45,7 +45,9 @@ COMMANDS = {
                          "run | enable | disable | delete (--yes) NAME|ID"),
     "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | put LOCAL_FILE "
-                  "DEST_DIR | rm PATH --yes"),
+                  "DEST_DIR | put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] [--dry-run] | rm PATH --yes"),
+    "share": (share.share, "shared folders: list (volume, access, recycle bin, encryption, free space) | create NAME "
+                           "[--desc TEXT] [--vol /volumeN] [--recycle-bin] (plan; --yes applies, then read back)"),
     "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
                         "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
                         "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
@@ -67,6 +69,32 @@ COMMANDS = {
 }
 
 EPILOGS = {
+    "share": """  nas share [list]       every shared folder the account can see: volume, the account's access (RW / RO),
+                         recycle bin, encryption, free space on its volume, description
+  nas share create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--dry-run] [--yes]
+                         prints the plan (the exact SYNO.Core.Share create call); --dry-run sends nothing; --yes,
+                         NAS_YES=1 or y at the prompt creates it; without a terminal or with --no-input and without
+                         --yes it exits 3. Then the list is read again: volume, description and recycle bin are
+                         compared with what was asked, and File Station's share_right tells whether the signed-in
+                         account can write to it (exit 1 with the Control Panel path when it cannot).
+                         Not encrypted, no quota; --vol may be left out when only one volume is writable.""",
+    "fs": """put -r LOCAL_DIR DEST_DIR: LOCAL_DIR's own folder goes into DEST_DIR (a/ into /SHARE/backup makes
+/SHARE/backup/a), with every folder and regular file under it. Before anything is sent: the shared folder must be
+writable by the signed-in account, its volume must keep 5% of its size free after the upload (list_share
+volume_status, else load_info), and nothing in the tree may be a link pointing outside LOCAL_DIR (unless
+--follow-symlinks). Then:
+  same size on the NAS      skipped (that is the resume: run the same command again after a stop)
+  different size on the NAS sent again, replacing the NAS copy (a partial file from a stopped upload); --force
+                            sends every file again
+  missing                   sent
+--jobs N (default 2, at most 8) uploads at a time, each in its own HTTP connection on the same session.
+--verify md5 (default with -r): the MD5 of each file is computed while it is sent and compared with the MD5 the NAS
+computes (SYNO.FileStation.MD5); a mismatch removes the NAS copy and marks the file failed. --verify size: sizes only.
+A connection error, HTTP error or dropped session is retried once per file. Failed files are listed at the end
+(exit 1); running the same command again sends them. One line per file on stderr: time, MB/s, check.
+Symbolic links are not followed: they are listed, and written to DEST_DIR/NAME/.nas-put-symlinks.json
+(path -> relative target) so a restore can recreate them. --follow-symlinks sends what they point at instead.
+--dry-run: what would be sent, skipped and checked; sends nothing.""",
     "root-exec": """  nas root-exec --script fix-perms.sh [--stage-dir /docker/.nas-cli-deploy]
   echo 'synoacltool -get /volume1/docker/app/db' | nas root-exec --script -
 
@@ -288,7 +316,8 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "fs":
             sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
             sp.add_argument("paths", nargs="*", metavar="PATH",
-                            help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR")
+                            help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR; "
+                                 "put -r: LOCAL_DIR DEST_DIR")
             sp.add_argument("--secret", action="store_true",
                             help="get: write LOCAL with mode 600 (other downloads: 0666 minus the umask); not to stdout")
             sp.add_argument("--no-follow", action="store_true",
@@ -298,6 +327,25 @@ def build_parser() -> argparse.ArgumentParser:
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")
             sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
+            sp.add_argument("-r", "--recursive", action="store_true",
+                            help="put: LOCAL_DIR and everything in it (see below)")
+            sp.add_argument("--jobs", type=int, metavar="N",
+                            help=f"put -r: uploads at a time (default 2, at most {fs.MAX_JOBS})")
+            sp.add_argument("--verify", choices=["md5", "size"],
+                            help="put: compare the NAS's MD5 with the one computed while sending (default with -r), "
+                                 "or the size only (default for one file)")
+            sp.add_argument("--follow-symlinks", action="store_true",
+                            help="put -r: send what symbolic links point at instead of listing them")
+            sp.add_argument("--dry-run", action="store_true", help="put: list what would be sent; send nothing")
+        if name == "share":
+            sp.add_argument("action", nargs="?", choices=["list", "create"], default="list")
+            sp.add_argument("name", nargs="?", metavar="NAME",
+                            help="create: the new shared folder (letters, digits, . _ -; at most 32)")
+            sp.add_argument("--desc", metavar="TEXT", help="create: description")
+            sp.add_argument("--vol", metavar="/volumeN", help="create: the volume (default: the only writable one)")
+            sp.add_argument("--recycle-bin", action="store_true",
+                            help="create: turn the recycle bin on (administrators only); default off")
+            sp.add_argument("--dry-run", action="store_true", help="create: print the plan; send nothing")
         if name == "mail":
             sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
             sp.add_argument("rest", nargs="*", metavar="ARG",
@@ -512,6 +560,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if extra:
         if args.cmd == "api" and all("=" in x and not x.startswith("-") for x in extra):
             args.params += extra
+        elif args.cmd == "fs" and not any(x.startswith("-") for x in extra):
+            args.paths = list(args.paths or []) + extra  # `fs put -r SRC DEST`: paths after an option
         else:
             parser.error("unrecognized arguments: " + " ".join(extra))
     args.json = args.json or "--json" in found

@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-put-tree",
+  "title": "nas --json fs put -r LOCAL_DIR DEST_DIR",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "local",
+    "dest",
+    "root",
+    "dry_run",
+    "verify",
+    "jobs",
+    "follow_symlinks",
+    "force",
+    "space",
+    "folders_to_create",
+    "symlinks",
+    "manifest",
+    "not_sent",
+    "files"
+  ],
+  "properties": {
+    "local": {
+      "type": "string"
+    },
+    "dest": {
+      "type": "string"
+    },
+    "root": {
+      "type": "string",
+      "description": "DEST_DIR/NAME: where the tree lands"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "verify": {
+      "enum": [
+        "md5",
+        "size"
+      ]
+    },
+    "jobs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    },
+    "follow_symlinks": {
+      "type": "boolean"
+    },
+    "force": {
+      "type": "boolean"
+    },
+    "space": {
+      "type": "object",
+      "required": [
+        "free",
+        "total",
+        "volume",
+        "source",
+        "reserve",
+        "to_send",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "free": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "bytes free on the share's volume"
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "volume": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "/volumeN, when real_path shows it"
+        },
+        "source": {
+          "enum": [
+            "volume_status",
+            "load_info",
+            null
+          ],
+          "description": "list_share volume_status, or load_info (size.total - size.used)"
+        },
+        "reserve": {
+          "type": "integer",
+          "description": "bytes kept free: 5% of total (of free when total is unknown)"
+        },
+        "to_send": {
+          "type": "integer",
+          "description": "bytes of the files to send plus the links' manifest"
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "to_send <= free - reserve"
+        }
+      }
+    },
+    "folders_to_create": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "symlinks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "relative"
+          }
+        }
+      }
+    },
+    "manifest": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "File Station path of .nas-put-symlinks.json, when there are links"
+    },
+    "manifest_status": {
+      "enum": [
+        "sent",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "not_sent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "sent",
+        "bytes",
+        "skipped",
+        "failed",
+        "seconds",
+        "mb_per_s",
+        "md5_checked"
+      ],
+      "properties": {
+        "files": {
+          "type": "integer"
+        },
+        "sent": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "skipped": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "mb_per_s": {
+          "type": "number"
+        },
+        "md5_checked": {
+          "type": "integer"
+        }
+      }
+    },
+    "retry": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "local paths not sent or not verified; the same command sends them"
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "local",
+        "bytes",
+        "action",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File Station path"
+        },
+        "local": {
+          "type": "string",
+          "description": "path relative to LOCAL_DIR"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "action": {
+          "enum": [
+            "new",
+            "resend",
+            "skip"
+          ],
+          "description": "resend: another size on the NAS (or --force); skip: same size"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "skipped",
+            "sent",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "mb_per_s": {
+          "type": "number"
+        },
+        "md5": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
