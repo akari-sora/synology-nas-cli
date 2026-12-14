@@ -96,7 +96,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### GitLab リリースまたはローカルチェックアウトから `pip` でインストール
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.5.0/synology-nas-cli-v1.5.0.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.6.0/synology-nas-cli-v1.6.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -228,16 +228,16 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 
 ### MCP サーバー（`nas mcp`）
 
-`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、26 個のツール（`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`api_read`）を公開します。
+`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、42 個のツール（`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`mail_status`、`mail_queue`、`mail_queue_flush`、`mail_queue_delete`、`mail_log`、`mail_quarantine`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_antispam_update`、`api_read`）を公開します。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm
 ```
 
-`incident_fix` は、呼び出しに `confirm: true` がある場合、または `--auto-confirm` 付きで起動されたサーバー上で `confirm` の指定がない場合に計画を適用します。`confirm: false` は常にドライランになります。`NAS_YES` と `assume_yes` は MCP 呼び出しの挙動を変えません。`setup` ツールは設定にまだ存在しないフィールドを埋め、`op:`、`keychain`、`env` の認証情報ソースを受け付けます。すでに有効になっている値（設定ファイル、`NAS_ORIGINS` などの環境変数、またはサーバーの `--lan-origin`）に対する `origins`、`user`、`password_source`、`otp_source`、`tls`、`allowed_networks`、`stage_dir`、`webhook_file` の変更、および `command:` ソースの設定は、コマンドラインの `nas setup` から行います（MCP ツールはフィールド名を示して終了コード 2 を返します）。ビルトインのデフォルト値（`tls` の `pin`、`otp_source` の `op`）は設定済みとはみなされません。パブリックな `allowed_networks` エントリの追加もコマンドラインから行います。`user`、`descr`、ログの `text`、`cmdline`、ファイル名などのフィールドには、NAS へサインインを送信した人物や NAS 上でプロセスを実行した人物が選んだテキストがそのまま入ります。
+`incident_fix` は、呼び出しに `confirm: true` がある場合、または `--auto-confirm` 付きで起動されたサーバー上で `confirm` の指定がない場合に計画を適用します。`confirm: false` は常にドライランになります。`mail_*` の書き込みツール（`mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`）も同じです。`mail_queue_delete` に `all: true`（キュー内のすべてのメール）を指定した場合は、`--auto-confirm` のサーバーでも呼び出しに `confirm: true` が必要です。`NAS_YES` と `assume_yes` は MCP 呼び出しの挙動を変えません。`setup` ツールは設定にまだ存在しないフィールドを埋め、`op:`、`keychain`、`env` の認証情報ソースを受け付けます。すでに有効になっている値（設定ファイル、`NAS_ORIGINS` などの環境変数、またはサーバーの `--lan-origin`）に対する `origins`、`user`、`password_source`、`otp_source`、`tls`、`allowed_networks`、`stage_dir`、`webhook_file` の変更、および `command:` ソースの設定は、コマンドラインの `nas setup` から行います（MCP ツールはフィールド名を示して終了コード 2 を返します）。ビルトインのデフォルト値（`tls` の `pin`、`otp_source` の `op`）は設定済みとはみなされません。パブリックな `allowed_networks` エントリの追加もコマンドラインから行います。`user`、`descr`、ログの `text`、`cmdline`、ファイル名などのフィールドには、NAS へサインインを送信した人物や NAS 上でプロセスを実行した人物が選んだテキストがそのまま入ります。
 
-Claude Code、Claude Desktop、Cursor、Codex 向けの全ツール一覧、スキーマ、および設定方法: [`docs/MCP.md`](docs/MCP.md)。
+Claude Code、Claude Desktop、Cursor、Codex、Google Antigravity 向けの全ツール一覧、スキーマ、および設定方法: [`docs/MCP.md`](docs/MCP.md)。
 
 ### エージェントスキルのインストーラー
 
@@ -268,7 +268,7 @@ Windows PowerShell の場合:
 
 ## NAS を変更する操作
 
-- NAS を変更するコマンド: `incident fix`（確認を求める、または `--yes`）、`incident contain`（`--yes` で `SIGSTOP` を送信、`--stop-sync` でパッケージを停止、`--release` で解除）、`incident rescue`（確認を求める、または `--yes`: 凍結、一時的な root タスク、キャプチャフォルダの作成）、`upgrade`（`--yes` なしでも `.pat` をアップロードして PreCheck を実行した後にアップロードを削除します。`--yes` でインストールを実行）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` は確認を求める、または `--yes`）、`root-exec`（root でスクリプトを実行）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` は確認を求める、または `--yes`）、`login --save` / `logout --forget`（ローカルのキーチェーンのみ）、`trust --reset`（ローカルファイルのみ）、および `--allow-write` 付きの `api`。`ransom-scan`、`incident --scan`、`incident fix --ransom-scan` は NAS 上に一時的な File Station 検索タスクを作成します（完了後に停止・クリーンアップされます）。`nas api` は `--allow-write`、`--yes`、または `NAS_YES=1` が指定された場合にのみ読み取り以外のメソッドを送信します。
+- NAS を変更するコマンド: `incident fix`（確認を求める、または `--yes`）、`incident contain`（`--yes` で `SIGSTOP` を送信、`--stop-sync` でパッケージを停止、`--release` で解除）、`incident rescue`（確認を求める、または `--yes`: 凍結、一時的な root タスク、キャプチャフォルダの作成）、`upgrade`（`--yes` なしでも `.pat` をアップロードして PreCheck を実行した後にアップロードを削除します。`--yes` でインストールを実行）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` は確認を求める、または `--yes`）、`root-exec`（root でスクリプトを実行）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` は確認を求める、または `--yes`）、`mail queue flush|delete`、`mail quarantine KIND release|delete`、`mail antispam-update`（確認を求める、または `--yes`。`--dry-run` は何も送信しません）、`login --save` / `logout --forget`（ローカルのキーチェーンのみ）、`trust --reset`（ローカルファイルのみ）、および `--allow-write` 付きの `api`。`ransom-scan`、`incident --scan`、`incident fix --ransom-scan` は NAS 上に一時的な File Station 検索タスクを作成します（完了後に停止・クリーンアップされます）。`nas api` は `--allow-write`、`--yes`、または `NAS_YES=1` が指定された場合にのみ読み取り以外のメソッドを送信します。
 - `--yes`、`NAS_YES=1`、および設定の `assume_yes: true` は CLI のすべての確認に対して yes と応答します。これにより、`incident fix` は計画を適用し（`--upgrade` 指定時は注意事項付きの PreCheck を含め DSM をインストールして NAS を再起動、`--rotate-password` 指定時はパスワードを変更）、`upgrade` は PreCheck 後にインストールして NAS を再起動し、`incident contain` は候補プロセスを凍結し（`--stop-sync` 指定時はパッケージも停止）、`incident rescue` は各ステップを実行し、`api` は `--allow-write` 指定時と同様に書き込みメソッドを送信します。`nas mcp` はこれらではなく、各呼び出しの `confirm` と `--auto-confirm` から確認結果を取得します。
 - `incident fix --dry-run` は送信予定のすべての書き込み呼び出しを表示します。計画には常に `current -> new`（変更前 -> 変更後）の値が表示されます。
 - パスワード、SID、SynoToken が画面に出力されることはありません。`nas api` は生の DSM 出力を表示するためシリアル番号やアカウント名が含まれる場合がありますが、その他のコマンドはそれらをフィルタリングします。
@@ -281,6 +281,8 @@ Windows PowerShell の場合:
 
 コンテナ、ファイル、root スクリプト、システム設定: `nas docker ps|images|projects|logs CONTAINER`（コンテナのイメージ、状態とヘルス、CPU、メモリ、ポート。コンテナの環境変数は出力しません）、`nas docker project get|build|start|stop|delete NAME`（`get` は機密に見える compose の行を注記に置き換え、`--show-compose` で原文を表示。`build`／`start`／`stop` は docker compose の出力を表示し、終了コードはストリーム末尾の `Exit Code` です）、`nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`（compose ファイルの bind mount のホスト側フォルダを先に作成します。Container Manager は存在しないフォルダを拒否します。共有フォルダ内に作ったフォルダは ACL を継承し、PostgreSQL のように権限を確認するイメージは拒否するため、`--no-acl` で root により ACL なし・モード 755 で作成します。ステージングフォルダ（`--stage-dir`）が必要で、パスにシンボリックリンクやファイルがあればそのフォルダは拒否し、既存のフォルダは変更しません）、`nas fs ls|mkdir|get|put|rm`（File Station のパス。`rm` には `--yes` が必要）、`nas root-exec --script FILE`（root でスクリプトを一度実行し、出力と終了コードを返します。実行中はすべての DSM 管理者がスクリプトを読めるため、パスワード・トークン・鍵を含めないでください。機密に見える行は `--force` なしでは拒否されます（ベストエフォートのヒントです））、`nas net static IFACE IP/PREFIX --gateway GW --dns DNS`／`nas net dhcp IFACE`（既定では計画のみ表示。`--yes` で NAS 自身が設定をバックアップして適用し、20 秒後に新しいアドレス、ゲートウェイ、デフォルトルートを確認、失敗すれば変更前の設定（DHCP なら DHCP、そうでなければ以前のアドレス・マスク・ゲートウェイ・DNS）に戻します。読み戻した結果が要求どおりのときだけ成功とします）、`nas time [set --timezone ZONE --ntp SERVER]`、`nas task list|create-root|run|enable|disable|delete`（タスクスケジューラ。`nas-` で始まる名前は一時タスク用に予約。`list` で機密に見える先頭行は注記に置き換え、`--show-script` でスクリプト全体を表示）。`nas health` の「利用可能メモリ」は回収可能なキャッシュを含み、swap 使用量も表示します。`nas status` は CPU と搭載／利用可能メモリを表示します（DSM API はメモリモジュール情報を提供しません）。`nas pkg default-volume` は DSM の 4502（「スペースの準備ができていません」、例: ボリュームが background_optimizing 中）を説明します。
 
+MailPlus Server: `nas mail`（`nas mail status` と同じ）は 1 回のサインインで、パッケージと初期設定の状態、クラスターの健全性、SMTP／IMAP／POP3 の設定、ホスト名、ドメイン、使用中のライセンス数、キューの件数、迷惑メール対策とウイルス対策の状態と脅威の件数、MailPlus Server 自身の診断を読み取ります。読み取りに失敗した項目は `errors` に入り、コマンドは中断しません。`problems` には対応が必要な項目（未インストール、パッケージ停止中、初期設定未完了、クラスター異常、SMTP 無効）が入り、どちらかが空でなければ終了コードは 1 です。`nas mail queue`、`nas mail log [--since 24h]`（メールごとのログ、新しい順）、`nas mail quarantine [virus|content|moderation]`、`nas mail reported [spam|ham]`、`nas mail domains|users|aliases|license|diagnose|security` は読み取りのみです。書き込み `nas mail queue flush|delete ID...|--all`、`nas mail quarantine KIND release|delete UID...`、`nas mail antispam-update` はまず計画（各メールの送信者、受信者、件名と、実際に送る API 呼び出し）を表示します。ID は最新の一覧と照合され、不明な ID があれば何も送信せずに中止します。`--dry-run` は何も送信せず、`--yes` で適用して結果を読み直します。送信者、受信者、件名などはメールを送った人が決める値なので、データとして扱ってください。`nas pkg install` はパッケージセンターの情報を先に読み、足りない依存パッケージ（例: MailPlus Server には Perl）を先にインストールします。依存パッケージが古い場合や競合するパッケージがインストール済みの場合はインストール前に中止し、インストールタスクが完了したのにパッケージが現れない場合は、タイムアウトではなく考えられる原因を表示します。
+
 ### ドキュメント一覧
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — AI エージェント向けのステップバイステップ手順書（`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`）。
@@ -292,7 +294,7 @@ Windows PowerShell の場合:
 - [`docs/ALERTS.md`](docs/ALERTS.md) — アラートコード、Webhook ペイロード、レシーバー、およびデプロイ方法（`alert-deploy`、手動 DSM タスク、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` が依拠している DSM 7 Web API の仕様上の癖とパラメータエンコーディング規則。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI および MCP `_meta.exit_code` の終了コード定義（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time`、`task-list` の JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change` の JSON Schema。
 - [`llms.txt`](llms.txt) — LLM エージェント向けのエントリーポイントインデックス。
 
 ## License

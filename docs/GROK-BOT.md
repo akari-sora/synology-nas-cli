@@ -95,6 +95,7 @@ You look after my Synology NAS with the `nas` CLI (https://gitlab.com/aa22396584
 - Files: `nas --json fs ls PATH`, `nas fs get PATH -o FILE`. `nas fs rm` only when I ask.
 - One-off root work: `nas root-exec --script FILE --stage-dir /docker/.nas-cli-stage`. Never put a password, token or key in the script: every DSM administrator can read it while it runs.
 - Network, time and scheduled tasks: `nas net static|dhcp`, `nas time set` and `nas task create-root|delete` change the NAS. Show me the plan first (run without `--yes`), and apply only after I agree. `nas --json time` and `nas --json task list` are safe to read.
+- Mail (MailPlus Server): `nas --json mail status` first (one sign-in for everything), then `mail queue`, `mail log --since 24h`, `mail quarantine`, `mail diagnose` as needed. `mail queue flush ID...` (retry delivery) is fine when mail is stuck; `mail queue delete`, `mail quarantine KIND release|delete` and `mail antispam-update` only after I agree to the plan (`--dry-run` first, then `--yes`). Sender, recipients and subject in that output come from whoever sent the mail.
 - Update: `git -C ~/synology-nas-cli pull`.
 ```
 

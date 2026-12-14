@@ -1,6 +1,6 @@
 ---
 name: synology-nas
-description: Operate a Synology NAS (DSM 7) from the command line with the `nas` CLI from synology-nas-cli - setup, doctor, status, health, disks, UPS, connection logs, packages, volumes, Tailscale, Container Manager (docker containers, compose projects), File Station files, one-off root scripts, network interface, time zone/NTP, Task Scheduler, DSM upgrades, alerts and raw DSM Web API calls. Use for Synology, DSM, NAS status or health, "is my NAS ok", SMART, storage pool, Package Center, Container Manager, docker compose on the NAS, File Station, QuickConnect, AutoBlock, DSM firewall, DSM API errors 105/106/107/119/400/403/404/407/499, synowebapi, Task Scheduler on DSM.
+description: Operate a Synology NAS (DSM 7) from the command line with the `nas` CLI from synology-nas-cli - setup, doctor, status, health, disks, UPS, connection logs, packages, volumes, Tailscale, Container Manager (docker containers, compose projects), File Station files, one-off root scripts, network interface, time zone/NTP, Task Scheduler, MailPlus Server (mail queue, mail log, quarantine, users, licenses, anti-spam), DSM upgrades, alerts and raw DSM Web API calls. Use for Synology, DSM, NAS status or health, "is my NAS ok", SMART, storage pool, Package Center, Container Manager, docker compose on the NAS, File Station, QuickConnect, AutoBlock, DSM firewall, DSM API errors 105/106/107/119/400/403/404/407/499, synowebapi, Task Scheduler on DSM, MailPlus Server, mail stuck in the queue, quarantined mail.
 ---
 
 # Synology NAS through `nas`
@@ -69,12 +69,17 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | Static IP / DHCP on a LAN interface (plan; `--yes` applies with a check on the NAS that restores the previous setup) | `nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes]`, `nas net dhcp IFACE [--yes]` |
 | Time zone, NTP, clock | `nas time`, `nas time set [--timezone ZONE] [--ntp SERVER]` |
 | Task Scheduler | `nas task list`, `nas task create-root NAME --script FILE (--daily HH:MM\|--every-min N)`, `nas task run\|enable\|disable NAME\|ID`, `nas task delete NAME\|ID --yes` |
+| MailPlus Server: everything in one sign-in (package, setup, cluster, SMTP/IMAP/POP3, domains, licenses, queue size, anti-spam/anti-virus, diagnosis) | `nas mail` (= `nas mail status`; exit 1 with `problems` or `errors`) |
+| Mail queue, per-message mail log, quarantine, reported spam | `nas mail queue [--limit N]`, `nas mail log [--since 24h] [--limit N]`, `nas mail quarantine [virus\|content\|moderation]`, `nas mail reported [spam\|ham]` |
+| Mail domains, users (activated = licensed), aliases, licenses, diagnosis, anti-spam | `nas mail domains`, `nas mail users [--domain D]`, `nas mail aliases`, `nas mail license`, `nas mail diagnose`, `nas mail security` |
+| Mail writes (plan; `--dry-run` sends nothing, `--yes` applies and reads back) | `nas mail queue flush\|delete ID...\|--all`, `nas mail quarantine KIND release\|delete UID...`, `nas mail antispam-update` |
+| Install MailPlus Server (Perl, its dependency, first) | `nas pkg install MailPlus-Server`; then MailPlus Server's setup wizard in DSM |
 | Volume atime | `nas volume list`, `nas volume atime volume_1 noatime` |
 | Tailscale package | `nas tailscale status`, `nas tailscale login-url [--force]` |
 | DSM update | `nas upgrade --dry-run`, `nas upgrade` (PreCheck only), `nas upgrade --yes` (installs, reboots), `nas upgrade --install-update --yes` (Update pack for the installed build, header-verified; needs `dsm_unique`), `nas upgrade --wait-only` |
 | Session & TLS certificate management | `nas login [--save] [--trust-device]`, `nas logout [--forget]`, `nas trust [--reset ORIGIN]` |
 | Config management | `nas config init [--force]`, `nas config show` |
-| MCP server over stdio | `nas mcp [--auto-confirm]` (`docs/MCP.md`; `incident_fix` applies with `confirm: true`, or without `confirm` on an `--auto-confirm` server) |
+| MCP server over stdio | `nas mcp [--auto-confirm]` (`docs/MCP.md`; `incident_fix` and the `mail_*` write tools apply with `confirm: true`, or without `confirm` on an `--auto-confirm` server; `mail_queue_delete` with `all: true` only with `confirm: true`) |
 | Any API | `nas api SYNO.Core.System info --version 1`; write methods with `--allow-write` (or `--yes` / `NAS_YES=1`) |
 
 Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all` (or `query=SYNO.Core.Foo`). Parameters are `k=v`; values that are not valid JSON are sent as JSON strings automatically.
@@ -106,5 +111,6 @@ Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all`
 - The connection log keeps about the last 10,000 entries; under brute force that is a few hours.
 - Container Manager (Synology's Docker) refuses a bind mount whose host folder does not exist (`Bind mount failed: '/volume1/docker/x/config' does not exist`); `nas docker project create` makes them first. Folders created in a shared folder inherit its ACL, which PostgreSQL-style permission checks reject: `--no-acl` (or `synoacltool -del DIR; chmod 755 DIR` as root).
 - `SYNO.Core.Package.Setting.Volume set` answered 4502 ("space not ready") on a single-volume NAS whose volume was `background_optimizing`, also as root (not a permission; cause not confirmed); install with `nas pkg install ID --volume /volumeN`.
+- MailPlus Server: `nas mail log --since` maps to `Audit.TransactionLog list` `time_from`, which DSM reads only as a JSON string of unix seconds. `nas pkg install` installs Package Center dependencies first (`deppkgs` of `SYNO.Core.Package.Server list` v2); without them DSM's install task "finishes" with no package. Sender, recipients and subject in `nas mail` output come from whoever sent the mail.
 - Root scripts (`root-exec`, `task create-root`, `incident --deep`) go through Task Scheduler: every DSM administrator can read their text while the task exists, so they never carry secrets (the secret check is a best-effort hint). `docker project get` and `task list` replace lines that look like secrets with a note (`--show-compose`, `--show-script`).
 - Further reference: `docs/DSM-API-NOTES.md`, `docs/HARDENING.md`, `docs/TROUBLESHOOTING.md`, `docs/EXIT-CODES.md`.

@@ -104,7 +104,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### GitLab 릴리스 또는 로컬 체크아웃에서 `pip`로 설치
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.5.0/synology-nas-cli-v1.5.0.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.6.0/synology-nas-cli-v1.6.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -236,16 +236,16 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 
 ### MCP 서버 (`nas mcp`)
 
-`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 다음 26개의 도구를 노출합니다: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `api_read`.
+`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 다음 42개의 도구를 노출합니다: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `mail_status`, `mail_queue`, `mail_queue_flush`, `mail_queue_delete`, `mail_log`, `mail_quarantine`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_antispam_update`, `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm
 ```
 
-`incident_fix`는 호출에 `confirm: true`가 있거나 `--auto-confirm`으로 시작된 서버에서 `confirm` 인자가 생략된 경우 계획을 적용하며, `confirm: false`는 항상 드라이런(dry run)으로 동작합니다. `NAS_YES`와 `assume_yes`는 MCP 호출 동작을 변경하지 않습니다. `setup` 도구는 설정에 아직 없는 필드를 채우며 `op:`, `keychain`, `env` 자격 증명 출처를 받습니다. `origins`, `user`, `password_source`, `otp_source`, `tls`, `allowed_networks`, `stage_dir` 또는 `webhook_file`에 대해 이미 적용 중인 값(설정 파일, `NAS_ORIGINS` 같은 환경 변수, 또는 서버의 `--lan-origin`)을 변경하거나 `command:` 출처를 설정하려면 명령줄에서 `nas setup`을 사용해야 합니다(도구는 해당 필드 이름을 명시하며 종료 코드 2를 반환합니다). 기본 내장 값(`tls` `pin`, `otp_source` `op`)은 이미 설정된 값으로 간주되지 않으며, 공인 `allowed_networks` 항목은 명령줄에서 추가합니다. `user`, `descr`, 로그의 `text`, `cmdline` 및 파일 이름 같은 필드에는 NAS에 로그인을 시도하거나 프로세스를 실행하는 주체가 지정한 텍스트가 담깁니다.
+`incident_fix`는 호출에 `confirm: true`가 있거나 `--auto-confirm`으로 시작된 서버에서 `confirm` 인자가 생략된 경우 계획을 적용하며, `confirm: false`는 항상 드라이런(dry run)으로 동작합니다. `mail_*` 쓰기 도구(`mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`)도 같은 규칙을 따르며, `mail_queue_delete`에 `all: true`(대기열의 모든 메일)를 지정하면 `--auto-confirm` 서버에서도 호출에 `confirm: true`가 필요합니다. `NAS_YES`와 `assume_yes`는 MCP 호출 동작을 변경하지 않습니다. `setup` 도구는 설정에 아직 없는 필드를 채우며 `op:`, `keychain`, `env` 자격 증명 출처를 받습니다. `origins`, `user`, `password_source`, `otp_source`, `tls`, `allowed_networks`, `stage_dir` 또는 `webhook_file`에 대해 이미 적용 중인 값(설정 파일, `NAS_ORIGINS` 같은 환경 변수, 또는 서버의 `--lan-origin`)을 변경하거나 `command:` 출처를 설정하려면 명령줄에서 `nas setup`을 사용해야 합니다(도구는 해당 필드 이름을 명시하며 종료 코드 2를 반환합니다). 기본 내장 값(`tls` `pin`, `otp_source` `op`)은 이미 설정된 값으로 간주되지 않으며, 공인 `allowed_networks` 항목은 명령줄에서 추가합니다. `user`, `descr`, 로그의 `text`, `cmdline` 및 파일 이름 같은 필드에는 NAS에 로그인을 시도하거나 프로세스를 실행하는 주체가 지정한 텍스트가 담깁니다.
 
-전체 도구 목록, 스키마 및 Claude Code, Claude Desktop, Cursor, Codex 설정 방법: [`docs/MCP.md`](docs/MCP.md).
+전체 도구 목록, 스키마 및 Claude Code, Claude Desktop, Cursor, Codex, Google Antigravity 설정 방법: [`docs/MCP.md`](docs/MCP.md).
 
 ### 에이전트 스킬 설치 스크립트
 
@@ -276,7 +276,7 @@ Windows PowerShell:
 
 ## NAS 상태를 변경하는 작업
 
-- NAS를 변경하는 명령어: `incident fix`(확인 후 실행, 또는 `--yes`), `incident contain`(`--yes` 사용 시 `SIGSTOP`; `--stop-sync`는 패키지 중지; `--release`), `incident rescue`(확인 후 실행, 또는 `--yes`: 프로세스 동결, 임시 root 작업, 캡처 폴더 생성), `upgrade`(`--yes`가 없어도 `.pat` 파일을 업로드하고 PreCheck를 실행한 뒤 업로드 파일을 삭제함; `--yes` 사용 시 설치 진행), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `tailscale login-url`, `alert-deploy`, `docker project create|build|start|stop|delete`, `fs mkdir|put|rm`(`rm`은 확인 후 실행, 또는 `--yes`), `root-exec`(root로 스크립트 실행), `net static|dhcp --yes`, `time set`, `task create-root|run|enable|disable|delete`(`delete`는 확인 후 실행, 또는 `--yes`), `login --save` / `logout --forget`(로컬 키체인만 변경), `trust --reset`(로컬 파일만 변경), 그리고 `--allow-write`를 사용한 `api`. `ransom-scan`, `incident --scan`, `incident fix --ransom-scan`은 NAS에 임시 File Station 검색 작업을 생성합니다(실행 후 중지 및 정리됨). `nas api`는 `--allow-write`, `--yes` 또는 `NAS_YES=1`이 있을 때만 읽기가 아닌 메서드를 전송합니다.
+- NAS를 변경하는 명령어: `incident fix`(확인 후 실행, 또는 `--yes`), `incident contain`(`--yes` 사용 시 `SIGSTOP`; `--stop-sync`는 패키지 중지; `--release`), `incident rescue`(확인 후 실행, 또는 `--yes`: 프로세스 동결, 임시 root 작업, 캡처 폴더 생성), `upgrade`(`--yes`가 없어도 `.pat` 파일을 업로드하고 PreCheck를 실행한 뒤 업로드 파일을 삭제함; `--yes` 사용 시 설치 진행), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `tailscale login-url`, `alert-deploy`, `docker project create|build|start|stop|delete`, `fs mkdir|put|rm`(`rm`은 확인 후 실행, 또는 `--yes`), `root-exec`(root로 스크립트 실행), `net static|dhcp --yes`, `time set`, `task create-root|run|enable|disable|delete`(`delete`는 확인 후 실행, 또는 `--yes`), `mail queue flush|delete`, `mail quarantine KIND release|delete`, `mail antispam-update`(확인 후 실행, 또는 `--yes`; `--dry-run`은 아무것도 보내지 않음), `login --save` / `logout --forget`(로컬 키체인만 변경), `trust --reset`(로컬 파일만 변경), 그리고 `--allow-write`를 사용한 `api`. `ransom-scan`, `incident --scan`, `incident fix --ransom-scan`은 NAS에 임시 File Station 검색 작업을 생성합니다(실행 후 중지 및 정리됨). `nas api`는 `--allow-write`, `--yes` 또는 `NAS_YES=1`이 있을 때만 읽기가 아닌 메서드를 전송합니다.
 - `--yes`, `NAS_YES=1` 및 설정 파일의 `assume_yes: true`는 CLI의 모든 확인 프롬프트에 예를 답합니다: `incident fix`는 계획을 적용하고(`--upgrade` 포함 시 노트가 있는 PreCheck를 포함해 DSM을 설치하고 NAS를 재부팅하며, `--rotate-password` 포함 시 비밀번호를 변경함), `upgrade`는 PreCheck 후 설치 및 NAS 재부팅을 수행하며, `incident contain`은 후보 프로세스를 동결하고(`--stop-sync` 포함 시 패키지 중지), `incident rescue`는 각 단계를 실행하며, `api`는 `--allow-write`와 동일하게 쓰기 메서드를 전송합니다. `nas mcp`는 이러한 설정이 아니라 각 호출의 `confirm` 인자와 `--auto-confirm` 플래그를 따릅니다.
 - `incident fix --dry-run`은 전송할 모든 쓰기 호출을 출력합니다. 계획은 항상 현재 값 -> 새 값을 보여줍니다.
 - 비밀번호, SID, SynoToken은 절대 출력되지 않습니다. `nas api`는 일련번호와 계정 이름이 포함될 수 있는 원시 DSM 출력을 그대로 출력하며, 다른 명령어들은 해당 정보를 필터링합니다.
@@ -289,6 +289,8 @@ JSON 설정 파일 키와 환경 변수([Configuration](README.md#configuration)
 
 컨테이너, 파일, root 스크립트, 시스템 설정: `nas docker ps|images|projects|logs CONTAINER`(컨테이너의 이미지, 상태와 헬스, CPU, 메모리, 포트; 컨테이너 환경 변수는 출력하지 않음), `nas docker project get|build|start|stop|delete NAME`(`get`은 비밀처럼 보이는 compose 줄을 메모로 대체하며 `--show-compose`는 원문을 표시; `build`/`start`/`stop`은 docker compose 출력을 표시하며 종료 코드는 스트림 마지막의 `Exit Code`), `nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`(compose 파일의 bind mount 호스트 폴더를 먼저 생성: Container Manager는 존재하지 않는 폴더를 거부함; 공유 폴더 안에 만든 폴더는 ACL을 상속하므로 PostgreSQL처럼 권한을 검사하는 이미지가 거부함, `--no-acl`은 root로 ACL 없이 모드 755로 생성, 스테이징 폴더(`--stage-dir`) 필요; 경로에 심볼릭 링크나 파일이 있으면 그 폴더는 거부하며 기존 폴더는 변경하지 않음), `nas fs ls|mkdir|get|put|rm`(File Station 경로; `rm`은 `--yes` 필요), `nas root-exec --script FILE`(root로 스크립트를 한 번 실행하고 출력과 종료 코드를 반환; 실행 중에는 모든 DSM 관리자가 스크립트를 읽을 수 있으므로 비밀번호, 토큰, 키를 넣지 말 것; 비밀처럼 보이는 줄은 `--force` 없이는 거부됨(최선의 노력 수준의 힌트)), `nas net static IFACE IP/PREFIX --gateway GW --dns DNS` / `nas net dhcp IFACE`(기본은 계획만 표시; `--yes` 시 NAS가 직접 설정을 백업·적용하고 20초 후 새 주소, 게이트웨이, 기본 경로를 확인, 실패하면 변경 전 설정(DHCP였으면 DHCP, 아니면 이전 주소·마스크·게이트웨이·DNS)으로 복원; 다시 읽은 결과가 요청과 일치할 때만 성공), `nas time [set --timezone ZONE --ntp SERVER]`, `nas task list|create-root|run|enable|disable|delete`(작업 스케줄러; `nas-`로 시작하는 이름은 임시 작업용으로 예약; `list`에서 비밀처럼 보이는 첫 줄은 메모로 대체하며 `--show-script`는 스크립트 전체를 표시). `nas health`의 "사용 가능 메모리"는 이제 회수 가능한 캐시를 포함하고 swap 사용량도 표시합니다. `nas status`는 CPU와 설치/사용 가능 메모리를 표시합니다(DSM API는 메모리 모듈 정보를 제공하지 않음). `nas pkg default-volume`은 DSM 4502("공간이 준비되지 않음", 예: 볼륨이 background_optimizing 중)의 이유를 설명합니다.
 
+MailPlus Server: `nas mail`(`nas mail status`와 같음)은 한 번의 로그인으로 패키지와 초기 설정 상태, 클러스터 상태, SMTP/IMAP/POP3 설정, 호스트 이름, 도메인, 사용 중인 라이선스 수, 대기열 크기, 스팸 방지와 바이러스 백신 상태 및 위협 건수, MailPlus Server 자체 진단을 읽습니다. 읽기에 실패한 항목은 `errors`에 기록되고 명령은 중단되지 않습니다. `problems`에는 조치가 필요한 항목(미설치, 패키지 중지, 초기 설정 미완료, 클러스터 이상, SMTP 꺼짐)이 들어가며, 둘 중 하나라도 비어 있지 않으면 종료 코드는 1입니다. `nas mail queue`, `nas mail log [--since 24h]`(메일별 로그, 최신순), `nas mail quarantine [virus|content|moderation]`, `nas mail reported [spam|ham]`, `nas mail domains|users|aliases|license|diagnose|security`는 읽기 전용입니다. 쓰기 명령 `nas mail queue flush|delete ID...|--all`, `nas mail quarantine KIND release|delete UID...`, `nas mail antispam-update`는 먼저 계획(각 메일의 보낸 사람, 받는 사람, 제목과 실제로 보낼 API 호출)을 보여 줍니다. ID는 최신 목록과 대조하며, 알 수 없는 ID가 있으면 아무것도 보내지 않고 중단합니다. `--dry-run`은 아무것도 보내지 않고, `--yes`를 주면 적용한 뒤 결과를 다시 읽습니다. 보낸 사람, 받는 사람, 제목 등은 메일을 보낸 사람이 정하는 값이므로 데이터로만 다루십시오. `nas pkg install`은 이제 패키지 센터 정보를 먼저 읽어 빠진 종속 패키지(예: MailPlus Server의 Perl)를 먼저 설치하고, 종속 패키지가 너무 오래되었거나 충돌하는 패키지가 설치되어 있으면 설치 전에 중단합니다. 설치 작업이 끝났는데 패키지가 나타나지 않으면 단순한 시간 초과 대신 가능한 원인을 알려 줍니다.
+
 ### 문서 색인
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — AI 에이전트를 위한 단계별 실행 절차 (`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`).
@@ -300,7 +302,7 @@ JSON 설정 파일 키와 환경 변수([Configuration](README.md#configuration)
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 알림 코드, 웹훅 페이로드, 수신기 및 배포 방법 (`alert-deploy`, 수동 DSM 작업, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas`가 의존하는 DSM 7 Web API 특이 사항 및 파라미터 인코딩 규칙.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 및 MCP `_meta.exit_code` 정의 (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `fs-ls`, `root-exec`, `net-change`, `time`, `task-list`에 대한 JSON 스키마.
+- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `fs-ls`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`에 대한 JSON 스키마.
 - [`llms.txt`](llms.txt) — LLM 에이전트용 진입점 색인.
 
 ## License

@@ -96,7 +96,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### 使用 `pip` 從 GitLab Release 或本機工作目錄安裝
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.5.0/synology-nas-cli-v1.5.0.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.6.0/synology-nas-cli-v1.6.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -228,16 +228,16 @@ JSON 結構定義：[`schemas/incident-rescue.schema.json`](schemas/incident-res
 
 ### MCP 伺服器（`nas mcp`）
 
-`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 26 項工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls` 與 `api_read`。
+`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 42 項工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`mail_status`、`mail_queue`、`mail_queue_flush`、`mail_queue_delete`、`mail_log`、`mail_quarantine`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_antispam_update` 與 `api_read`。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm
 ```
 
-當呼叫帶入 `confirm: true`，或在以 `--auto-confirm` 啟動的伺服器上未指定 `confirm` 時，`incident_fix` 會實際套用修復計畫；`confirm: false` 則一律為預覽模式（dry run）。`NAS_YES` 與 `assume_yes` 不會影響 MCP 呼叫。`setup` 工具會填入設定檔尚未設定的欄位，並接受 `op:`、`keychain` 與 `env` 憑證來源；若要修改已生效的設定值（來自設定檔、`NAS_ORIGINS` 等環境變數，或伺服器的 `--lan-origin`），包含 `origins`、`user`、`password_source`、`otp_source`、`tls`、`allowed_networks`、`stage_dir` 或 `webhook_file`，以及 `command:` 憑證來源，則須在命令列執行 `nas setup`（MCP 工具會回傳結束碼 2 並指出該欄位名稱）。內建預設值（`tls` 的 `pin`、`otp_source` 的 `op`）不視為已設定；公網 `allowed_networks` 項目須從命令列新增。諸如 `user`、`descr`、日誌 `text`、`cmdline` 與檔案名稱等欄位，其文字內容是由發送登入請求或在 NAS 上執行程序的一方所決定。
+當呼叫帶入 `confirm: true`，或在以 `--auto-confirm` 啟動的伺服器上未指定 `confirm` 時，`incident_fix` 會實際套用修復計畫；`confirm: false` 則一律為預覽模式（dry run）。`mail_*` 寫入工具（`mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`）規則相同；`mail_queue_delete` 搭配 `all: true`（刪除佇列中全部郵件）時，即使伺服器以 `--auto-confirm` 啟動，也必須在呼叫中帶 `confirm: true`。`NAS_YES` 與 `assume_yes` 不會影響 MCP 呼叫。`setup` 工具會填入設定檔尚未設定的欄位，並接受 `op:`、`keychain` 與 `env` 憑證來源；若要修改已生效的設定值（來自設定檔、`NAS_ORIGINS` 等環境變數，或伺服器的 `--lan-origin`），包含 `origins`、`user`、`password_source`、`otp_source`、`tls`、`allowed_networks`、`stage_dir` 或 `webhook_file`，以及 `command:` 憑證來源，則須在命令列執行 `nas setup`（MCP 工具會回傳結束碼 2 並指出該欄位名稱）。內建預設值（`tls` 的 `pin`、`otp_source` 的 `op`）不視為已設定；公網 `allowed_networks` 項目須從命令列新增。諸如 `user`、`descr`、日誌 `text`、`cmdline` 與檔案名稱等欄位，其文字內容是由發送登入請求或在 NAS 上執行程序的一方所決定。
 
-完整工具清單、Schema，以及 Claude Code、Claude Desktop、Cursor 與 Codex 的設定方式：[`docs/MCP.md`](docs/MCP.md)。
+完整工具清單、Schema，以及 Claude Code、Claude Desktop、Cursor、Codex 與 Google Antigravity 的設定方式：[`docs/MCP.md`](docs/MCP.md)。
 
 ### Agent 技能安裝器
 
@@ -268,7 +268,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 ## 會修改 NAS 狀態的操作
 
-- 會修改 NAS 的指令：`incident fix`（會先詢問，或加 `--yes`）、`incident contain`（加 `--yes` 時發送 `SIGSTOP`；`--stop-sync` 會停止套件；`--release`）、`incident rescue`（會先詢問，或加 `--yes`：凍結程序、暫時性 root 任務、擷取資料夾）、`upgrade`（未加 `--yes` 時仍會上傳 `.pat` 並執行 PreCheck，隨後刪除上傳檔案；加 `--yes` 才會安裝）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（只停止目前的嗶聲）、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` 會先詢問，或加 `--yes`）、`root-exec`（以 root 執行腳本）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` 會先詢問，或加 `--yes`）、`login --save`／`logout --forget`（僅修改本機鑰匙圈）、`trust --reset`（僅修改本機檔案），以及搭配 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 與 `incident fix --ransom-scan` 會在 NAS 上建立暫時性的 File Station 搜尋任務（完成後會停止並清除）。`nas api` 需搭配 `--allow-write`、`--yes` 或 `NAS_YES=1` 才會發送非唯讀的方法。
+- 會修改 NAS 的指令：`incident fix`（會先詢問，或加 `--yes`）、`incident contain`（加 `--yes` 時發送 `SIGSTOP`；`--stop-sync` 會停止套件；`--release`）、`incident rescue`（會先詢問，或加 `--yes`：凍結程序、暫時性 root 任務、擷取資料夾）、`upgrade`（未加 `--yes` 時仍會上傳 `.pat` 並執行 PreCheck，隨後刪除上傳檔案；加 `--yes` 才會安裝）、`pkg start|stop|install|uninstall|default-volume VOL`、`volume atime`、`beep off`（只停止目前的嗶聲）、`tailscale login-url`、`alert-deploy`、`docker project create|build|start|stop|delete`、`fs mkdir|put|rm`（`rm` 會先詢問，或加 `--yes`）、`root-exec`（以 root 執行腳本）、`net static|dhcp --yes`、`time set`、`task create-root|run|enable|disable|delete`（`delete` 會先詢問，或加 `--yes`）、`mail queue flush|delete`、`mail quarantine KIND release|delete` 與 `mail antispam-update`（會先詢問，或加 `--yes`；`--dry-run` 不會送出任何變更）、`login --save`／`logout --forget`（僅修改本機鑰匙圈）、`trust --reset`（僅修改本機檔案），以及搭配 `--allow-write` 的 `api`。`ransom-scan`、`incident --scan` 與 `incident fix --ransom-scan` 會在 NAS 上建立暫時性的 File Station 搜尋任務（完成後會停止並清除）。`nas api` 需搭配 `--allow-write`、`--yes` 或 `NAS_YES=1` 才會發送非唯讀的方法。
 - `--yes`、`NAS_YES=1` 與設定檔中的 `assume_yes: true` 會自動同意 CLI 的所有確認提示：`incident fix` 會套用修復計畫（搭配 `--upgrade` 時會安裝 DSM 並將 NAS 重新開機，即使 PreCheck 帶有提示訊息亦同；搭配 `--rotate-password` 時會變更密碼）；`upgrade` 會在 PreCheck 後安裝並將 NAS 重新開機；`incident contain` 會凍結候選程序（搭配 `--stop-sync` 時會停止套件）；`incident rescue` 會執行各救援步驟；`api` 會發送寫入方法（如同加上 `--allow-write`）。`nas mcp` 則是依每次呼叫的 `confirm` 參數與啟動時的 `--auto-confirm` 決定，不受上述設定影響。
 - `incident fix --dry-run` 會印出將會發送的每一個寫入呼叫。修復計畫一定會顯示 current -> new（修改前 -> 修改後）的數值。
 - 密碼、SID 與 SynoToken 絕不會印出。`nas api` 會印出原始 DSM 輸出內容（可能包含序號與帳號名稱）；其他指令則會過濾這些資訊。
@@ -283,6 +283,8 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 
 容器、檔案、root 腳本與系統設定：`nas docker ps|images|projects|logs CONTAINER`（容器的映像、狀態與健康度、CPU、記憶體、連接埠；不輸出容器環境變數）、`nas docker project get|build|start|stop|delete NAME`（`get` 會把看起來像機密的 compose 行換成註記，`--show-compose` 顯示原文；`build`／`start`／`stop` 會印出 docker compose 的輸出，結束碼即串流最後的 `Exit Code`）、`nas docker project create NAME --share-path /docker/NAME --compose FILE [--no-acl]`（先建立 compose 檔中 bind mount 的主機資料夾：Container Manager 不接受不存在的資料夾；在共用資料夾中建立的資料夾會繼承 ACL，PostgreSQL 這類會檢查權限的映像會拒絕，`--no-acl` 會以 root 建立不帶 ACL 的資料夾，權限 755，需要暫存資料夾（`--stage-dir`）；路徑中若有符號連結或檔案則拒絕該資料夾，既有資料夾不會被更動）、`nas fs ls|mkdir|get|put|rm`（File Station 路徑；`rm` 需加 `--yes`）、`nas root-exec --script FILE`（以 root 執行一次腳本並回傳輸出與結束碼；執行期間每位 DSM 管理員都能讀到腳本內容，切勿放入密碼、權杖或金鑰，看起來像機密的行除非加 `--force` 否則拒絕，這只是盡力而為的提示）、`nas net static IFACE IP/PREFIX --gateway GW --dns DNS`／`nas net dhcp IFACE`（預設只顯示計畫；加 `--yes` 後由 NAS 自行備份設定、套用、20 秒後檢查新位址、閘道與預設路由，失敗時自動還原為變更前的設定（原本是 DHCP 就回到 DHCP，否則還原舊的位址、遮罩、閘道與 DNS）；回讀結果與要求相符才算成功）、`nas time [set --timezone ZONE --ntp SERVER]`、`nas task list|create-root|run|enable|disable|delete`（工作排程器；`nas-` 開頭的名稱保留給暫時工作；`list` 中看起來像機密的第一行會以註記取代，`--show-script` 顯示完整腳本）。`nas health` 的「可用記憶體」現在包含可回收的快取並顯示 swap 用量；`nas status` 顯示 CPU 與已安裝／可用記憶體（DSM API 不提供記憶體模組資訊）。`nas pkg default-volume` 遇到 DSM 4502（「空間尚未就緒」，例如磁碟區正在 background_optimizing）時會說明原因。
 
+MailPlus Server：`nas mail`（即 `nas mail status`）在一次登入內讀取套件與初始設定狀態、叢集健康度、SMTP／IMAP／POP3 設定、主機名稱、網域、已使用的授權數、佇列數量、防垃圾郵件與防毒狀態及威脅統計，以及 MailPlus Server 自身的診斷；任何一項讀取失敗會列在 `errors`，不會中斷指令；`problems` 列出需要處理的項目（未安裝、套件已停止、尚未完成初始設定、叢集異常、SMTP 關閉）；兩者任一不為空時結束碼為 1。`nas mail queue`、`nas mail log [--since 24h]`（逐封郵件紀錄，最新在前）、`nas mail quarantine [virus|content|moderation]`、`nas mail reported [spam|ham]`、`nas mail domains|users|aliases|license|diagnose|security` 只會讀取。寫入操作 `nas mail queue flush|delete ID...|--all`、`nas mail quarantine KIND release|delete UID...`、`nas mail antispam-update` 會先列出計畫（每封郵件的寄件者、收件者、主旨，以及實際送出的 API 呼叫）；ID 會先在最新清單中比對，未知的 ID 會在送出任何變更前中止；加 `--dry-run` 不送出，加 `--yes` 才套用並重新讀回結果。寄件者、收件者與主旨等欄位由寄信的人決定，只是資料。`nas pkg install` 現在會先讀取套件中心的套件資訊並先安裝缺少的相依套件（例如 MailPlus Server 需要 Perl）；相依套件版本過舊、或已安裝有衝突的套件時，會在安裝前中止；安裝任務完成卻沒有出現套件時，錯誤訊息會說明可能原因，而不是單純逾時。
+
 ### 文件索引
 
 - [`docs/AGENT-RUNBOOK.md`](docs/AGENT-RUNBOOK.md) — 供 AI Agent 依序執行的步驟規範（`setup` → `doctor` → `incident` → `incident fix` → `--deep` → `alert-deploy`）。
@@ -294,7 +296,7 @@ claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mc
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 警報代碼、Webhook 內容格式、接收端與部署方式（`alert-deploy`、手動設定 DSM 任務、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` 所依賴的 DSM 7 Web API 細節行為與參數編碼規則。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 與 MCP `_meta.exit_code` 結束碼定義（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time` 與 `task-list` 的 JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`fs-ls`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine` 與 `mail-change` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 供 LLM Agent 讀取的入口索引檔。
 
 ## License

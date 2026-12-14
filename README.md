@@ -25,6 +25,7 @@ Not affiliated with Synology Inc. "Synology", "DSM" and "QuickConnect" are trade
 - [`nas incident fix`](#nas-incident-fix)
 - [MCP server and agent skills](#mcp-server-and-agent-skills)
 - [Alerts and webhooks](#alerts-and-webhooks)
+- [MailPlus Server](#mailplus-server)
 - [Command reference summary](#command-reference-summary)
 - [What changes the NAS](#what-changes-the-nas)
 - [Tests](#tests)
@@ -120,7 +121,7 @@ ln -s "$PWD/bin/nas" ~/bin/nas       # optional: put `nas` on PATH
 ### With `pip` from a GitLab release or local checkout
 
 ```bash
-pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.5.0/synology-nas-cli-v1.5.0.tar.gz
+pip install https://gitlab.com/aa22396584/synology-nas-cli/-/archive/v1.6.0/synology-nas-cli-v1.6.0.tar.gz
 # or from a local checkout:
 pip install -e .                     # or: pipx install .
 nas --help
@@ -339,16 +340,16 @@ Order: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### MCP server (`nas mcp`)
 
-`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 26 tools: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, and `api_read`.
+`nas mcp` runs a Model Context Protocol server over stdio (JSON-RPC 2.0; protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) exposing 42 tools: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `mail_status`, `mail_queue`, `mail_queue_flush`, `mail_queue_delete`, `mail_log`, `mail_quarantine`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_antispam_update`, and `api_read`.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm
 ```
 
-`incident_fix` applies its plan when a call has `confirm: true`, or has no `confirm` on a server started with `--auto-confirm`; `confirm: false` is always a dry run. `NAS_YES` and `assume_yes` do not change MCP calls. The `setup` tool fills fields the configuration does not have yet and takes `op:`, `keychain` and `env` credential sources; changing a value already in effect (config file, environment such as `NAS_ORIGINS`, or the server's `--lan-origin`) for `origins`, `user`, `password_source`, `otp_source`, `tls`, `allowed_networks`, `stage_dir` or `webhook_file`, and `command:` sources, go through `nas setup` on the command line (the tool answers exit 2 naming the field). Built-in defaults (`tls` `pin`, `otp_source` `op`) do not count as set; public `allowed_networks` entries are added on the command line. Fields such as `user`, `descr`, log `text`, `cmdline` and file names carry text chosen by whoever sends sign-ins to the NAS or runs processes on it.
+The write tools (`incident_fix`, `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`) apply their plan when a call has `confirm: true`, or has no `confirm` on a server started with `--auto-confirm`; `confirm: false` is always a dry run, and `mail_queue_delete` with `all: true` needs `confirm: true` in the call even with `--auto-confirm`. `NAS_YES` and `assume_yes` do not change MCP calls. The `setup` tool fills fields the configuration does not have yet and takes `op:`, `keychain` and `env` credential sources; changing a value already in effect (config file, environment such as `NAS_ORIGINS`, or the server's `--lan-origin`) for `origins`, `user`, `password_source`, `otp_source`, `tls`, `allowed_networks`, `stage_dir` or `webhook_file`, and `command:` sources, go through `nas setup` on the command line (the tool answers exit 2 naming the field). Built-in defaults (`tls` `pin`, `otp_source` `op`) do not count as set; public `allowed_networks` entries are added on the command line. Fields such as `user`, `descr`, log `text`, `cmdline` and file names carry text chosen by whoever sends sign-ins to the NAS or runs processes on it; in the `mail_*` results, sender, recipients, subject, status detail and virus names are chosen by whoever sends mail to the NAS.
 
-Full tool list, schemas and configuration for Claude Code, Claude Desktop, Cursor and Codex: [`docs/MCP.md`](docs/MCP.md).
+Full tool list, schemas and configuration for Claude Code, Claude Desktop, Cursor, Codex and Google Antigravity: [`docs/MCP.md`](docs/MCP.md).
 
 ### Agent skills installer
 
@@ -398,6 +399,26 @@ nas task list | task create-root NAME --script FILE --daily 03:30 | task run|ena
 - `net static` / `net dhcp` print the plan; with `--yes` one root script backs up `ifcfg-IFACE` and `/etc/sysconfig/network`, runs `synonet`, waits 20 s and checks from the NAS itself: the new address is on the interface (DHCP: a leased one), the gateway answers and the default route goes through it. If not, it restores the setup from before: DHCP if it was DHCP, else the old address, mask, gateway and DNS. The script is detached from its task, so it finishes its check and restore even when this computer loses the NAS. `nas` then compares what DSM reports with what was asked for and exits 0 only when they match. An address outside the interface's current subnet is refused without `--force`. When the change gives up the address `nas` uses, the result cannot be read back: the plan says so and how to check afterwards (tested live only as a no-op re-apply).
 - `pkg default-volume /volumeN`: DSM answered 4502 ("space not ready") on a single-volume DS920+ whose volume was `background_optimizing`, also as root (so not a permission; the cause is not confirmed). The message shows the volume's state and names `nas pkg install ID --volume /volumeN`; `pkg install` without `--volume` and without a default uses the only volume.
 
+## MailPlus Server
+
+```bash
+nas mail                                # status: package, setup, cluster, SMTP/IMAP/POP3, host name, domains, licenses, queue, anti-spam/anti-virus, diagnosis
+nas mail queue [--limit 100]            # queued messages; queue flush ID...|--all (retry now); queue delete ID...|--all
+nas mail log [--since 24h] [--limit 50] # per-message log, newest first: sender, recipients, subject, delivery status
+nas mail quarantine [virus|content|moderation]   # quarantine KIND release|delete UID...
+nas mail reported [spam|ham]            # mail users reported as spam / not spam
+nas mail domains | users [--domain D] | aliases [--domain D] | license
+nas mail diagnose | mail security | mail antispam-update [--yes]
+nas pkg install MailPlus-Server         # installs its dependency (Perl) first
+```
+
+- `mail status` makes all its reads in one session (one sign-in; an agent with a per-call time limit gets everything in one call). A read that fails is listed under `errors` instead of stopping the command; `problems` names what needs attention: not installed, package stopped, setup not finished, cluster unhealthy, SMTP off, a diagnosis item that is neither `good` nor `warning`. Either one makes the exit code 1. `mail diagnose` exits 1 when any check is not `good`.
+- Writes (`queue flush|delete`, `quarantine KIND release|delete`, `antispam-update`) print the plan: each message with sender, recipient and subject, and the exact call. IDs are looked up in a fresh list first and sent back as DSM listed them; an unknown ID stops the command before anything is sent. `--dry-run` sends nothing; `--yes` (or `NAS_YES=1`, or `y` at the prompt) applies, then the list is read again (`still_queued`, `still_quarantined`). `queue delete` removes the messages without delivering them; `queue delete --all` removes every queued message (through MCP only with `all: true` and `confirm: true` in the same call). `antispam-update` waits up to `--timeout` (60 s) for the update status.
+- `mail log --since` takes `30m`, `24h`, `7d`, `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` (this computer's time zone).
+- Sender, recipients, subject, status detail and virus names are text chosen by whoever sends mail to the NAS; the CLI prints them with control characters escaped.
+- `pkg install ID` reads the package's Package Center entry first: missing dependencies are installed first (up to three levels; MailPlus Server needs Perl), and a dependency that is too old or not offered, or an installed conflicting package, stops before anything is installed. DSM's install task otherwise "finishes" without the package; if that still happens (store list unreadable, a package from another source), the error says so and names the likely cause instead of a timeout.
+- Not covered by `nas mail`: the first setup (MailPlus Server's wizard; the calls it makes are in [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md#mailplus-server)), license assignment, per-domain and security settings.
+
 ## Command reference summary
 
 ```bash
@@ -429,6 +450,8 @@ nas root-exec --script FILE|- [--timeout S] [--stage-dir PATH]   # run once as r
 nas net static IFACE IP/PREFIX --gateway GW --dns DNS [--yes] | nas net dhcp IFACE [--yes]   # plan, or apply with a check on the NAS
 nas time | nas time set [--timezone ZONE] [--ntp SERVER]
 nas task list | task create-root NAME --script FILE (--daily HH:MM | --every-min N) | task run|enable|disable NAME|ID | task delete NAME|ID --yes
+nas mail [status] | queue | log [--since 24h] | quarantine [KIND] | reported | domains | users | aliases | license | diagnose | security   # MailPlus Server
+nas mail queue flush|delete ID...|--all | quarantine KIND release|delete UID... | antispam-update   # plan; --yes applies; --dry-run
 nas alert [--no-update] [--push webhook.json]
 nas alert-deploy [--test] [--interval 10] [--webhook-item op://VAULT/ITEM] [--no-dsm-webhook]
 nas login [--save] [--trust-device] [--no-cache] | nas logout [--forget]
@@ -448,18 +471,18 @@ nas mcp [--auto-confirm]                                      # MCP server on st
 - [`docs/INCIDENT-C3RB3R.md`](docs/INCIDENT-C3RB3R.md) — Public incident page for the 2026 C3RB3R / `.L0CK3D` ransomware campaign, advisories, timeline, IOCs, decision steps, recovery and prevention.
 - [`docs/HARDENING.md`](docs/HARDENING.md) — Synology DSM security hardening checklist with sourced explanations, English / 繁體中文 DSM UI paths, and matching `nas` commands.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Solutions for firewall/AutoBlock/2FA lockouts, Mode 1 reset, reverse proxies and Tailscale `127.0.0.1`, unsupported WORM models, Google Drive 750 GB/day quota, SMB1 devices, DSM API error codes, "up to date" branch traps, TLS pin resets, crashed / degraded pools (`reuse_N`), DSM not running (Synology Web Assistant), and the macOS keychain over SSH (`-25308`).
-- [`docs/MCP.md`](docs/MCP.md) — MCP server tools, arguments, schemas, and client setup.
+- [`docs/MCP.md`](docs/MCP.md) — MCP server tools, arguments, schemas, and client setup (Claude Code, Claude Desktop, Cursor, Codex, Google Antigravity).
 - [`docs/GROK-BOT.md`](docs/GROK-BOT.md) — Grok Bot: `nas` on the bot's cloud computer (Tailscale) or on a computer with the Grok Bot app, skills, the alert routine webhook, and a bot description.
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Alert codes, webhook payload, receivers, and deployment (`alert-deploy`, manual DSM task, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — DSM 7 Web API quirks and parameter encoding rules relied on by `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI and MCP `_meta.exit_code` definitions (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `fs-ls`, `root-exec`, `net-change`, `time`, and `task-list`.
+- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `fs-ls`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, and `mail-change`.
 - [`llms.txt`](llms.txt) — Entry-point index for LLM agents.
 
 ## What changes the NAS
 
-- Commands that change the NAS: `incident fix` (asks, or `--yes`), `incident contain` (`SIGSTOP` with `--yes`; `--stop-sync` stops packages; `--release`), `incident rescue` (asks, or `--yes`: freeze, temporary root tasks, the capture folder), `upgrade` (without `--yes` it still uploads a full `.pat` and runs PreCheck, then deletes the upload; `--yes` installs; an Update pack is only downloaded and verified unless `--install-update --yes`), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `beep off` (silences the current beep), `tailscale login-url`, `alert-deploy`, `docker project create|build|start|stop|delete`, `fs mkdir|put|rm` (`rm` asks, or `--yes`), `root-exec` (runs a script as root), `net static|dhcp --yes`, `time set`, `task create-root|run|enable|disable|delete` (`delete` asks, or `--yes`), `login --save` / `logout --forget` (local keychain only), `trust --reset` (local file), and `api` with `--allow-write`. `ransom-scan`, `incident --scan` and `incident fix --ransom-scan` create temporary File Station search tasks on the NAS (stopped and cleaned afterwards). `nas api` sends methods that are not reads with `--allow-write`, `--yes` or `NAS_YES=1`.
-- `--yes`, `NAS_YES=1` and config `assume_yes: true` answer every confirmation of the CLI: `incident fix` applies its plan (with `--upgrade` it installs DSM and the NAS reboots, a PreCheck with notes included; with `--rotate-password` it changes the password); `upgrade` installs after PreCheck and the NAS reboots; `incident contain` freezes the candidates (and with `--stop-sync` stops the packages); `incident rescue` runs its steps; `api` sends write methods as with `--allow-write`. `nas mcp` takes its answer from each call's `confirm` and from `--auto-confirm`, not from these.
+- Commands that change the NAS: `incident fix` (asks, or `--yes`), `incident contain` (`SIGSTOP` with `--yes`; `--stop-sync` stops packages; `--release`), `incident rescue` (asks, or `--yes`: freeze, temporary root tasks, the capture folder), `upgrade` (without `--yes` it still uploads a full `.pat` and runs PreCheck, then deletes the upload; `--yes` installs; an Update pack is only downloaded and verified unless `--install-update --yes`), `pkg start|stop|install|uninstall|default-volume VOL`, `volume atime`, `beep off` (silences the current beep), `tailscale login-url`, `alert-deploy`, `docker project create|build|start|stop|delete`, `fs mkdir|put|rm` (`rm` asks, or `--yes`), `root-exec` (runs a script as root), `net static|dhcp --yes`, `time set`, `task create-root|run|enable|disable|delete` (`delete` asks, or `--yes`), `mail queue flush|delete`, `mail quarantine KIND release|delete` and `mail antispam-update` (ask, or `--yes`; `--dry-run` sends nothing), `login --save` / `logout --forget` (local keychain only), `trust --reset` (local file), and `api` with `--allow-write`. `ransom-scan`, `incident --scan` and `incident fix --ransom-scan` create temporary File Station search tasks on the NAS (stopped and cleaned afterwards). `nas api` sends methods that are not reads with `--allow-write`, `--yes` or `NAS_YES=1`.
+- `--yes`, `NAS_YES=1` and config `assume_yes: true` answer every confirmation of the CLI: `incident fix` applies its plan (with `--upgrade` it installs DSM and the NAS reboots, a PreCheck with notes included; with `--rotate-password` it changes the password); `upgrade` installs after PreCheck and the NAS reboots; `incident contain` freezes the candidates (and with `--stop-sync` stops the packages); `incident rescue` runs its steps; the `mail` writes apply; `api` sends write methods as with `--allow-write`. `nas mcp` takes its answer from each call's `confirm` and from `--auto-confirm`, not from these.
 - `incident fix --dry-run` prints every write call it would send. The plan always shows current -> new values.
 - Passwords, SIDs and SynoTokens are never printed. `nas api` prints raw DSM output, which can include serial numbers and account names; the other commands filter those.
 - Each password sign-in that fails counts toward AutoBlock; the CLI reports a failed sign-in once and stops.
