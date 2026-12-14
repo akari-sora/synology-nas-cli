@@ -32,7 +32,7 @@
 - [docs/DSM-API-NOTES.md](docs/DSM-API-NOTES.md): DSM 7 Web API quirks (SynoToken query param, JSON double encoding, `synowebapi`, TaskScheduler v2, WORM trap, firewall profiles, Package Center dependencies, MailPlus Server calls and setup)
 - [CLAUDE.md](CLAUDE.md): codebase architecture and conventions (`AGENTS.md` is a symlink to `CLAUDE.md`)
 - [config.example.json](config.example.json): example configuration file written by `nas config init`
-- [docs/releases/](docs/releases/): release notes per version (1.4.0, 1.5.0, 1.6.0)
+- [docs/releases/](docs/releases/): release notes per version (1.4.0, 1.5.0, 1.6.0, 1.7.0)
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release, newest first
 - [SECURITY.md](SECURITY.md): how to report a vulnerability in `nas`, what is in scope, and the safeguards the code keeps
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to run the tests, the conventions a change must keep, and what to update with a new command

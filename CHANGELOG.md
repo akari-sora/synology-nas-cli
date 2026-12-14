@@ -6,13 +6,17 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 
 ## Unreleased
 
-### Fixed
+## 1.7.0 (2026-12-15)
 
-- `nas discover`, `nas setup` and `nas doctor` report a request that ran out of time as `timeout: ...` on every Python version. On Python 3.10 and newer the text began with `TimeoutError: ...`, on 3.8 and 3.9 with `timeout: ...`; `tests/discover_check.py` failed on 3.10+ because of it.
-- `tests/security_check.py`: the check that the root-script result folder is private (mode 700, file mode 600) looked at the file before the download instead of after it, so it failed now and then (6 of 12 runs on Python 3.8 in one measurement) without anything being wrong in `nas`.
+Folder trees onto the NAS and back, with a content check and a proof before the local copy goes; shared folders. Full notes: [`docs/releases/1.7.0.md`](docs/releases/1.7.0.md).
 
 ### Added
 
+- **`nas fs put -r LOCAL_DIR DEST_DIR`**: every read first (writable share, 5% of the volume kept free), resume by size, a partial file sent again, `--jobs N` uploads at a time, MD5 computed while the file streams and checked against the NAS's, symbolic links recorded in `.nas-put-symlinks.json`, `--dry-run`. The NAS checks one file while the next uploads (at most `--jobs` checks at once), so upload and check no longer add up. Only an MD5 that differs removes the NAS copy; files left at full size without a matching MD5 are listed apart with `nas fs verify -r`.
+- **`nas fs verify -r`** (every file by MD5 on both sides, links, counts, a manifest on the NAS and with `--manifest FILE` locally; exit 0 only on a full match) and **`nas fs get -r`** (restore with resume, MD5 check, links recreated only inside LOCAL_DIR).
+- **`nas share [list]`** and **`nas share create NAME`** (plan, `--dry-run`, read-back, data checksum on Btrfs unless `--no-checksum`).
+- **3 new MCP tools**, 65 in total: `fs_put`, `share_list`, `share_create`.
+- `tools/install-pre-push-guard.sh`: an opt-in `pre-push` hook against private patterns kept outside the repository.
 - `tests/docs_check.py`, run by `tests/run_offline.sh`: relative links and heading anchors resolve; every literal `nas ...` line in a code block parses with the real argument parser; every option named in the docs exists; the version is the same in `pyproject.toml`, `nas/__init__.py` and the install commands; the MCP tool lists, the JSON Schema lists, the exit-code table, the module layout in `CLAUDE.md`, the README table of contents and the language links cover what is in the repository.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 - CI: `.gitlab-ci.yml` and `.github/workflows/tests.yml` run `tests/run_offline.sh` on Python 3.8 and on a current Python.
@@ -20,8 +24,14 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 
 ### Changed
 
-- README: the 62 MCP tools are a table by area and by whether they read or change something (before: one paragraph of names); the table of contents lists every section. The same table is in the seven translations.
+- **`nas storage`** prints used / total / free and adds `used_bytes`, `total_bytes`, `free`, `free_bytes` to the JSON.
+- README: the 65 MCP tools are a table by area and by whether they read or change something (before: one paragraph of names); the table of contents lists every section. The same table is in the seven translations.
 - `llms.txt`: all eight README languages, advisories SA-26:17 / 18 / 19, exit code 130 and the later troubleshooting sections are listed.
+
+### Fixed
+
+- `nas discover`, `nas setup` and `nas doctor` report a request that ran out of time as `timeout: ...` on every Python version. On Python 3.10 and newer the text began with `TimeoutError: ...`, on 3.8 and 3.9 with `timeout: ...`; `tests/discover_check.py` failed on 3.10+ because of it.
+- `tests/security_check.py`: the check that the root-script result folder is private (mode 700, file mode 600) looked at the file before the download instead of after it, so it failed now and then (6 of 12 runs on Python 3.8 in one measurement) without anything being wrong in `nas`.
 
 ## 1.6.0 (2026-12-14)
 
