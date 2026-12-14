@@ -247,15 +247,27 @@ class _Stopped(NasError):
     """Ctrl-C or a fatal error elsewhere: the upload in progress is abandoned."""
 
 
-def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None = None, meanwhile=None) -> str:
+class _MD5Late(NasError):
+    """The NAS did not finish an MD5 within `wait` seconds: that says nothing about the file."""
+
+    def __init__(self, msg: str, wait: float):
+        super().__init__(msg)
+        self.wait = wait
+
+
+def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None = None, meanwhile=None,
+            at_once: int = 1) -> str:
     """MD5 of a file on the NAS: SYNO.FileStation.MD5 start {file_path} -> {taskid}, status {taskid} until
-    {finished: true, md5}; stop {taskid} when it is abandoned. The wait grows with the file size. meanwhile() runs
-    after the start, while the NAS computes (e.g. the local MD5)."""
+    {finished: true, md5}; stop {taskid} when it is abandoned. The wait grows with the file size, times `at_once`
+    (the MD5s the NAS may compute at the same time share its read rate). meanwhile() runs after the start, while the
+    NAS computes (e.g. the local MD5)."""
     v = api_version(entry, 2)
+    if stop is not None and stop.is_set():
+        raise _Stopped("stopped")
     tid = (need(MD5, s.call(MD5, "start", version=v, params={"file_path": path})) or {}).get("taskid")
     if not tid:
         raise NasError(f"{MD5} start answered no taskid for {path}")
-    wait = MD5_WAIT + size / MD5_RATE
+    wait = MD5_WAIT + size * at_once / MD5_RATE
     deadline, done = time.time() + wait, False
     try:
         if meanwhile is not None:
@@ -271,7 +283,7 @@ def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None =
                                    f"{', '.join(sorted(map(str, st))) or 'none'})")
                 return md5.lower()
             if time.time() > deadline:
-                raise NasError(f"the NAS did not finish the MD5 of {path} within {wait:.0f} s")
+                raise _MD5Late(f"the NAS did not finish the MD5 of {path} within {wait:.0f} s", wait)
             if stop is None:
                 time.sleep(MD5_POLL)
             elif stop.wait(MD5_POLL):
@@ -445,6 +457,8 @@ class _Run:
         self.ls, self.apis, self.verify, self.total = _Serial(s), apis, verify, total
         self.upload_v = api_version(apis[UPLOAD], 2) if apis.get(UPLOAD) else 2
         self.stop, self.out, self.done = threading.Event(), threading.Lock(), 0
+        self.at_once = 1  # MD5s the NAS may compute at the same time (nas_md5 at_once)
+        self.unchecked = set()  # remote paths left at full size without a matching MD5: the next run skips them
 
     def say(self, line: str, count: bool = False) -> None:
         with self.out:
@@ -489,6 +503,14 @@ def _remove(run: _Run, path: str) -> str | None:
     return None
 
 
+def _cancelled(run: _Run, rec: dict, sent: int | None = None) -> dict:
+    """A cancelled file; with `sent` equal to its size (verify md5) it reached the NAS whole without its MD5 check,
+    so the next run skips it by size: put_tree lists it apart (nas fs verify -r checks it)."""
+    if run.verify == "md5" and sent == rec["bytes"]:
+        run.unchecked.add(rec["path"])
+    return dict(rec, status="cancelled")
+
+
 def _send_one(run: _Run, item: dict, check=None) -> dict:
     """Upload one file (overwrite when it replaces a copy from this tree), check its size (and MD5) on the NAS;
     a connection error, HTTP error, non-JSON answer or dropped session is retried once. check(run, item, rec, md5,
@@ -526,7 +548,7 @@ def _send_one(run: _Run, item: dict, check=None) -> dict:
                 retry = bool(up.get("raw")) or (up.get("error") or {}).get("code") in RENEW_CODES
         secs = max(time.time() - t0, 1e-6)
         if run.stop.is_set():
-            return dict(rec, status="cancelled")
+            return _cancelled(run, rec, sent[0] if error is None else None)
         if error is not None:
             if retry and attempt == 1:
                 run.say(f"  {item['rel']}: {error}; sending it once more")
@@ -539,10 +561,13 @@ def _send_one(run: _Run, item: dict, check=None) -> dict:
 
 
 def _check(run: _Run, item: dict, rec: dict, ours: str, sent: int, secs: float) -> dict:
-    """After an upload: the size on the NAS, then the MD5 (verify md5). A failed MD5 check deletes the NAS copy,
-    so the next run sends the file again instead of skipping it as the same size."""
+    """After an upload: the size on the NAS, then the MD5 (verify md5). An MD5 that differs deletes the NAS copy, so
+    the next run sends the file again instead of skipping it as the same size; an MD5 the NAS did not give (in time
+    or at all) keeps it: that is no sign of a bad copy."""
     rel, size = item["rel"], item["size"]
     try:
+        if run.stop.is_set():  # no MD5 task starts after a stop (nas_md5 looks again before its start)
+            return _cancelled(run, rec, sent)
         if sent != size:
             raise NasError(f"the local file changed while it was sent ({sent} bytes sent, {size} expected)")
         now = info(run.ls, [item["remote"]])[item["remote"]]
@@ -554,18 +579,25 @@ def _check(run: _Run, item: dict, rec: dict, ours: str, sent: int, secs: float) 
             run.say(f"sent {rel}  {_size(size)}  {secs:.1f} s  {size / secs / 1e6:.1f} MB/s  size ok", count=True)
             return rec
         try:
-            theirs = nas_md5(run.ls, run.apis[MD5], item["remote"], size, run.stop)
+            theirs = nas_md5(run.ls, run.apis[MD5], item["remote"], size, run.stop, at_once=run.at_once)
         except _Stopped:
-            return dict(rec, status="cancelled")
+            return _cancelled(run, rec, sent)
         except FATAL:
             raise
         except NasError as e:
-            theirs, why = None, f"MD5 check failed: {e}"
-        else:
-            why = None if theirs == ours else f"MD5 differs (NAS {theirs}, sent {ours})"
-        if why:
+            run.unchecked.add(item["remote"])
+            raise NasError((f"MD5 not finished within {e.wait:.0f} s" if isinstance(e, _MD5Late) else
+                            f"MD5 check failed: {e}") + "; the NAS copy was kept (the same command skips it as the "
+                           "same size): run nas fs verify -r with the same arguments")
+        if theirs != ours:
+            why = f"MD5 differs (NAS {theirs}, sent {ours})"
             gone = _remove(run, item["remote"])
-            why += "; the NAS copy was removed" if gone is None else f"; removing the NAS copy failed ({gone})"
+            if gone is None:
+                why += "; the NAS copy was removed"
+            else:
+                run.unchecked.add(item["remote"])
+                why += (f"; removing the NAS copy failed ({gone}): the same command skips it as the same size, so "
+                        "delete it with nas fs rm, or send the tree again with --force")
             raise NasError(why)
         rec["md5"] = ours
         run.say(f"sent {rel}  {_size(size)}  {secs:.1f} s  {size / secs / 1e6:.1f} MB/s  md5 ok", count=True)
@@ -759,9 +791,14 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
     if links:
         lines.append(f"{len(links)} symbolic link(s) recorded in {MANIFEST}, nothing sent for them"
                      + (f"; {sm['symlinks_outside']} point outside LOCAL_DIR" if sm["symlinks_outside"] else ""))
-    if bad:
-        lines.append("Not sent or not verified (run the same command again to send them):")
-        lines += [f"  {clean(f['local'], 400)}: {clean(f.get('error') or f['status'], 400)}" for f in bad]
+    kept = [f for f in bad if f.get("path") in run.unchecked]
+    again = [f for f in bad if f.get("path") not in run.unchecked]
+    for group, head in ((again, "Not sent or not verified (run the same command again to send them):"),
+                        (kept, "On the NAS at full size without a matching MD5 (the same command skips them as the "
+                               "same size; nas fs verify -r with the same arguments checks them):")):
+        if group:
+            lines.append(head)
+            lines += [f"  {clean(f['local'], 400)}: {clean(f.get('error') or f['status'], 400)}" for f in group]
     return lines, data, 1 if bad else 0
 
 
@@ -770,21 +807,24 @@ def _parallel(run: _Run, todo: list, jobs: int, data: dict) -> dict:
     NAS's MD5) runs in a pool of its own and the upload worker takes the next file, so the next upload goes on while
     the NAS reads the previous file back. At most `jobs` checks at a time: a worker whose file is sent waits for a
     free one before it takes the next file. Ctrl-C or a sign-in / certificate / reachability error stops every upload
-    and check at its next block (MD5 tasks started on the NAS are stopped)."""
+    and check at its next block (MD5 tasks started on the NAS are stopped while the session is still usable)."""
     import queue
     from concurrent.futures import Future, ThreadPoolExecutor
     results, n, ended = {}, min(jobs, len(todo)), queue.Queue()  # futures as they end, from both pools
     sends = ThreadPoolExecutor(max_workers=n)
     checks = ThreadPoolExecutor(max_workers=n) if run.verify == "md5" else None
     slots = threading.Semaphore(n)
+    if checks:
+        # Up to n MD5s read on the NAS at once, also ones that start after this one: each waits for n times one.
+        run.at_once = n
 
     def hand_off(run, item, rec, ours, sent, secs):
         while not slots.acquire(timeout=0.2):
             if run.stop.is_set():
-                return dict(rec, status="cancelled")
+                return _cancelled(run, rec, sent)
         if run.stop.is_set():
             slots.release()
-            return dict(rec, status="cancelled")
+            return _cancelled(run, rec, sent)
 
         def check():
             try:
@@ -806,11 +846,9 @@ def _parallel(run: _Run, todo: list, jobs: int, data: dict) -> dict:
                 left -= 1
     except FATAL as e:
         run.stop.set()
-        sends.shutdown(wait=True)
-        if checks:
-            checks.shutdown(wait=True)
         raise type(e)(f"{e} (stopped; the same command resumes: files already on the NAS with the same size are "
-                      "skipped)")
+                      "skipped" + (", also those sent whose MD5 check had not ended: nas fs verify -r with the same "
+                                   "arguments checks them" if checks else "") + ")")
     except BaseException:
         run.stop.set()
         raise

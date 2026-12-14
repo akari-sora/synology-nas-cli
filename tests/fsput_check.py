@@ -1,14 +1,16 @@
 """Offline checks of `nas fs put -r` and `nas share` against fakenas.FileStationSession (File Station on a local
 folder): plan and dry run (reads only), folders, parallel uploads, MD5 while streaming vs the NAS's MD5, resume by
 size, partial files sent again, one retry, a mismatch removes the NAS copy, the NAS's MD5 of one file overlapping
-the next upload (at most --jobs checks; a stop or sign-in failure while they run), symbolic links and their
-manifest, the free-space refusal, read-only and missing shares; `share list|create` with plan, confirm and
+the next upload (at most --jobs checks; a stop, a real SIGINT or a sign-in failure while they run; an MD5 not
+finished in time keeps the copy), symbolic links and their manifest, the free-space refusal, read-only and missing
+shares; `share list|create` with plan, confirm and
 read-back; and PasswordBackend.upload's on_chunk against a local HTTP server."""
 import contextlib
 import hashlib
 import io
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -152,12 +154,13 @@ assert "FAILED a: MD5 differs" in progress and "Not sent or not verified" in "\n
 del s.md5_override["/archive/backup/dataset/a"]
 lines, data, rc, _ = put(s, "-r", src, "/archive/backup")
 assert rc == 0 and next(f for f in data["files"] if f["local"] == "a")["status"] == "sent", data["files"]
-# an MD5 answer without the md5 field: failed with the field names, copy removed
+# an MD5 answer without the md5 field: failed with the field names, the copy kept (no answer is no sign of a bad copy)
 s.md5_override["/archive/backup/dataset/a"] = None
 os.remove(os.path.join(top, "a"))
 lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--jobs", "1")
 row = next(f for f in data["files"] if f["local"] == "a")
 assert rc == 1 and "finished without an MD5" in row["error"] and "md5" in row["error"], row
+assert "the NAS copy was kept" in row["error"] and os.path.exists(os.path.join(top, "a")), row
 del s.md5_override["/archive/backup/dataset/a"]
 assert put(s, "-r", src, "/archive/backup")[2] == 0
 
@@ -235,8 +238,9 @@ raises(NasError, put, s3, "-r", src3, "/archive/p", "--jobs", "0", want="1 to 8"
 # 6b. --verify md5: a sent file goes to the check pool and its upload worker takes the next file, so the next upload
 # runs while the NAS computes the MD5 of the previous one. Never more than --jobs MD5 tasks on the NAS, and a worker
 # whose file is sent waits for a free check: at most 2 x --jobs uploads before the first check ends. The fake holds
-# every MD5 until 4 files are sent (at most HOLD seconds; a worker that waits for its own check sends 2, then stops).
-fs.MD5_POLL, HOLD = 0.01, 3.0
+# every MD5 until 4 files are sent and 2 MD5 tasks run (a worker that waits for its own check sends 2, then stops).
+# HOLD only keeps a broken run from hanging; nothing waits for it.
+fs.MD5_POLL, HOLD = 0.01, 10.0
 
 
 def flat(n):
@@ -248,12 +252,18 @@ def flat(n):
     return root
 
 
+def wait_for(cond):
+    deadline = time.time() + HOLD
+    while not cond() and time.time() < deadline:
+        threading.Event().wait(0.005)  # time.sleep is a no-op in these tests (fakenas)
+
+
 s10, src10 = session(), flat(8)
 starts, ended = [], []
 s10.before_upload = lambda fields, path: starts.append((time.time(), os.path.basename(path)))
 s10.on_upload = ended.append
 until = time.time() + HOLD
-s10.md5_busy = lambda p: len(ended) < 4 and time.time() < until
+s10.md5_busy = lambda p: (len(ended) < 4 or len(s10.md5_tasks) < 2) and time.time() < until
 lines, data, rc, progress = put(s10, "-r", src10, "/archive/o", "--jobs", "2")
 assert rc == 0 and (data["summary"]["sent"], data["summary"]["md5_checked"]) == (8, 8), data["summary"]
 first = min(t["finished"] for t in s10.md5_tasks.values())
@@ -272,30 +282,35 @@ assert rc == 1 and row["status"] == "failed" and "MD5 differs" in row["error"], 
 assert "the NAS copy was removed" in row["error"] and not os.path.exists(s11.real("/archive/o/flat/f3")), row
 assert data["retry"] == ["f3"] and data["summary"]["sent"] == 5 and "FAILED f3: MD5 differs" in progress, data
 
-# 6d. a sign-in failure while checks are pending stops everything: every MD5 task started is stopped, no file is
-# reported sent, the error names the resume
+# 6d. a sign-in failure while checks are pending stops everything: no file is reported sent, the error names the
+# resume and verify -r for files sent but not checked. The fake's session stays usable after the error, so the stop
+# calls of the MD5 tasks reach it (after a real rejection they would fail).
 s12, src12 = session(), flat(8)
 until = time.time() + HOLD
 s12.md5_busy = lambda p: time.time() < until
 
 
 def signin_fails(fields, path):
-    if os.path.basename(path) == "f2":  # the third upload: f0 and f1 are being checked
+    if os.path.basename(path) == "f2":  # the third upload: it fails once f0 and f1 are being checked on the NAS
+        wait_for(lambda: len(s12.md5_tasks) >= 2)
         raise AuthFailed("DSM login failed: code 400")
 
 
 s12.before_upload = signin_fails
 err12 = io.StringIO()
 with contextlib.redirect_stderr(err12):
-    raises(AuthFailed, fs.fs, s12, cli.parse_args(["fs", "put", "-r", src12, "/archive/o"]),
-           want="the same command resumes")
-assert s12.md5_tasks and all(t.get("stopped") and not t.get("finished") for t in s12.md5_tasks.values()), \
+    e = raises(AuthFailed, fs.fs, s12, cli.parse_args(["fs", "put", "-r", src12, "/archive/o"]),
+               want="the same command resumes")
+assert "nas fs verify -r with the same arguments" in str(e), str(e)
+assert len(s12.md5_tasks) == 2 and all(t.get("stopped") and not t.get("finished") for t in s12.md5_tasks.values()), \
     s12.md5_tasks
 assert "md5 ok" not in err12.getvalue() and "sent " not in err12.getvalue(), err12.getvalue()
 
-# 6e. a stop (Ctrl-C) while checks are pending: the file whose MD5 ended is sent, every other one cancelled (sent
-# or not, its check did not end); every MD5 task started got its stop call
-runs = []
+# 6e. a stop while checks are pending, keyed on arrival order (f0's upload is slowed, so another file may go first):
+# only the MD5 task that started first finishes; the fifth upload needs a free check, so it starts after that check
+# ended, and it sets the stop. Exactly that file is sent, with its local MD5; every other MD5 task is stopped, every
+# other file cancelled; the ones that reached the NAS whole are listed apart (the same command skips them by size).
+runs, lock13, n13 = [], threading.Lock(), [0]
 
 
 class _Capture(fs._Run):
@@ -304,19 +319,107 @@ class _Capture(fs._Run):
         runs.append(self)
 
 
+def stop_fifth(fields, path):
+    with lock13:
+        n13[0] += 1
+        fifth = n13[0] == 5
+    if os.path.basename(path) == "f0":
+        threading.Event().wait(0.3)
+    if fifth:
+        runs[-1].stop.set()
+
+
 real_run, fs._Run = fs._Run, _Capture
-s13, src13 = session(), flat(8)
+s13, src13, whole13 = session(), flat(8), []
 until = time.time() + HOLD
-s13.md5_busy = lambda p: not p.endswith("/f0") and time.time() < until
-s13.before_upload = lambda fields, path: runs[-1].stop.set() if os.path.basename(path) == "f4" else None
+s13.md5_busy = lambda p: p != s13.md5_tasks[min(s13.md5_tasks)]["path"] and time.time() < until
+s13.before_upload, s13.on_upload = stop_fifth, lambda real: whole13.append(os.path.basename(real))
 lines, data, rc, progress = put(s13, "-r", src13, "/archive/o", "--jobs", "2")
 fs._Run = real_run
-st = {f["local"]: f["status"] for f in data["files"]}
-assert rc == 1 and st.pop("f0") == "sent" and set(st.values()) == {"cancelled"}, data["files"]
-assert data["files"][0]["md5"] == md5(os.path.join(src13, "f0")) and data["summary"]["sent"] == 1, data["files"][0]
-assert progress.count("md5 ok") == 1 and "sent f0" in progress and data["retry"] == sorted(st), (progress, data)
-assert all(t.get("finished") or t.get("stopped") for t in s13.md5_tasks.values()), s13.md5_tasks
-assert sum(1 for t in s13.md5_tasks.values() if t.get("stopped")) >= 1, s13.md5_tasks
+first13 = s13.md5_tasks[min(s13.md5_tasks)]
+sent13 = [f for f in data["files"] if f["status"] == "sent"]
+assert rc == 1 and len(sent13) == 1 and first13.get("finished"), (data["files"], s13.md5_tasks)
+name = sent13[0]["local"]
+assert first13["path"].endswith("/" + name) and sent13[0]["md5"] == md5(os.path.join(src13, name)), sent13
+assert {f["status"] for f in data["files"] if f is not sent13[0]} == {"cancelled"}, data["files"]
+assert all(t.get("stopped") and not t.get("finished") for t in s13.md5_tasks.values() if t is not first13), \
+    s13.md5_tasks
+assert progress.count("md5 ok") == 1 and f"sent {name}" in progress and len(data["retry"]) == 7, (progress, data)
+head = next(i for i, x in enumerate(lines) if x.startswith("On the NAS at full size without a matching MD5"))
+assert "nas fs verify -r with the same arguments" in lines[head], lines[head]
+assert sorted(x.split(":")[0].strip() for x in lines[head + 1:]) == sorted(set(whole13) - {name}), (lines, whole13)
+
+# 6f. an MD5 the NAS does not finish in time is no sign of a bad copy: the copy is kept, the file failed (not
+# verified) and listed apart. The time grows with the file size times the MD5s that may run at once (--jobs).
+MD5_WAIT0, MD5_RATE0 = fs.MD5_WAIT, fs.MD5_RATE
+fs.MD5_WAIT, fs.MD5_RATE = 0.2, 1e15
+s14, src14 = session(), flat(3)
+s14.md5_busy = lambda p: p.endswith("/f1")
+at_once, real_md5 = [], fs.nas_md5
+fs.nas_md5 = lambda *a, **k: (at_once.append(k.get("at_once")), real_md5(*a, **k))[1]
+lines, data, rc, progress = put(s14, "-r", src14, "/archive/o", "--jobs", "2")
+fs.nas_md5 = real_md5
+row = next(f for f in data["files"] if f["local"] == "f1")
+assert rc == 1 and row["status"] == "failed" and row["error"].startswith("MD5 not finished within"), row
+assert "the NAS copy was kept" in row["error"] and "nas fs verify -r with the same arguments" in row["error"], row
+assert os.path.getsize(s14.real("/archive/o/flat/f1")) == 1001 and data["summary"]["sent"] == 2, data["summary"]
+assert not [x for x in s14.sent if x[0] == "SYNO.FileStation.Delete"] and at_once == [2, 2, 2], (s14.sent, at_once)
+assert all(t.get("finished") or t.get("stopped") for t in s14.md5_tasks.values()), s14.md5_tasks
+head = next(i for i, x in enumerate(lines) if x.startswith("On the NAS at full size without a matching MD5"))
+assert lines[head + 1:] == ["  f1: " + row["error"]] and "FAILED f1: MD5 not finished" in progress, lines
+e = raises(fs._MD5Late, fs.nas_md5, s14, s14.apis["SYNO.FileStation.MD5"], "/archive/o/flat/f1", 5 * 10 ** 13,
+           threading.Event(), None, 3)
+assert abs(e.wait - (0.2 + 5 * 10 ** 13 * 3 / 1e15)) < 1e-9, e.wait  # MD5_WAIT + size x at_once / MD5_RATE
+fs.MD5_WAIT, fs.MD5_RATE = MD5_WAIT0, MD5_RATE0
+
+# 6g. Ctrl-C (a real SIGINT to the main thread) while two MD5s are held: KeyboardInterrupt comes out, both MD5 tasks
+# got their stop call, no worker thread is left
+if hasattr(signal, "pthread_kill"):
+    s15, src15 = session(), flat(8)
+    until = time.time() + HOLD
+    s15.md5_busy = lambda p: time.time() < until
+
+    def interrupt(fields, path):
+        if os.path.basename(path) == "f2":
+            wait_for(lambda: len(s15.md5_tasks) >= 2)
+            signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+
+    s15.before_upload = interrupt
+    threads = set(threading.enumerate())
+    old_int = signal.signal(signal.SIGINT, signal.default_int_handler)  # a background job starts with SIGINT ignored
+    try:
+        raises(KeyboardInterrupt, put, s15, "-r", src15, "/archive/o", "--jobs", "2")
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+    tasks15 = list(s15.md5_tasks.values())
+    assert len(tasks15) == 2 and all(t.get("stopped") and not t.get("finished") for t in tasks15), tasks15
+    assert set(threading.enumerate()) <= threads, threading.enumerate()
+
+# 6h. no MD5 task starts after a stop: f1's sign-in failure waits until f0's size read is in flight, and that read
+# waits until the run is stopped; f0's check then goes no further (no MD5 start)
+s16, src16, reading = session(), flat(8), threading.Event()
+real_call16, f0_16 = s16.call, "/archive/o/flat/f0"
+
+
+def slow_size_read(api, method, params=None, version=None, timeout=None):
+    if (api, method) == ("SYNO.FileStation.List", "getinfo") and (params or {}).get("path") == [f0_16]:
+        reading.set()
+        wait_for(lambda: runs[-1].stop.is_set())
+    return real_call16(api, method, params, version, timeout)
+
+
+def fail_once_reading(fields, path):
+    if os.path.basename(path) == "f1":
+        reading.wait(HOLD)
+        raise AuthFailed("DSM login failed: code 400")
+
+
+s16.call, s16.before_upload = slow_size_read, fail_once_reading
+real_run, fs._Run = fs._Run, _Capture
+with contextlib.redirect_stderr(io.StringIO()):
+    raises(AuthFailed, fs.fs, s16, cli.parse_args(["fs", "put", "-r", src16, "/archive/o"]), want="resumes")
+fs._Run = real_run
+assert reading.is_set() and s16.md5_tasks == {}, s16.md5_tasks
 fs.MD5_POLL = 0
 
 # 7. free space: refused before anything is written (5% of the volume kept free); unknown: refused; load_info fallback
