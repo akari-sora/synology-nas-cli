@@ -4,7 +4,7 @@
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776ab.svg)](pyproject.toml) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-success.svg)](pyproject.toml)
 
 Repositorio canónico, versiones e incidencias: https://gitlab.com/aa22396584/synology-nas-cli
 
@@ -228,7 +228,17 @@ Orden: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### Servidor MCP (`nas mcp`)
 
-`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 62 herramientas: `setup`, `doctor`, `discover`, `whoami`, `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `alert`, `incident_audit`, `incident_fix`, `pkg_list`, `volume_list`, `tailscale_status`, `time`, `task_list`, `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs`, `fs_ls`, `mail_status`, `mail_queue`, `mail_queue_flush`, `mail_queue_delete`, `mail_log`, `mail_quarantine`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim`, `mail_dkim_set`, `mail_dns`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_blacklist_check`, `mail_send_test`, `mail_verify`, `mail_verify_set`, `docker_project_update`, `fs_get`, `api_read_batch` y `api_read`.
+`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 62 herramientas. Cada herramienta está marcada como de solo lectura o de escritura, de modo que un cliente puede preguntar antes de llamar a una que cambia algo:
+
+| Área | Lectura | Cambia algo |
+|---|---|---|
+| Configuración y descubrimiento | `doctor`, `discover`, `whoami` | `setup` (escribe el archivo de configuración en este equipo) |
+| Sistema | `status`, `health`, `storage`, `beep_status`, `net`, `services`, `logs`, `time`, `task_list`, `pkg_list`, `volume_list`, `tailscale_status` | - |
+| Incidente y alertas | `alert`, `incident_audit` | `incident_fix` |
+| Contenedores (Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
+| Archivos (File Station) | `fs_ls` | `fs_get` (escribe un archivo en este equipo, nunca en el NAS) |
+| MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
+| API web de DSM directa | `api_read`, `api_read_batch` | - |
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -298,6 +308,7 @@ Configuración (cada una muestra primero el plan; `--yes` aplica, `--dry-run` no
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — Definiciones de códigos de salida de la CLI y `_meta.exit_code` de MCP (`0`–`7`, `130`).
 - [`schemas/`](schemas/) — Esquemas JSON para `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify` y `api-batch`.
 - [`llms.txt`](llms.txt) — Índice de punto de entrada para agentes LLM.
+- [`CHANGELOG.md`](CHANGELOG.md) — Cambios de cada versión. [`SECURITY.md`](SECURITY.md) — Cómo informar de una vulnerabilidad y las protecciones que mantiene el código. [`CONTRIBUTING.md`](CONTRIBUTING.md) — Pruebas, convenciones y la lista de comprobación para un comando nuevo. (Todos en inglés)
 
 ## Licencia
 

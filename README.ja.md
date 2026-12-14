@@ -4,7 +4,7 @@
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776ab.svg)](pyproject.toml) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-success.svg)](pyproject.toml)
 
 正規リポジトリ、リリース、Issue: https://gitlab.com/aa22396584/synology-nas-cli
 
@@ -228,7 +228,17 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 
 ### MCP サーバー（`nas mcp`）
 
-`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、62 個のツール（`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`mail_status`、`mail_queue`、`mail_queue_flush`、`mail_queue_delete`、`mail_log`、`mail_quarantine`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim`、`mail_dkim_set`、`mail_dns`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_blacklist_check`、`mail_send_test`、`mail_verify`、`mail_verify_set`、`docker_project_update`、`fs_get`、`api_read_batch`、`api_read`）を公開します。
+`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、62 個のツールを公開します。各ツールには読み取り専用か書き込みかの注釈が付いているため、クライアントは変更を伴うツールを呼び出す前に確認できます。
+
+| 分野 | 読み取り | 変更を伴う |
+|---|---|---|
+| セットアップと検出 | `doctor`、`discover`、`whoami` | `setup`（このコンピューター上の設定ファイルに書き込みます） |
+| システム | `status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`time`、`task_list`、`pkg_list`、`volume_list`、`tailscale_status` | - |
+| インシデントとアラート | `alert`、`incident_audit` | `incident_fix` |
+| コンテナ（Container Manager） | `docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs` | `docker_project_update` |
+| ファイル（File Station） | `fs_ls` | `fs_get`（NAS ではなく、このコンピューターにファイルを 1 つ書き込みます） |
+| MailPlus Server | `mail_status`、`mail_queue`、`mail_log`、`mail_quarantine`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_dkim`、`mail_dns`、`mail_verify`、`mail_blacklist_check` | `mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim_set`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_verify_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_send_test` |
+| DSM Web API の直接呼び出し | `api_read`、`api_read_batch` | - |
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -298,6 +308,7 @@ MailPlus Server: `nas mail`（`nas mail status` と同じ）は 1 回のサイ�
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI および MCP `_meta.exit_code` の終了コード定義（`0`–`7`、`130`）。
 - [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify`、`api-batch` の JSON Schema。
 - [`llms.txt`](llms.txt) — LLM エージェント向けのエントリーポイントインデックス。
+- [`CHANGELOG.md`](CHANGELOG.md) — 各リリースの変更点。[`SECURITY.md`](SECURITY.md) — 脆弱性の報告方法と、コードが守っている安全策。[`CONTRIBUTING.md`](CONTRIBUTING.md) — テスト、規約、新しいコマンドを追加するときのチェックリスト。（いずれも英語）
 
 ## License
 

@@ -4,7 +4,7 @@
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/badge/releases-GitLab-fc6d26)](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776ab.svg)](pyproject.toml) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-success.svg)](pyproject.toml)
 
 主儲存庫、版本發布與 Issue 回報：https://gitlab.com/aa22396584/synology-nas-cli
 
@@ -228,7 +228,17 @@ JSON 結構定義：[`schemas/incident-rescue.schema.json`](schemas/incident-res
 
 ### MCP 伺服器（`nas mcp`）
 
-`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 62 項工具：`setup`、`doctor`、`discover`、`whoami`、`status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`alert`、`incident_audit`、`incident_fix`、`pkg_list`、`volume_list`、`tailscale_status`、`time`、`task_list`、`docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs`、`fs_ls`、`mail_status`、`mail_queue`、`mail_queue_flush`、`mail_queue_delete`、`mail_log`、`mail_quarantine`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim`、`mail_dkim_set`、`mail_dns`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_blacklist_check`、`mail_send_test`、`mail_verify`、`mail_verify_set`、`docker_project_update`、`fs_get`、`api_read_batch` 與 `api_read`。
+`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 62 項工具。每項工具都標註為唯讀或寫入，用戶端可以在呼叫會變更內容的工具前先詢問：
+
+| 範圍 | 讀取 | 會變更內容 |
+|---|---|---|
+| 設定與探索 | `doctor`、`discover`、`whoami` | `setup`（寫入這台電腦上的設定檔） |
+| 系統 | `status`、`health`、`storage`、`beep_status`、`net`、`services`、`logs`、`time`、`task_list`、`pkg_list`、`volume_list`、`tailscale_status` | - |
+| 資安事件與警報 | `alert`、`incident_audit` | `incident_fix` |
+| 容器（Container Manager） | `docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs` | `docker_project_update` |
+| 檔案（File Station） | `fs_ls` | `fs_get`（在這台電腦寫入一個檔案，不會寫入 NAS） |
+| MailPlus Server | `mail_status`、`mail_queue`、`mail_log`、`mail_quarantine`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_dkim`、`mail_dns`、`mail_verify`、`mail_blacklist_check` | `mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim_set`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_verify_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_send_test` |
+| 原始 DSM Web API | `api_read`、`api_read_batch` | - |
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
@@ -300,6 +310,7 @@ MailPlus Server：`nas mail`（即 `nas mail status`）在一次登入內讀取�
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 與 MCP `_meta.exit_code` 結束碼定義（`0`–`7`、`130`）。
 - [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify` 與 `api-batch` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 供 LLM Agent 讀取的入口索引檔。
+- [`CHANGELOG.md`](CHANGELOG.md) — 各版本的變更內容。[`SECURITY.md`](SECURITY.md) — 如何回報安全漏洞，以及程式碼遵守的防護原則。[`CONTRIBUTING.md`](CONTRIBUTING.md) — 測試、慣例與新增指令的檢查清單。（皆為英文）
 
 ## License
 
