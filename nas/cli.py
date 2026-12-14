@@ -90,8 +90,10 @@ mysql -pX, sshpass -p X, private keys) are refused unless --force: a best-effort
 
 writes (print the plan; --dry-run sends nothing; --yes, NAS_YES=1 or y at the prompt applies; --no-input
 without --yes exits 3; IDs are looked up in a fresh list first, an unknown one stops the command):
-  nas mail queue flush ID... | queue flush --all       retry delivery now
-  nas mail queue delete ID... | queue delete --all     remove queued mail (it is not delivered)
+  nas mail queue flush ID... | queue flush --all --yes       retry delivery now
+  nas mail queue delete ID... | queue delete --all --yes     remove queued mail (it is not delivered)
+  --all (every queued message) applies only with --yes typed on that command line: with NAS_YES=1, config
+  assume_yes or a yes at the prompt it prints the plan and exits 3.
   nas mail quarantine KIND release UID...              deliver quarantined mail to its recipients
   nas mail quarantine KIND delete UID...
   nas mail antispam-update [--timeout 60]              download new anti-spam rules, wait for the status
@@ -267,7 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--since", help="log: 30m, 24h, 7d, YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (this computer's time)")
             sp.add_argument("--domain", metavar="ID|NAME", help="users, aliases: one domain (default: every domain)")
             sp.add_argument("--all", action="store_true",
-                            help="queue flush|delete: every queued message instead of IDs")
+                            help="queue flush|delete: every queued message instead of IDs; applies only with --yes "
+                                 "on the same command line (NAS_YES, assume_yes and the prompt do not count)")
             sp.add_argument("--dry-run", action="store_true", help="writes: print the plan; send nothing")
             sp.add_argument("--timeout", type=int, default=60, help="antispam-update: seconds to wait for the status")
         if name == "tailscale":
@@ -446,6 +449,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.json = args.json or "--json" in found
     args.no_input = args.no_input or "--no-input" in found
     args.assume_yes = assume_yes(args.global_yes or "--yes" in found)
+    args.yes_flag = bool(args.global_yes or "--yes" in found)  # typed on this command line (not NAS_YES / assume_yes)
     if args.assume_yes:
         args.yes = True
     elif not hasattr(args, "yes"):

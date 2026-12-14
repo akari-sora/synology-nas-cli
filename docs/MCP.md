@@ -40,8 +40,8 @@
 | `fs_ls` | `path` (string; default `/`, the shared folders) | `nas --json fs ls PATH` | no (mkdir, get, put, rm: `nas fs ...` on the command line) |
 | `mail_status` | - | `nas --json mail status` | no (every read in one session; `problems`, `errors`) |
 | `mail_queue` | `limit` (int), `offset` (int) | `nas --json mail queue` | no |
-| `mail_queue_flush` | `ids` (string array) or `all` (bool), `confirm` (bool) | `nas --json mail queue flush IDS --dry-run`; with `confirm: true` (or no `confirm` on `--auto-confirm`): `... --yes` | retries delivery |
-| `mail_queue_delete` | `ids` (string array) or `all` (bool), `confirm` (bool) | `nas --json mail queue delete IDS\|--all --dry-run` / `--yes` | removes queued mail (not delivered); `all: true` only with `confirm: true` |
+| `mail_queue_flush` | `ids` (string array) or `all` (bool), `confirm` (bool) | `nas --json mail queue flush IDS\|--all --dry-run`; with `confirm: true` (or no `confirm` on `--auto-confirm`): `... --yes` | retries delivery (on the command line `--all` needs a typed `--yes`; the tool passes it) |
+| `mail_queue_delete` | `ids` (string array) or `all` (bool), `confirm` (bool) | `nas --json mail queue delete IDS\|--all --dry-run` / `--yes` | removes queued mail (not delivered); `all: true` only with `confirm: true` (on the command line `--all` needs a typed `--yes`; `NAS_YES` does not count) |
 | `mail_log` | `limit` (int), `since` (string: `30m`, `24h`, `7d`, `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`) | `nas --json mail log` | no |
 | `mail_quarantine` | `kind` (`virus`, `content`, `moderation`; default all three), `limit`, `offset` | `nas --json mail quarantine [KIND]` | no |
 | `mail_quarantine_release` | `kind` (required), `uids` (string array, required), `confirm` | `nas --json mail quarantine KIND release UIDS --dry-run` / `--yes` | delivers quarantined mail to its recipients |

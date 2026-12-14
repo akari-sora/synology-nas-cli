@@ -110,6 +110,31 @@ lines, data, rc = run(s, "queue", "delete", "--all", "--yes")
 assert rc == 0 and "The queue is empty" in lines[0] and writes(s)[-1] == (MP + "Queue", "delete_all")
 assert len(writes(s)) == 4
 
+# --all needs --yes typed on the command line: NAS_YES, config assume_yes and a yes at the prompt are not enough
+import os  # noqa: E402
+s = MailSession()
+os.environ["NAS_YES"] = "1"
+for verb in ("flush", "delete"):
+    lines, data, rc = run(s, "queue", verb, "--all")
+    assert rc == InputRequired.exit_code and not data["applied"] and writes(s) == [], (verb, rc, data)
+    assert "add --yes to this command line" in lines[-1] and data["count"] == 2, lines
+assert run(s, "queue", "delete", "7D3E5A11C")[1]["applied"], "NAS_YES still applies a write by ID"
+del os.environ["NAS_YES"]
+s = MailSession()
+_env.use_config({"assume_yes": True})
+assert run(s, "queue", "delete", "--all")[2] == InputRequired.exit_code and writes(s) == []
+_env.use_config({})
+_confirm, mail._confirm = mail._confirm, lambda q: True  # someone answers y at the prompt
+set_no_input(False)
+lines, data, rc = run(s, "queue", "delete", "--all")
+assert rc == InputRequired.exit_code and writes(s) == [] and len(s.queue) == 2, (rc, lines)
+mail._confirm = _confirm
+set_no_input(True)
+lines, data, rc = run(s, "queue", "flush", "--all", "--yes")
+assert rc == 0 and data["applied"] and writes(s) == [(MP + "Queue", "flush_all")], data
+lines, data, rc = run(s, "--yes", "queue", "delete", "--all")  # --yes anywhere on the line counts
+assert rc == 0 and data["applied"] and s.queue == [] and writes(s)[-1] == (MP + "Queue", "delete_all"), data
+
 # log: newest first, --since as a JSON string (a bare number is ignored by DSM), control characters escaped
 s = MailSession()
 lines, data, rc = run(s, "log")

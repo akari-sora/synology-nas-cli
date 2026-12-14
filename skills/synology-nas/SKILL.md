@@ -72,7 +72,7 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | MailPlus Server: everything in one sign-in (package, setup, cluster, SMTP/IMAP/POP3, domains, licenses, queue size, anti-spam/anti-virus, diagnosis) | `nas mail` (= `nas mail status`; exit 1 with `problems` or `errors`) |
 | Mail queue, per-message mail log, quarantine, reported spam | `nas mail queue [--limit N]`, `nas mail log [--since 24h] [--limit N]`, `nas mail quarantine [virus\|content\|moderation]`, `nas mail reported [spam\|ham]` |
 | Mail domains, users (activated = licensed), aliases, licenses, diagnosis, anti-spam | `nas mail domains`, `nas mail users [--domain D]`, `nas mail aliases`, `nas mail license`, `nas mail diagnose`, `nas mail security` |
-| Mail writes (plan; `--dry-run` sends nothing, `--yes` applies and reads back) | `nas mail queue flush\|delete ID...\|--all`, `nas mail quarantine KIND release\|delete UID...`, `nas mail antispam-update` |
+| Mail writes (plan; `--dry-run` sends nothing, `--yes` applies and reads back; `--all` only with `--yes` typed on the command line, `NAS_YES` does not count) | `nas mail queue flush\|delete ID...\|--all`, `nas mail quarantine KIND release\|delete UID...`, `nas mail antispam-update` |
 | Install MailPlus Server (Perl, its dependency, first) | `nas pkg install MailPlus-Server`; then MailPlus Server's setup wizard in DSM |
 | Volume atime | `nas volume list`, `nas volume atime volume_1 noatime` |
 | Tailscale package | `nas tailscale status`, `nas tailscale login-url [--force]` |

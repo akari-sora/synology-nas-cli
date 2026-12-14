@@ -120,13 +120,18 @@ def _confirm(what: str) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
-def _apply(args, question: str, lines: list, data: dict, send, verify) -> tuple:
+def _apply(args, question: str, lines: list, data: dict, send, verify, typed_yes: bool = False) -> tuple:
     """Plan -> (dry run | confirmation) -> send() -> verify() = (lines, ok). The dry run is decided before --yes
-    (MCP passes --dry-run for confirm: false, whatever NAS_YES says)."""
+    (MCP passes --dry-run for confirm: false, whatever NAS_YES says). typed_yes: only --yes on this command line
+    applies (NAS_YES, assume_yes and the prompt do not count)."""
     data.update(applied=False, dry_run=bool(args.dry_run))
     if args.dry_run:
         return lines + ["Dry run: nothing was sent."], data, 0
-    if not args.yes and not _confirm(question):
+    if typed_yes:
+        if not getattr(args, "yes_flag", False):
+            return lines + ["Not applied: this changes every queued message; add --yes to this command line "
+                            "(NAS_YES, assume_yes and the prompt do not count here)."], data, InputRequired.exit_code
+    elif not args.yes and not _confirm(question):
         if not can_prompt():
             return lines + ["Not applied: add --yes (or NAS_YES=1)."], data, InputRequired.exit_code
         return lines + ["Not applied."], data, 1
@@ -375,7 +380,8 @@ def queue_change(s, args, verb: str, ids: list):
         return ([f"asked MailPlus Server to retry {len(targets)} message(s); {len(left)} still queued right after "
                  f"(the queue now holds {_t(now_total)}; nas mail log shows each delivery)"], True)
 
-    return _apply(args, f"{what.capitalize()} {count} queued message(s)", lines, data, send, verify)
+    return _apply(args, f"{what.capitalize()} {count} queued message(s)", lines, data, send, verify,
+                  typed_yes=bool(args.all))
 
 
 def queue(s, args):
