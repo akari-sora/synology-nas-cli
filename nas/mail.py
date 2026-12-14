@@ -365,11 +365,16 @@ def log(s, args):
     since = _since(args.since) if args.since else None
     # time_from must be a JSON string ("\"1797000000\""): a bare number is ignored (DSM-API-NOTES)
     params = {"time_from": json.dumps(str(since))} if since is not None else {}
-    items, total = _fetch(s, TLOG, 1, "items", params=params, limit=args.limit)
+    # at least two entries, so that the order of the answer can be told
+    items, total = _fetch(s, TLOG, 1, "items", params=params, limit=max(2, args.limit))
     ts = [i.get("timestamp") for i in items if isinstance(i.get("timestamp"), (int, float))]
     if isinstance(total, int) and total > len(items) and len(ts) >= 2 and ts[0] < ts[-1]:
         # oldest first and more than one page: the newest entries are the last page
         items, _ = _fetch(s, TLOG, 1, "items", params=params, offset=total - args.limit, limit=args.limit)
+    elif len(ts) >= 2 and ts[0] < ts[-1]:
+        items = items[-args.limit:]
+    else:
+        items = items[:args.limit]
     if since is not None:
         items = [i for i in items if not isinstance(i.get("timestamp"), (int, float)) or i["timestamp"] >= since]
     items.sort(key=lambda i: i.get("timestamp") if isinstance(i.get("timestamp"), (int, float)) else 0, reverse=True)

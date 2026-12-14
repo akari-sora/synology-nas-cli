@@ -118,6 +118,6 @@ Antigravity reads MCP servers from a JSON file. In the Agent panel open the "…
 ```
 
 - Credentials stay in the CLI's own config and credential chain (`~/.config/synology-nas-cli/config.json`, 1Password, the keychain entry from `nas login --save`, a cached session from `nas login`); put no password or token in `env`. Run `nas setup` and `nas doctor` on that computer first. `env` may carry `NAS_CONFIG` when the config is somewhere else.
-- `"disabledTools": ["mail_queue_delete", ...]` hides tools from the agent; `"enabledTools": [...]` offers only the listed ones (for example only the read tools, see the table above).
+- Optional per server: `"disabledTools": [...]` / `"enabledTools": [...]` lists of tool names (the table above says which tools write).
 - Antigravity stops a tool call after 3 minutes by default. Each server signs in once and keeps the session for later calls; the first call carries the sign-in (about 20 s on a busy NAS). `mail_status` makes all its reads in that one call, and `mail_antispam_update` waits at most `timeout` seconds (default 60).
 - Writes need `confirm: true` in the call (or a server started with `"args": ["mcp", "--auto-confirm"]`); without it they return the plan. `mail_queue_delete` with `all: true` always needs `confirm: true`.

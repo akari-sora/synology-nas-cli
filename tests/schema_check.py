@@ -167,24 +167,24 @@ set_no_input(True)
 ms = MailSession()
 
 
-def m(*argv):
+def mj(*argv):
     return mail.mail(ms, cli.parse_args(["mail", *argv]))[1]
 
 
-check("mail-status", m())
+check("mail-status", mj())
 ms.fail[("Diagnosis", "mailserver_check")] = 5566
-check("mail-status", m("status"))
+check("mail-status", mj("status"))
 ms.installed = False
-check("mail-status", m("status"))
+check("mail-status", mj("status"))
 ms = MailSession()
-check("mail-queue", m("queue"))
-check("mail-log", m("log", "--since", "2026-01-01"))
-check("mail-quarantine", m("quarantine"))
-check("mail-quarantine", m("reported"))
-check("mail-change", m("queue", "delete", "4B1F2C0A9"))
-check("mail-change", m("queue", "flush", "--all", "--yes"))
-check("mail-change", m("queue", "delete", "--all", "--yes"))
-check("mail-change", m("queue", "delete", "--all", "--yes"))  # empty queue
-check("mail-change", m("quarantine", "virus", "release", "41", "--yes"))
-check("mail-change", m("antispam-update", "--yes"))
+check("mail-queue", mj("queue"))
+check("mail-log", mj("log", "--since", "2026-01-01"))
+check("mail-quarantine", mj("quarantine"))
+check("mail-quarantine", mj("reported"))
+check("mail-change", mj("queue", "delete", "4B1F2C0A9"))
+check("mail-change", mj("queue", "flush", "--all", "--yes"))
+check("mail-change", mj("queue", "delete", "--all", "--yes"))
+check("mail-change", mj("queue", "delete", "--all", "--yes"))  # empty queue
+check("mail-change", mj("quarantine", "virus", "release", "41", "--yes"))
+check("mail-change", mj("antispam-update", "--yes"))
 print(f"schema checks ok (python {sys.version.split()[0]})")

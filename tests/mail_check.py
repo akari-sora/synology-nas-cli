@@ -124,6 +124,11 @@ s = MailSession()
 lines, data, rc = run(s, "log", "--limit", "2")
 assert [e["log_id"] for e in data["entries"]] == [5, 4], data
 assert [p["offset"] for a, m, _, p in s.sent if a == MP + "Audit.TransactionLog"] == [0, 3], s.sent
+s = MailSession()
+assert [e["log_id"] for e in run(s, "log", "--limit", "1")[1]["entries"]] == [5], "one entry: the newest"
+s.log.reverse()  # newest first from DSM
+assert [e["log_id"] for e in run(s, "log", "--limit", "1")[1]["entries"]] == [5]
+assert [p["offset"] for a, m, _, p in s.sent if a == MP + "Audit.TransactionLog"][-1] == 0
 assert mail._since("2h") > mail._since("1d") and mail._since("2026-12-14") > 0
 raises(NasError, mail._since, "yesterday", want="--since 'yesterday'")
 
