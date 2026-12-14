@@ -11,6 +11,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -760,11 +761,10 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
             "force_parent": True}))
     todo = [i for i in items if i["action"] != "skip"]
     run = _Run(s, apis, data["verify"], len(todo) + (1 if manifest else 0))
-    results = {}
-    if todo:
-        results = _parallel(run, todo, jobs, data)
-    tmpdir = None
+    results, tmpdir = {}, None
     try:
+        if todo:
+            results = _parallel(run, todo, jobs, data)
         if manifest:
             tmpdir = tempfile.mkdtemp(prefix="nas-put-")
             path = os.path.join(tmpdir, MANIFEST)
@@ -773,6 +773,15 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
             m = {"rel": MANIFEST, "local_path": path, "size": os.path.getsize(path), "parent": data["root"],
                  "remote": manifest["path"], "action": "resend"}
             data["manifest_status"] = _send_one(run, m)["status"]
+    except KeyboardInterrupt:  # Ctrl-C: no summary, so name the files the next run would skip unchecked (exit 130)
+        if run.unchecked:
+            rels = {i["remote"]: i["rel"] for i in todo}
+            names = sorted(clean(rels.get(p, p), 200) for p in run.unchecked)
+            run.say(f"stopped: {len(names)} file(s) on the NAS at full size without a matching MD5: "
+                    + ", ".join(names[:10]) + (f" ... and {len(names) - 10} more" if len(names) > 10 else ""))
+            run.say(f"the same command skips them by size: run nas fs verify -r {shlex.quote(root)} "
+                    f"{shlex.quote(dest)} to check them")
+        raise
     finally:
         if tmpdir:
             shutil.rmtree(tmpdir, ignore_errors=True)

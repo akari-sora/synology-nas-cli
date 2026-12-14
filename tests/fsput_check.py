@@ -381,8 +381,9 @@ assert abs(e.wait - (0.2 + 10 ** 14 / 1e15)) < 1e-9, e.wait
 fs.MD5_MAX_WAIT = MAX0
 fs.MD5_WAIT, fs.MD5_RATE = MD5_WAIT0, MD5_RATE0
 
-# 6g. Ctrl-C (a real SIGINT to the main thread) while two MD5s are held: KeyboardInterrupt comes out, both MD5 tasks
-# got their stop call, no worker thread is left
+# 6g. Ctrl-C (a real SIGINT to the main thread) while two MD5s are held, through cli.main: exit 130, both MD5 tasks
+# got their stop call, no worker thread is left, and stderr names the two files sent whole without a check (f2 and
+# f3 wait for the stop before they upload, so they are not sent whole) and the verify -r to run
 if hasattr(signal, "pthread_kill"):
     s15, src15 = session(), flat(8)
     until = time.time() + HOLD
@@ -392,17 +393,55 @@ if hasattr(signal, "pthread_kill"):
         if os.path.basename(path) == "f2":
             wait_for(lambda: len(s15.md5_tasks) >= 2)
             signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        if os.path.basename(path) in ("f2", "f3"):
+            wait_for(lambda: runs[-1].stop.is_set())
 
-    s15.before_upload = interrupt
+    s15.before_upload, s15.close = interrupt, lambda: None
     threads = set(threading.enumerate())
     old_int = signal.signal(signal.SIGINT, signal.default_int_handler)  # a background job starts with SIGINT ignored
+    real_run, fs._Run, real_open = fs._Run, _Capture, cli.open_session
+    cli.open_session = lambda *a, **k: s15
+    err15 = io.StringIO()
     try:
-        raises(KeyboardInterrupt, put, s15, "-r", src15, "/archive/o", "--jobs", "2")
+        with contextlib.redirect_stderr(err15), contextlib.redirect_stdout(io.StringIO()):
+            rc = cli.main(["fs", "put", "-r", src15, "/archive/o", "--jobs", "2"])
     finally:
         signal.signal(signal.SIGINT, old_int)
+        fs._Run, cli.open_session = real_run, real_open
     tasks15 = list(s15.md5_tasks.values())
-    assert len(tasks15) == 2 and all(t.get("stopped") and not t.get("finished") for t in tasks15), tasks15
+    assert rc == 130 and len(tasks15) == 2, (rc, tasks15)
+    assert all(t.get("stopped") and not t.get("finished") for t in tasks15), tasks15
     assert set(threading.enumerate()) <= threads, threading.enumerate()
+    tail15 = err15.getvalue().splitlines()[-2:]
+    assert tail15 == ["stopped: 2 file(s) on the NAS at full size without a matching MD5: f0, f1",
+                      f"the same command skips them by size: run nas fs verify -r {src15} /archive/o to check them"], \
+        err15.getvalue()
+
+    # more than ten: the first ten names, then how many more. --jobs 6: six files in their check, six sent and
+    # waiting for one; the SIGINT comes once all twelve are on the NAS
+    s16g, src16g, whole16g = session(), flat(20), []
+    until = time.time() + HOLD
+    s16g.md5_busy, s16g.on_upload = (lambda p: time.time() < until), whole16g.append
+
+    def interrupt_when_twelve():
+        wait_for(lambda: len(whole16g) >= 12 and len(s16g.md5_tasks) >= 6)
+        if len(whole16g) >= 12:
+            signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+
+    old_int = signal.signal(signal.SIGINT, signal.default_int_handler)
+    err16g = io.StringIO()
+    try:
+        threading.Thread(target=interrupt_when_twelve, daemon=True).start()
+        with contextlib.redirect_stderr(err16g):
+            raises(KeyboardInterrupt, fs.fs, s16g, cli.parse_args(["fs", "put", "-r", src16g, "/archive/o", "--jobs",
+                                                                    "6"]))
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+    line16g = err16g.getvalue().splitlines()[-2]
+    first12 = sorted(f"f{i}" for i in range(20))[:12]  # the files go out in name order
+    assert line16g == ("stopped: 12 file(s) on the NAS at full size without a matching MD5: " + ", ".join(first12[:10])
+                       + " ... and 2 more"), err16g.getvalue()
+    assert len(s16g.md5_tasks) == 6 and all(t.get("stopped") for t in s16g.md5_tasks.values()), s16g.md5_tasks
 
 # 6h. no MD5 task starts after a stop: f1's sign-in failure waits until f0's size read is in flight, and that read
 # waits until the run is stopped; f2's upload waits for the stop too, so no other check can start an MD5 first.

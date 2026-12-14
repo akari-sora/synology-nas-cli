@@ -12,7 +12,7 @@ Folder trees onto the NAS and back, with a content check and a proof before the 
 
 ### Added
 
-- **`nas fs put -r LOCAL_DIR DEST_DIR`**: every read first (writable share, 5% of the volume kept free), resume by size, a partial file sent again, `--jobs N` uploads at a time, MD5 computed while the file streams and checked against the NAS's, symbolic links recorded in `.nas-put-symlinks.json`, `--dry-run`. The NAS checks one file while the next uploads (at most `--jobs` checks at once), so upload and check no longer add up. Only an MD5 that differs removes the NAS copy; files left at full size without a matching MD5 are listed apart with `nas fs verify -r`.
+- **`nas fs put -r LOCAL_DIR DEST_DIR`**: every read first (writable share, 5% of the volume kept free), resume by size, a partial file sent again, `--jobs N` uploads at a time, MD5 computed while the file streams and checked against the NAS's, symbolic links recorded in `.nas-put-symlinks.json`, `--dry-run`. The NAS checks one file while the next uploads (at most `--jobs` checks at once), so upload and check no longer add up. Only an MD5 that differs removes the NAS copy; files left at full size without a matching MD5 are listed apart with `nas fs verify -r`, also when the run is stopped with Ctrl-C.
 - **`nas fs verify -r`** (every file by MD5 on both sides, links, counts, a manifest on the NAS and with `--manifest FILE` locally; exit 0 only on a full match) and **`nas fs get -r`** (restore with resume, MD5 check, links recreated only inside LOCAL_DIR).
 - **`nas share [list]`** and **`nas share create NAME`** (plan, `--dry-run`, read-back, data checksum on Btrfs unless `--no-checksum`).
 - **3 new MCP tools**, 65 in total: `fs_put`, `share_list`, `share_create`.

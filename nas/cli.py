@@ -100,8 +100,8 @@ more checks at once (the extra for checks at once stops at 2 hours per MD5; also
 A connection error, HTTP error or dropped session is retried once per file. Failed files are listed at the end
 (exit 1); running the same command again sends them, except files left on the NAS at full size without a matching
 MD5 (a stop before their check ended, an MD5 the NAS did not give, a copy that could not be removed): the same size
-is skipped, so check them with nas fs verify -r and the same arguments. One line per file on stderr: time, MB/s,
-check.
+is skipped, so check them with nas fs verify -r and the same arguments (Ctrl-C, exit 130, names them too). One line
+per file on stderr: time, MB/s, check.
 Symbolic links are not followed: nothing is sent for them; they are listed and written to
 DEST_DIR/NAME/.nas-put-symlinks.json (path -> target, relative when it stays inside LOCAL_DIR) so a restore can
 recreate them, also links that point outside LOCAL_DIR. --follow-symlinks sends what they point at instead.
