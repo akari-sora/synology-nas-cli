@@ -97,8 +97,9 @@ without --yes exits 3; IDs are looked up in a fresh list first, an unknown one s
   nas mail quarantine KIND release UID...              deliver quarantined mail to its recipients
   nas mail quarantine KIND delete UID...
   nas mail antispam-update [--timeout 60]              download new anti-spam rules, wait for the status
-MCP: mail_queue_delete with all: true applies only with confirm: true in that call (--auto-confirm does
-not cover it).""",
+An option that does not belong to the action (e.g. --since on queue delete) stops the command.
+MCP: mail_queue_flush / mail_queue_delete with all: true and mail_quarantine_release with kind virus apply
+only with confirm: true in that call (--auto-confirm does not cover them).""",
     "incident": """contain (first response while files are being encrypted):
   nas incident contain                 list candidate encryptor processes (known names, executables in
                                        /tmp, /dev/shm, /volume*/@tmp, *.L0CK3D / read-me3.txt files open
@@ -264,15 +265,17 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
             sp.add_argument("rest", nargs="*", metavar="ARG",
                             help="queue: flush|delete ID...; quarantine: KIND [release|delete UID...]; reported: spam|ham")
-            sp.add_argument("--limit", type=int, help="list length (queue 100, log 50, quarantine/reported 50)")
-            sp.add_argument("--offset", type=int, default=0, help="queue, quarantine, reported: skip N entries")
+            sp.add_argument("--limit", type=int, help="list length (queue 100, log 50, quarantine/reported 50; at most "
+                                                      f"{mail.MAX_ITEMS})")
+            sp.add_argument("--offset", type=int, help="queue, quarantine, reported: skip N entries (default 0)")
             sp.add_argument("--since", help="log: 30m, 24h, 7d, YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (this computer's time)")
             sp.add_argument("--domain", metavar="ID|NAME", help="users, aliases: one domain (default: every domain)")
             sp.add_argument("--all", action="store_true",
                             help="queue flush|delete: every queued message instead of IDs; applies only with --yes "
                                  "on the same command line (NAS_YES, assume_yes and the prompt do not count)")
             sp.add_argument("--dry-run", action="store_true", help="writes: print the plan; send nothing")
-            sp.add_argument("--timeout", type=int, default=60, help="antispam-update: seconds to wait for the status")
+            sp.add_argument("--timeout", type=int,
+                            help="antispam-update: seconds to wait for the status (default 60)")
         if name == "tailscale":
             sp.add_argument("action", choices=["status", "login-url"])
             sp.add_argument("--timeout", type=int, default=60, help="seconds to wait for /api/up")
@@ -407,8 +410,9 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--auto-confirm", action="store_true",
                             help="write tools (incident_fix, mail_queue_flush, mail_queue_delete, "
                                  "mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) apply when "
-                                 "a call has no confirm argument (confirm: false stays a dry run; mail_queue_delete "
-                                 "with all: true needs confirm: true; NAS_YES and assume_yes do not apply to MCP)")
+                                 "a call has no confirm argument (confirm: false stays a dry run; mail_queue_flush / "
+                                 "mail_queue_delete with all: true and mail_quarantine_release with kind virus need "
+                                 "confirm: true; NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "

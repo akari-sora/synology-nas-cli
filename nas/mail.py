@@ -64,7 +64,7 @@ def _fetch(s, api: str, version: int, key: str, params: dict | None = None, offs
            limit: int | None = None, method: str = "list") -> tuple:
     """(items, total) of a paged list; limit None reads every item (pages of PAGE, at most MAX_ITEMS)."""
     items, total, off = [], None, max(0, offset)
-    want = MAX_ITEMS if limit is None else max(0, limit)
+    want = MAX_ITEMS if limit is None else min(max(0, limit), MAX_ITEMS)
     while len(items) < want:
         n = min(PAGE, want - len(items))
         d = _need(api, s.call(api, method, version=version, params=dict(params or {}, offset=off, limit=n)))
@@ -238,7 +238,9 @@ def status(s, args):
         "security": security, "diagnosis": diagnosis,
     }
     if pkg and pkg["status"] != "running":
-        problems.append(f"the MailPlus-Server package is {pkg['status']}: nas pkg start MailPlus-Server")
+        problems.append("the MailPlus-Server package is "
+                        + (clean(pkg["status"], 40) if pkg["status"] else "not reported as running (no status)")
+                        + ": nas pkg start MailPlus-Server")
     if data["initialized"] is False:
         problems.append("MailPlus Server is installed but not set up (Util initial_check: plusserver_initialized "
                         "false): finish the setup wizard in MailPlus Server")
@@ -646,7 +648,7 @@ def antispam_update(s, args):
             st = _need(SECURITY, s.call(SECURITY, "get_anti_spam_update_status", version=1)).get("status")
             if not seen or seen[-1] != st:
                 seen.append(st)
-            busy = bool(_BUSY.fullmatch(str(st)))
+            busy = bool(_BUSY.search(str(st)))
             waited = time.time() - start
             # right after the call the status can still be the old one: wait 10 s unless it changed
             if not busy and (len(seen) > 1 or st != before or waited >= 10):
@@ -662,16 +664,34 @@ def antispam_update(s, args):
     return _apply(args, "Update the anti-spam rules now", lines, data, send, verify)
 
 
+def _options(act: str, rest: list) -> tuple:
+    """(what the action is called, the options it takes)."""
+    if act == "queue" and rest[:1] in (["flush"], ["delete"]):
+        return f"queue {rest[0]}", {"--all", "--dry-run"}
+    if act == "quarantine" and len(rest) >= 2:
+        return f"quarantine {rest[0]} {rest[1]}", {"--dry-run"}
+    return act, {"queue": {"--limit", "--offset"}, "quarantine": {"--limit", "--offset"},
+                 "reported": {"--limit", "--offset"}, "log": {"--limit", "--since"}, "users": {"--domain"},
+                 "aliases": {"--domain"}, "antispam-update": {"--timeout", "--dry-run"}}.get(act, set())
+
+
 def mail(s, args):
     act = args.action
-    if args.limit is None:
-        args.limit = LIMITS.get(act, 50)
-    if args.limit < 1 or args.offset < 0:
-        raise NasError("--limit must be at least 1 and --offset at least 0")
     if args.rest and act not in ("queue", "quarantine", "reported", "antispam-update"):
         raise NasError(f"nas mail {act} takes no further arguments (got {clean(' '.join(args.rest), 80)})")
-    if args.all and act != "queue":
-        raise NasError("--all goes with nas mail queue flush|delete")
+    given = {o for o, v in (("--limit", args.limit), ("--offset", args.offset), ("--since", args.since),
+                            ("--domain", args.domain), ("--timeout", args.timeout)) if v is not None}
+    given |= {o for o, v in (("--all", args.all), ("--dry-run", args.dry_run)) if v}
+    what, takes = _options(act, list(args.rest))
+    if given - takes:  # e.g. queue delete --all --since 1h: refused, not "every message"
+        raise NasError(f"nas mail {what} does not take {', '.join(sorted(given - takes))}"
+                       + (f" (it takes {', '.join(sorted(takes))})" if takes else "") + "; nothing was sent")
+    args.limit = LIMITS.get(act, 50) if args.limit is None else args.limit
+    args.offset = 0 if args.offset is None else args.offset
+    args.timeout = 60 if args.timeout is None else args.timeout
+    if args.limit < 1 or args.offset < 0:
+        raise NasError("--limit must be at least 1 and --offset at least 0")
+    args.limit = min(args.limit, MAX_ITEMS)
     return {"status": status, "queue": queue, "log": log, "quarantine": quarantine, "reported": reported,
             "domains": domains, "users": users, "aliases": aliases, "license": license_cmd,
             "diagnose": diagnose, "security": security, "antispam-update": antispam_update}[act](s, args)

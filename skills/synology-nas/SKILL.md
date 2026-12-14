@@ -79,7 +79,7 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | DSM update | `nas upgrade --dry-run`, `nas upgrade` (PreCheck only), `nas upgrade --yes` (installs, reboots), `nas upgrade --install-update --yes` (Update pack for the installed build, header-verified; needs `dsm_unique`), `nas upgrade --wait-only` |
 | Session & TLS certificate management | `nas login [--save] [--trust-device]`, `nas logout [--forget]`, `nas trust [--reset ORIGIN]` |
 | Config management | `nas config init [--force]`, `nas config show` |
-| MCP server over stdio | `nas mcp [--auto-confirm]` (`docs/MCP.md`; `incident_fix` and the `mail_*` write tools apply with `confirm: true`, or without `confirm` on an `--auto-confirm` server; `mail_queue_delete` with `all: true` only with `confirm: true`) |
+| MCP server over stdio | `nas mcp [--auto-confirm]` (`docs/MCP.md`; `incident_fix` and the `mail_*` write tools apply with `confirm: true`, or without `confirm` on an `--auto-confirm` server; `mail_queue_flush` / `mail_queue_delete` with `all: true` and `mail_quarantine_release` with kind `virus` only with `confirm: true`) |
 | Any API | `nas api SYNO.Core.System info --version 1`; write methods with `--allow-write` (or `--yes` / `NAS_YES=1`) |
 
 Find API names and versions: `nas api SYNO.API.Info query --version 1 query=all` (or `query=SYNO.Core.Foo`). Parameters are `k=v`; values that are not valid JSON are sent as JSON strings automatically.

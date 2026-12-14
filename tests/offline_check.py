@@ -459,6 +459,39 @@ try:  # a known store entry whose dependency is not installed: the message names
     raise AssertionError("no error")
 except NasError as e:
     assert "Other needs Perl, which is not installed (nas pkg install Perl)" in str(e), e
+# the plan: printed before anything is installed and returned as `planned`
+import contextlib as _cl, io as _io  # noqa: E401,E402
+_err = _io.StringIO()
+with _cl.redirect_stderr(_err):
+    _pd = _install(PackageCenterSession(), "MailPlus-Server")[1]
+assert _pd["planned"] == ["Perl", "MailPlus-Server"] and "plan: install Perl, MailPlus-Server (dependencies first)" in \
+    _err.getvalue(), (_pd, _err.getvalue())
+# conditions: only '' / None mean any version; another string, an empty object or a non-object deppkgs /
+# conflictpkgs stops before anything is installed; a dependency cycle too; and a conflict between two packages the
+# plan would install
+assert _manage._matches("1.0-1", None) and _manage._matches("1.0-1", "")
+for _bad in (">=5.40", {}, ["x"]):
+    try:
+        _manage._matches("1.0-1", _bad)
+        raise AssertionError(f"condition {_bad!r} accepted")
+    except NasError as e:
+        assert "version condition this tool does not know" in str(e), e
+for _store, _want in (([{"id": "A", "version": "1-1", "deppkgs": ">=5.40"}], "deppkgs of A is not a list of packages"),
+                      ([{"id": "A", "version": "1-1", "conflictpkgs": ["Z"]}], "conflictpkgs of A is not a list"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": "x>1"}}, {"id": "B", "version": "1-1"}],
+                       "version condition this tool does not know"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": ""}},
+                        {"id": "B", "version": "1-1", "deppkgs": {"C": ""}},
+                        {"id": "C", "version": "1-1", "deppkgs": {"A": ""}}], "dependencies form a cycle (A -> B -> C -> A)"),
+                      ([{"id": "A", "version": "1-1", "deppkgs": {"B": "", "C": ""}},
+                        {"id": "B", "version": "1-1", "conflictpkgs": {"C": ""}}, {"id": "C", "version": "1-1"}],
+                       "B conflicts with C 1-1 (C), which installing A would install too")):
+    _pc = PackageCenterSession(store=_store)
+    try:
+        _install(_pc, "A")
+        raise AssertionError(f"installed: {_store}")
+    except NasError as e:
+        assert _want in str(e) and "nothing was installed" in str(e) and _installs(_pc) == [], (_want, str(e))
 # versions: upstream parts padded (7.1 == 7.1.0), then the build; an unknown condition stops
 assert _manage._matches("1.2.1-0050", {">=": "1.2-0100"}) and _manage._version_cmp("7.1-0001", "7.1.0-0001") == 0
 assert _manage._matches("5.34.1-0301", {">=": "5.34.1-0300"}) and not _manage._matches("5.34.1-0299", {">=": "5.34.1-0300"})

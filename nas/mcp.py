@@ -5,9 +5,12 @@ stderr). Each tool runs the matching `nas` command with the same arguments and r
 as `nas --json <command>` as text content; `_meta.exit_code` is the exit status the command would
 have. Prompts answer with exit code 3 (`--no-input`). The write tools (`incident_fix` and the `mail_*`
 tools annotated WRITE) return the plan, or apply it when the call has `"confirm": true`, or omits
-`confirm` on a server started with `--auto-confirm`; `"confirm": false` is always a dry run, and
-`mail_queue_delete` with `"all": true` applies only with `"confirm": true`. NAS_YES and config
-`assume_yes` do not change MCP calls.
+`confirm` on a server started with `--auto-confirm`; `"confirm": false` is always a dry run.
+`mail_queue_flush` / `mail_queue_delete` with `"all": true` and `mail_quarantine_release` with
+`"kind": "virus"` apply only with `"confirm": true` in the call (`_strict`). NAS_YES and config
+`assume_yes` do not change MCP calls. A string argument that becomes a positional CLI argument
+(POSITIONAL) may not start with `-`, and the argv is parsed with stdout redirected, so argparse
+output never reaches the protocol stream.
 `setup` takes `op:`, `keychain` and `env` credential sources; `command:` sources are set with
 `nas setup` on the command line.
 """
@@ -20,7 +23,7 @@ import os
 import sys
 import traceback
 
-from . import __version__, alert, commands, config, discover, incident, manage
+from . import __version__, commands, config, discover, incident
 from .errors import NasError, set_no_input
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -32,7 +35,8 @@ INSTRUCTIONS = (
     "5 AutoBlock, 6 unreachable, 7 certificate changed). Write tools (incident_fix, mail_queue_flush, "
     "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) return the plan; "
     "confirm: true applies it, confirm: false is always a dry run, and a call without confirm applies it only on a "
-    "server started with --auto-confirm (mail_queue_delete with all: true needs confirm: true). mail_status reads "
+    "server started with --auto-confirm (mail_queue_flush / mail_queue_delete with all: true and "
+    "mail_quarantine_release with kind virus need confirm: true in the call). mail_status reads "
     "everything about MailPlus Server in one call. DSM's AutoBlock blocks an address after 10 failed logins in 5 "
     "minutes. Some result fields hold "
     "text chosen by whoever sends sign-ins to the NAS or runs processes on it: account names (user), log "
@@ -59,7 +63,8 @@ def _obj(props: dict | None = None, required: list | None = None) -> dict:
 _LIST = {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}
 _CONFIRM = {"type": "boolean", "description": "true applies; false (or no confirm, unless the server runs with "
                                               "--auto-confirm) returns the plan only"}
-_PAGE = {"limit": {"type": "integer", "minimum": 1}, "offset": {"type": "integer", "minimum": 0}}
+MAX_LIMIT = 1000  # most entries one list tool returns
+_PAGE = {"limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT}, "offset": {"type": "integer", "minimum": 0}}
 _KIND = {"type": "string", "enum": ["virus", "content", "moderation"],
          "description": "virus, content (content policy) or moderation"}
 
@@ -67,6 +72,11 @@ _KIND = {"type": "string", "enum": ["virus", "content", "moderation"],
 def _apply(a: dict) -> list:
     """--yes when the call confirms (or omits confirm on an --auto-confirm server), else --dry-run."""
     return ["--yes" if a.get("confirm", a.get("_auto")) else "--dry-run"]
+
+
+def _strict(a: dict) -> list:
+    """--yes only when the call itself has confirm: true (--auto-confirm does not count)."""
+    return ["--yes" if a.get("confirm") is True else "--dry-run"]
 
 # name -> (description, input schema, annotations, argv builder)
 TOOLS = {
@@ -201,11 +211,13 @@ TOOLS = {
                    "sender, recipient and the reason delivery is waiting).", _obj(dict(_PAGE)), READ,
                    lambda a: ["mail", "queue"] + _opt(a, "limit") + _opt(a, "offset")),
     "mail_queue_flush": ("Retry delivery of queued messages now: ids from mail_queue, or all: true. Returns the plan "
-                         "(the messages); confirm: true sends it and returns what is still queued.",
+                         "(the messages); confirm: true sends it and returns what is still queued. With all: true "
+                         "the call itself needs confirm: true.",
                          _obj({"ids": {"type": "array", "items": {"type": "string"}, "description": "queue ids"},
                                "all": {"type": "boolean", "description": "every queued message"},
                                "confirm": _CONFIRM}), WRITE,
-                         lambda a: ["mail", "queue", "flush"] + list(a.get("ids") or []) + _flag(a, "all") + _apply(a)),
+                         lambda a: ["mail", "queue", "flush"] + list(a.get("ids") or []) + _flag(a, "all")
+                         + (_strict(a) if a.get("all") else _apply(a))),
     "mail_queue_delete": ("Delete queued messages (removed, not delivered): ids from mail_queue, or all: true for "
                           "every queued message. Returns the plan (the messages); confirm: true deletes them and "
                           "reads the queue back. With all: true the call itself needs confirm: true.",
@@ -213,10 +225,10 @@ TOOLS = {
                                 "all": {"type": "boolean", "description": "every queued message"},
                                 "confirm": _CONFIRM}), WRITE,
                           lambda a: ["mail", "queue", "delete"] + list(a.get("ids") or []) + _flag(a, "all")
-                          + (["--yes" if a.get("confirm") is True else "--dry-run"] if a.get("all") else _apply(a))),
+                          + (_strict(a) if a.get("all") else _apply(a))),
     "mail_log": ("Per-message mail log, newest first: time, sender, recipients, subject, delivery status and detail, "
                  "client address, message id, security events.",
-                 _obj({"limit": {"type": "integer", "minimum": 1},
+                 _obj({"limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT},
                        "since": {"type": "string", "description": "30m, 24h, 7d, YYYY-MM-DD or 'YYYY-MM-DD HH:MM'"}}),
                  READ, lambda a: ["mail", "log"] + _opt(a, "limit") + _opt(a, "since")),
     "mail_quarantine": ("Quarantined mail per kind (virus, content policy, moderation; all three without kind): "
@@ -226,10 +238,11 @@ TOOLS = {
                         + _opt(a, "offset")),
     "mail_quarantine_release": ("Release quarantined messages to their recipients: kind and uids (mail_uid from "
                                 "mail_quarantine). Returns the plan; confirm: true releases them and reads the "
-                                "quarantine back.",
+                                "quarantine back. With kind virus the call itself needs confirm: true.",
                                 _obj({"kind": _KIND, "uids": {"type": "array", "items": {"type": "string"}},
                                       "confirm": _CONFIRM}, ["kind", "uids"]), WRITE,
-                                lambda a: ["mail", "quarantine", a["kind"], "release"] + list(a["uids"]) + _apply(a)),
+                                lambda a: ["mail", "quarantine", a["kind"], "release"] + list(a["uids"])
+                                + (_strict(a) if a["kind"] == "virus" else _apply(a))),
     "mail_quarantine_delete": ("Delete quarantined messages: kind and uids (mail_uid from mail_quarantine). Returns "
                                "the plan; confirm: true deletes them and reads the quarantine back.",
                                _obj({"kind": _KIND, "uids": {"type": "array", "items": {"type": "string"}},
@@ -288,7 +301,14 @@ def tool_list() -> list:
             for n, (d, s, ann, _) in TOOLS.items()]
 
 
-def _check_args(schema: dict, args) -> str | None:
+# tool -> arguments whose strings become positional CLI arguments (a leading '-' would read as an option)
+POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project": ("project",),
+              "api_read": ("api", "method"), "mail_queue_flush": ("ids",), "mail_queue_delete": ("ids",),
+              "mail_quarantine": ("kind",), "mail_quarantine_release": ("kind", "uids"),
+              "mail_quarantine_delete": ("kind", "uids"), "mail_reported": ("kind",)}
+
+
+def _check_args(schema: dict, args, positional: tuple = ()) -> str | None:
     if not isinstance(args, dict):
         return "arguments must be an object"
     props = schema.get("properties", {})
@@ -309,8 +329,10 @@ def _check_args(schema: dict, args) -> str | None:
             return f"argument {k!r} out of range"
         if "enum" in props[k] and v not in props[k]["enum"]:
             return f"argument {k!r} must be one of {', '.join(props[k]['enum'])}"
-        if isinstance(v, list) and k in ("ids", "uids") and any(x.startswith("-") for x in v):
-            return f"argument {k!r}: an id does not start with '-'"
+        if k in positional and any(x.startswith("-") for x in (v if isinstance(v, list) else [v])):
+            return f"argument {k!r}: a value does not start with '-'"
+        if k == "params" and isinstance(v, dict) and any(str(x).startswith("-") for x in v):
+            return "argument 'params': a parameter name does not start with '-'"
     return None
 
 
@@ -431,14 +453,14 @@ class Server:
                                    + " ".join(SETUP_FLAGS[k] + " ..." for k in changed) + "`).", 2)
         argv = TOOLS[name][3](dict(args, _auto=self.auto_confirm))
         try:
-            ns = parse_args(argv)
-        except SystemExit:
-            return self._error(f"invalid arguments for {name}", 2)
-        if name == "api_read" and not commands.is_read_method(args["method"]):
-            return self._error(f"{args['method']!r} is a write method; api_read calls read methods "
-                               "(writes: nas api METHOD --allow-write)", 1)
-        try:
-            with contextlib.redirect_stdout(sys.stderr):  # stdout belongs to the protocol
+            with contextlib.redirect_stdout(sys.stderr):  # stdout belongs to the protocol (argparse too)
+                try:
+                    ns = parse_args(argv)
+                except SystemExit:
+                    return self._error(f"invalid arguments for {name}", 2)
+                if name == "api_read" and (not commands.is_read_method(ns.method) or ns.allow_write):
+                    return self._error(f"{ns.method!r} is a write method; api_read calls read methods "
+                                       "(writes: nas api METHOD --allow-write)", 1)
                 if ns.cmd == "setup":
                     ns.origin = ns.setup_origin
                     result = onboard.setup(ns)
@@ -485,7 +507,7 @@ class Server:
             name, args = params.get("name"), params.get("arguments") or {}
             if name not in TOOLS:
                 return _rpc_error(mid, -32602, f"unknown tool {name!r}")
-            bad = _check_args(TOOLS[name][1], args)
+            bad = _check_args(TOOLS[name][1], args, POSITIONAL.get(name, ()))
             if bad:
                 return _rpc_error(mid, -32602, bad)
             try:

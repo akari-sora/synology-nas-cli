@@ -53,7 +53,9 @@ APPEAR_TIMEOUT = 120  # seconds a finished install task may take to show the pac
 
 def _version_cmp(a, b) -> int:
     """Synology package versions ('5.34.1-0300' = upstream 5.34.1, build 0300): upstream parts compared number by
-    number (missing parts count as 0, so 7.1 == 7.1.0), then the build. -1, 0 or 1."""
+    number (missing parts count as 0, so 7.1 == 7.1.0), then the build. -1, 0 or 1. Only the digits count: a
+    pre-release tag ('1.0beta2', '2.0-rc1') is not ordered before its release (Package Center's store entries have
+    none)."""
     def key(v):
         up, sep, build = str(v or "").rpartition("-")
         if not sep:
@@ -71,10 +73,10 @@ _OPS = {">=": lambda c: c >= 0, ">": lambda c: c > 0, "<=": lambda c: c <= 0, "<
 
 
 def _matches(version, cond) -> bool:
-    """A store condition (deppkgs / conflictpkgs value): '' = any version, or {op: version, ...}."""
-    if not isinstance(cond, dict):
+    """A store condition (deppkgs / conflictpkgs value): '' or None = any version, or {op: version, ...}."""
+    if cond is None or cond == "":
         return True
-    unknown = [op for op in cond if op not in _OPS]
+    unknown = [op for op in cond if op not in _OPS] if isinstance(cond, dict) else [cond]
     if unknown or not cond:
         raise NasError(f"Package Center gives a version condition this tool does not know ({clean(cond, 120)}); "
                        "install the package in Package Center; nothing was installed")
@@ -99,18 +101,47 @@ def _store(s) -> dict | None:
             if isinstance(p, dict) and p.get("id")}
 
 
-def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, seen: set | None = None) -> list:
+def _deps(pid: str, entry: dict, field: str) -> dict:
+    """deppkgs / conflictpkgs of a store entry: None or a {name: condition} object."""
+    v = entry.get(field)
+    if v in (None, "", {}):
+        return {}
+    if not isinstance(v, dict):
+        raise NasError(f"Package Center's {field} of {clean(pid, 64)} is not a list of packages ({clean(v, 120)}); "
+                       "install it in Package Center; nothing was installed")
+    return v
+
+
+def _install_plan(pid: str, store: dict, installed: dict) -> list:
+    """_install_order, then each planned package's conflictpkgs against the other planned packages."""
+    order = _install_order(pid, store, installed)
+    for x in order:
+        for other, cond in _deps(x, store[x], "conflictpkgs").items():
+            if other != x and other in order and _matches(store[other].get("version"), cond):
+                raise NasError(f"{clean(x, 64)} conflicts with {clean(other, 64)} "
+                               f"{clean(store[other].get('version'), 40)} ({_cond(other, cond)}), which installing "
+                               f"{clean(pid, 64)} would install too; nothing was installed")
+    return order
+
+
+def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, path: list | None = None,
+                   order: list | None = None) -> list:
     """Packages to install for `pid`, dependencies first (deppkgs, at most 3 levels). Stops, naming the package,
-    when a dependency is installed but too old, is not in Package Center, or when an installed package conflicts."""
-    seen = {pid} if seen is None else seen
+    when a dependency is installed but too old, is not in Package Center, when the dependencies form a cycle, or
+    when an installed package conflicts."""
+    path = [] if path is None else path  # packages whose dependencies are being planned (cycle check)
+    order = [] if order is None else order
+    if pid in path:
+        raise NasError("Package Center's dependencies form a cycle (" + " -> ".join(clean(x, 64) for x in path + [pid])
+                       + "); install them in Package Center; nothing was installed")
     entry = store[pid]
-    for other, cond in (entry.get("conflictpkgs") or {}).items():
+    for other, cond in _deps(pid, entry, "conflictpkgs").items():
         if other in installed and _matches(installed[other]["version"], cond):
             raise NasError(f"{clean(pid, 64)} conflicts with the installed {clean(other, 64)} "
                            f"{clean(installed[other]['version'], 40)} ({_cond(other, cond)}): Package Center does not "
                            "install it next to that; nothing was installed")
-    order = []
-    for dep, cond in (entry.get("deppkgs") or {}).items():
+    path.append(pid)
+    for dep, cond in _deps(pid, entry, "deppkgs").items():
         if dep in installed:
             if not _matches(installed[dep]["version"], cond):
                 raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}; {clean(dep, 64)} "
@@ -123,14 +154,15 @@ def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, seen:
         if not _matches(store[dep].get("version"), cond):  # also when another package asked for it already
             raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}; Package Center offers {clean(dep, 64)} "
                            f"{clean(store[dep].get('version'), 40)}; nothing was installed")
-        if dep in seen:
+        if dep in order:  # planned already for another package
             continue
-        seen.add(dep)
         if depth >= 3:
             raise NasError(f"{pid}: dependencies nested deeper than 3 levels ({dep}); install them one by one with "
                            "nas pkg install; nothing was installed")
-        order += _install_order(dep, store, installed, depth + 1, seen)
-    return order + [pid]
+        _install_order(dep, store, installed, depth + 1, path, order)
+    path.pop()
+    order.append(pid)
+    return order
 
 
 def _install_one(s, pid: str, vol: str, timeout: float, entry: dict | None) -> dict:
@@ -161,6 +193,7 @@ def _install_one(s, pid: str, vol: str, timeout: float, entry: dict | None) -> d
             break
         time.sleep(3)
     deps = (entry or {}).get("deppkgs") or {}
+    deps = deps if isinstance(deps, dict) else {}
     missing = [d for d, c in deps.items() if d not in pk or not _matches(pk[d]["version"], c)]
     if missing:
         why = (f"{clean(pid, 64)} needs {', '.join(_cond(d, deps[d]) for d in missing)}, which is not installed "
@@ -258,7 +291,9 @@ def pkg(s, args):
         # missing "finishes" without an error and without the package. An unreadable store list (offline NAS) or a
         # package that is not in it (another source) goes straight to the install, as before.
         store = _store(s)
-        order = _install_order(pid, store, installed) if store and pid in store else [pid]
+        order = _install_plan(pid, store, installed) if store and pid in store else [pid]
+        print(f"  plan: install {', '.join(order)}" + (" (dependencies first)" if len(order) > 1 else ""),
+              file=sys.stderr)
         lines, deps = [], []
         for x in order:
             if x != pid:
@@ -274,7 +309,7 @@ def pkg(s, args):
                 deps.append({"id": x, "version": p["version"]})
                 lines.append(f"dependency {x} {p['version']} installed at {p['path']} ({p['status']})")
         lines.append(f"{pid} {p['version']} installed at {p['path']} ({p['status']})")
-        return lines, dict(p, dependencies_installed=deps)
+        return lines, dict(p, dependencies_installed=deps, planned=order)
 
     if act == "uninstall":
         pk = _packages(s)
@@ -474,7 +509,7 @@ def time_cmd(s, args):
         data = _time_state(need(NTP, s.call(NTP, "get", version=3)))
         data["before"] = {k: cur[k] for k in ("timezone", "enable_ntp", "server")}
     lines = [f"Time zone    {_t(data['timezone'])}",
-             f"NTP          " + (f"on, server {data['server']}" if data["ntp"] else f"off ({_t(data['enable_ntp'])})"),
+             "NTP          " + (f"on, server {data['server']}" if data["ntp"] else f"off ({_t(data['enable_ntp'])})"),
              f"NAS time     {_t(data['nas_time'])}"
              + (f"  (clock {data['offset_s']:+d} s from this computer)" if data["offset_s"] is not None else "")]
     if args.action == "set":

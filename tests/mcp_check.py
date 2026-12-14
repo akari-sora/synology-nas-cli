@@ -220,12 +220,23 @@ assert body["dry_run"] and writes() == [], body
 del os.environ["NAS_YES"]
 done = msrv.call_tool("mail_queue_delete", {"ids": ["7D3E5A11C"], "confirm": True})
 assert json.loads(done["content"][0]["text"])["applied"] and writes() == [("SYNO.MailPlusServer.Queue", "delete")]
-# --auto-confirm: no confirm applies; delete with all: true still needs confirm: true
+# --auto-confirm: no confirm applies, except flush/delete with all: true and releasing virus mail, which need
+# confirm: true in the call
 asrv = mcp.Server(lambda: ms, auto_confirm=True)
+n_writes = len(writes())
 body = json.loads(asrv.call_tool("mail_queue_delete", {"all": True})["content"][0]["text"])
 assert body["dry_run"] and ms.queue, body
 body = json.loads(asrv.call_tool("mail_queue_flush", {"all": True})["content"][0]["text"])
+assert body["dry_run"] and not body["applied"] and len(writes()) == n_writes, body
+body = json.loads(asrv.call_tool("mail_quarantine_release", {"kind": "virus", "uids": ["41"]})["content"][0]["text"])
+assert body["dry_run"] and not body["applied"] and len(writes()) == n_writes, body
+body = json.loads(asrv.call_tool("mail_queue_flush", {"ids": [ms.queue[0]["id"]]})["content"][0]["text"])
+assert body["applied"] and writes()[-1] == ("SYNO.MailPlusServer.Queue", "flush"), body  # by id: auto-confirm
+body = json.loads(asrv.call_tool("mail_queue_flush", {"all": True, "confirm": True})["content"][0]["text"])
 assert body["applied"] and writes()[-1] == ("SYNO.MailPlusServer.Queue", "flush_all"), body
+body = json.loads(asrv.call_tool("mail_quarantine_release", {"kind": "virus", "uids": ["41"], "confirm": True})
+                  ["content"][0]["text"])
+assert body["applied"] and writes()[-1] == ("SYNO.MailPlusServer.Security.VirusQuarantine", "release"), body
 body = json.loads(asrv.call_tool("mail_queue_delete", {"all": True, "confirm": True})["content"][0]["text"])
 assert body["applied"] and ms.queue == [] and writes()[-1] == ("SYNO.MailPlusServer.Queue", "delete_all"), body
 bad = msrv.call_tool("mail_queue_flush", {"ids": ["NOPE"], "confirm": True})
@@ -237,6 +248,33 @@ assert rpc("tools/call", {"name": "mail_queue", "arguments": {"limit": 0}})["err
 r = rpc("tools/call", {"name": "mail_queue_delete", "arguments": {"ids": ["--all"], "confirm": True}})
 assert r["error"]["code"] == -32602 and "does not start with" in r["error"]["message"], r
 assert rpc("tools/call", {"name": "mail_quarantine_delete", "arguments": {"kind": "virus"}})["error"]["code"] == -32602
+assert rpc("tools/call", {"name": "mail_queue", "arguments": {"limit": mcp.MAX_LIMIT + 1}})["error"]["code"] == -32602
+assert rpc("tools/call", {"name": "mail_log", "arguments": {"limit": mcp.MAX_LIMIT + 1}})["error"]["code"] == -32602
+# a string that becomes a positional CLI argument may not start with '-' (it would read as an option)
+for tool, a in (("fs_ls", {"path": "--help"}), ("docker_logs", {"container": "-h"}),
+                ("docker_project", {"project": "--yes"}), ("api_read", {"api": "SYNO.Core.System", "method": "-h"}),
+                ("api_read", {"api": "-x", "method": "info"}),
+                ("api_read", {"api": "SYNO.Core.System", "method": "info", "params": {"--allow-write": 1}}),
+                ("mail_quarantine_release", {"kind": "virus", "uids": ["-1"]})):
+    r = rpc("tools/call", {"name": tool, "arguments": a})
+    assert r["error"]["code"] == -32602 and "start with '-'" in r["error"]["message"], (tool, r)
+# argparse output (usage, --help) never reaches the protocol's stdout, even when an argv gets past the checks
+import contextlib as _cl  # noqa: E402
+_out = io.StringIO()
+with _cl.redirect_stdout(_out):
+    for tool, a in (("fs_ls", {"path": "--help"}), ("docker_logs", {"container": "-h"})):
+        r = mcp.Server(factory).call_tool(tool, a)
+        assert r["isError"] and r["_meta"]["exit_code"] == 2, (tool, r)
+assert _out.getvalue() == "", _out.getvalue()
+# api_read decides on the parsed method and refuses --allow-write, whatever the argv builder produced
+_builder = mcp.TOOLS["api_read"]
+mcp.TOOLS["api_read"] = _builder[:3] + (lambda a: ["api", a["api"], a["method"], "--allow-write"],)
+r = mcp.Server(factory).call_tool("api_read", {"api": "SYNO.Core.System", "method": "info"})
+assert r["isError"] and "write method" in r["content"][0]["text"], r
+mcp.TOOLS["api_read"] = _builder[:3] + (lambda a: ["api", a["api"], "set"],)
+r = mcp.Server(factory).call_tool("api_read", {"api": "SYNO.Core.FileServ.SMB", "method": "get"})
+assert r["isError"] and "'set' is a write method" in r["content"][0]["text"], r
+mcp.TOOLS["api_read"] = _builder
 
 # --auto-confirm: incident_fix applies without confirm; confirm: false stays a dry run (also with NAS_YES=1)
 auto = mcp.Server(factory, auto_confirm=True)

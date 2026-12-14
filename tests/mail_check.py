@@ -1,5 +1,5 @@
-"""Offline checks of `nas mail`: status in one call_many with per-call failures as fields, MailPlus Server not
-installed, queue / log / quarantine / reported / domains / users / aliases / license / diagnose / security, and the
+"""Offline checks of `nas mail`: status (one call per read in one session, each failure an entry in errors), MailPlus
+Server not installed, queue / log / quarantine / reported / domains / users / aliases / license / diagnose / security, and the
 writes (queue flush|delete, quarantine release|delete, antispam-update): IDs resolved against a fresh list and sent
 back as DSM listed them, dry run and --no-input send no write, --yes applies and reads back. The DSM side is
 fakenas.MailSession."""
@@ -92,7 +92,16 @@ raises(NasError, run, s, "queue", "delete", "NOPE", "--yes", want="not in the ma
 raises(NasError, run, s, "queue", "delete", "7D3E5A11C", "--all", "--yes", want="IDs or --all, not both")
 raises(NasError, run, s, "queue", "delete", "--yes", want="usage: nas mail queue delete")
 raises(NasError, run, s, "queue", "frob", want="usage: nas mail queue")
-raises(NasError, run, s, "domains", "--all", want="--all goes with")
+raises(NasError, run, s, "domains", "--all", want="nas mail domains does not take --all; nothing was sent")
+# an option that does not belong to the action stops it (queue delete --all --since 1h is not "every message")
+for argv, want in ((("queue", "delete", "--all", "--since", "1h", "--yes"), "queue delete does not take --since"),
+                   (("queue", "flush", "4B1F2C0A9", "--limit", "5", "--yes"), "queue flush does not take --limit"),
+                   (("quarantine", "virus", "release", "41", "--offset", "0", "--yes"), "does not take --offset"),
+                   (("antispam-update", "--domain", "x", "--yes"), "antispam-update does not take --domain"),
+                   (("log", "--offset", "3"), "log does not take --offset"), (("status", "--limit", "5"), "status"),
+                   (("queue", "--timeout", "60"), "queue does not take --timeout"),
+                   (("users", "--dry-run"), "users does not take --dry-run")):
+    raises(NasError, run, s, *argv, want=want)
 assert writes(s) == []
 # --yes: sent with DSM's IDs, read back
 lines, data, rc = run(s, "queue", "delete", "7D3E5A11C", "--yes")
@@ -260,5 +269,21 @@ lines = run(s, "log")[0]
 assert "-> bob@example.com " in lines[1] and "security: spam" in lines[1], lines[1]
 assert mail._resolve([{"id": None, "x": 1}, {"id": "A"}], ["A"], "id", "q") == [{"id": "A"}]
 raises(NasError, mail._resolve, [{"id": None}], ["None"], "id", "q", want="not in q: None")
-assert not mail._BUSY.fullmatch("warning") and not mail._BUSY.fullmatch("nothing") and mail._BUSY.fullmatch("updating")
+assert not mail._BUSY.search("warning") and not mail._BUSY.search("nothing") and not mail._BUSY.search("success")
+assert mail._BUSY.search("updating") and mail._BUSY.search("rule_update_running")
+
+
+class Endless:  # every page full: the read stops at MAX_ITEMS whatever --limit says
+    calls = 0
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        Endless.calls += 1
+        return {"ok": True, "data": {"items": [{"id": "x"}] * params["limit"], "total": 10 ** 9}}
+
+
+assert len(mail._fetch(Endless(), mail.QUEUE, 1, "items", limit=10 ** 7)[0]) == mail.MAX_ITEMS
+assert Endless.calls == mail.MAX_ITEMS // mail.PAGE, Endless.calls
+s = MailSession()
+s.pkg_status = None
+assert "not reported as running (no status)" in run(s)[1]["problems"][0]
 print(f"mail checks ok (python {sys.version.split()[0]})")
