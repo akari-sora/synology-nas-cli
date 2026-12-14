@@ -310,7 +310,7 @@ MailPlus Server：`nas mail`（即 `nas mail status`）在一次登录内读取�
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 告警代码、Webhook 请求体格式、接收端示例与部署方式（`alert-deploy`、手动配置 DSM 任务、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` 所依赖的 DSM 7 Web API 细节特性与参数编码规则。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 退出码与 MCP `_meta.exit_code` 定义（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify` 与 `api-batch` 的 JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`fs-put`、`fs-put-tree`、`fs-verify`、`fs-get-tree`、`share-list`、`share-create`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify` 与 `api-batch` 的 JSON Schema。
 - [`llms.txt`](llms.txt) — 面向 LLM Agent 的入口索引文件。
 - [`CHANGELOG.md`](CHANGELOG.md) — 各版本的变更内容。[`SECURITY.md`](SECURITY.md) — 如何报告安全漏洞，以及代码遵守的防护原则。[`CONTRIBUTING.md`](CONTRIBUTING.md) — 测试、约定与新增命令的检查清单。（均为英文）
 

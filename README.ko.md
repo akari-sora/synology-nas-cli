@@ -316,7 +316,7 @@ MailPlus Server: `nas mail`(`nas mail status`와 같음)은 한 번의 로그인
 - [`docs/ALERTS.md`](docs/ALERTS.md) — 알림 코드, 웹훅 페이로드, 수신기 및 배포 방법 (`alert-deploy`, 수동 DSM 작업, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas`가 의존하는 DSM 7 Web API 특이 사항 및 파라미터 인코딩 규칙.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI 및 MCP `_meta.exit_code` 정의 (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, `api-batch`에 대한 JSON 스키마.
+- [`schemas/`](schemas/) — `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `fs-put`, `fs-put-tree`, `fs-verify`, `fs-get-tree`, `share-list`, `share-create`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, `api-batch`에 대한 JSON 스키마.
 - [`llms.txt`](llms.txt) — LLM 에이전트용 진입점 색인.
 - [`CHANGELOG.md`](CHANGELOG.md) — 릴리스별 변경 사항. [`SECURITY.md`](SECURITY.md) — 취약점 신고 방법과 코드가 지키는 안전장치. [`CONTRIBUTING.md`](CONTRIBUTING.md) — 테스트, 규칙, 새 명령어 추가 체크리스트. (모두 영문)
 

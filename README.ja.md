@@ -308,7 +308,7 @@ MailPlus Server: `nas mail`（`nas mail status` と同じ）は 1 回のサイ�
 - [`docs/ALERTS.md`](docs/ALERTS.md) — アラートコード、Webhook ペイロード、レシーバー、およびデプロイ方法（`alert-deploy`、手動 DSM タスク、cron/launchd）。
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — `nas` が依拠している DSM 7 Web API の仕様上の癖とパラメータエンコーディング規則。
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI および MCP `_meta.exit_code` の終了コード定義（`0`–`7`、`130`）。
-- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify`、`api-batch` の JSON Schema。
+- [`schemas/`](schemas/) — `incident`、`incident-fix`、`incident-contain`、`incident-rescue`、`alert`、`status`、`health`、`storage`、`beep`、`discover`、`whoami`、`docker-ps`、`docker-images`、`docker-projects`、`docker-project`、`docker-stream`、`docker-logs`、`docker-project-update`、`fs-ls`、`fs-get`、`fs-put`、`fs-put-tree`、`fs-verify`、`fs-get-tree`、`share-list`、`share-create`、`root-exec`、`net-change`、`time`、`task-list`、`mail-status`、`mail-queue`、`mail-log`、`mail-quarantine`、`mail-change`、`mail-config`、`mail-dkim`、`mail-dns`、`mail-blacklist`、`mail-verify`、`api-batch` の JSON Schema。
 - [`llms.txt`](llms.txt) — LLM エージェント向けのエントリーポイントインデックス。
 - [`CHANGELOG.md`](CHANGELOG.md) — 各リリースの変更点。[`SECURITY.md`](SECURITY.md) — 脆弱性の報告方法と、コードが守っている安全策。[`CONTRIBUTING.md`](CONTRIBUTING.md) — テスト、規約、新しいコマンドを追加するときのチェックリスト。（いずれも英語）
 
