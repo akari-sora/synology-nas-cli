@@ -468,10 +468,11 @@ def project_update(s, args):
     import difflib
     diff = [l for l in difflib.unified_diff(cur.splitlines(), content.splitlines(), "current", "new", lineterm="")]
     shown, hidden = redact("\n".join(diff), "--show-compose") if not args.show_compose else ("\n".join(diff), [])
-    data.update(changed=True, diff_lines=len(diff), redacted_lines=hidden)
+    shown = shown.split("\n")[:200]
+    data.update(changed=True, diff=shown, diff_lines=len(diff), redacted_lines=hidden)
     lines = [f"Plan: replace the compose file of project {p['name']} ({p['id']}; {data['lines_before']} -> "
              f"{data['lines_after']} lines; {PRJ} update v1 {{id, content}})"] + \
-        [clean(l, 400) for l in shown.split("\n")[:200]] + \
+        [clean(l, 400) for l in shown] + \
         ([f"(diff lines {', '.join(map(str, hidden))} look like secrets and are not shown; --show-compose shows them)"]
          if hidden else []) + \
         [f"The running containers keep the old definition until: nas docker project build {p['name']}"]

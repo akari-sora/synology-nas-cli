@@ -399,9 +399,10 @@ ds = DockerSession(tempfile.mkdtemp(dir=_env.TMP))
 dsrv = mcp.Server(lambda: ds)
 newc = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "compose.yaml")
 with open(newc, "w") as f:
-    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n")
+    f.write("services:\n  gitlab:\n    image: gitlab/gitlab-ce:19.7\n    environment:\n      - GITLAB_ROOT_PASSWORD=hunter2\n")
 body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc}))
 assert body["dry_run"] and body["changed"] and ds.projects[GITLAB_ID]["content"] != open(newc).read(), body
+assert "+    image: gitlab/gitlab-ce:19.7" in body["diff"] and "hunter2" not in json.dumps(body), body  # the plan, redacted
 body = J(dsrv.call_tool("docker_project_update", {"project": "gitlab", "compose": newc, "confirm": True}))
 assert body["applied"] and ds.projects[GITLAB_ID]["content"] == open(newc).read(), body
 # fs_get: the file goes to the local path (mode 600 with secret), never into the result
