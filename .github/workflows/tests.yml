@@ -1,0 +1,31 @@
+# The same offline tests as .gitlab-ci.yml, for the GitHub mirror.
+# No NAS and no network beyond 127.0.0.1: every command runs against the fake DSM in tests/fakenas.py.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: offline tests (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    # Python 3.8 is the interpreter DSM 7 ships; the full image has the `git` and `openssl` the tests need.
+    container: python:${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 --version
+      - run: tests/run_offline.sh

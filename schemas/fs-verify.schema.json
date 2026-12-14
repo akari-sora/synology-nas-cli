@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-verify",
+  "title": "nas --json fs verify -r LOCAL_DIR DEST_DIR",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "local",
+    "dest",
+    "root",
+    "result",
+    "totals",
+    "problems",
+    "files",
+    "manifest_local",
+    "manifest_nas"
+  ],
+  "properties": {
+    "local": {
+      "type": "string"
+    },
+    "dest": {
+      "type": "string"
+    },
+    "root": {
+      "type": "string",
+      "description": "DEST_DIR/NAME: the NAS folder checked"
+    },
+    "result": {
+      "enum": [
+        "match",
+        "mismatch"
+      ],
+      "description": "match only when problems is empty (exit 0)"
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local_files",
+        "local_bytes",
+        "nas_files",
+        "nas_bytes",
+        "md5_matched",
+        "symlinks"
+      ],
+      "properties": {
+        "local_files": {
+          "type": "integer"
+        },
+        "local_bytes": {
+          "type": "integer"
+        },
+        "nas_files": {
+          "type": "integer"
+        },
+        "nas_bytes": {
+          "type": "integer"
+        },
+        "md5_matched": {
+          "type": "integer"
+        },
+        "symlinks": {
+          "type": "integer"
+        }
+      }
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "problem"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "files on both sides with the same size, compared by MD5",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "size",
+          "nas_path",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "nas_path": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "differs",
+              "error",
+              "cancelled"
+            ]
+          },
+          "md5": {
+            "type": "string"
+          },
+          "nas_md5": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "manifest_local": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "--manifest FILE, written (mode 644)"
+    },
+    "manifest_nas": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "DEST_DIR/NAME/.nas-verify-manifest.json, when written"
+    }
+  }
+}

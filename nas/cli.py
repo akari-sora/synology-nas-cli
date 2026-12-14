@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from . import (__version__, alert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
-               rootexec, selfmon, storage, tasks, upgrade)
+               rootexec, selfmon, share, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -44,8 +44,12 @@ COMMANDS = {
     "task": (tasks.task, "Task Scheduler: list | create-root NAME --script FILE (--daily HH:MM | --every-min N) | "
                          "run | enable | disable | delete (--yes) NAME|ID"),
     "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
-    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | put LOCAL_FILE "
-                  "DEST_DIR | rm PATH --yes"),
+    "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | get -r NAS_DIR "
+                  "LOCAL_DIR | put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] "
+                  "[--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
+    "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
+                           "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
+                           "--yes applies, then read back)"),
     "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
                         "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
                         "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
@@ -67,6 +71,55 @@ COMMANDS = {
 }
 
 EPILOGS = {
+    "share": """  nas share [list]       every shared folder the account can see: volume, the account's access (RW / RO),
+                         recycle bin, data checksum, encryption, free space on its volume, description
+  nas share create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] [--dry-run] [--yes]
+                         prints the plan (the exact SYNO.Core.Share create call, as JSON); --dry-run sends nothing; --yes,
+                         NAS_YES=1 or y at the prompt creates it; without a terminal or with --no-input and without
+                         --yes it exits 3. Then the list is read again: volume, description and recycle bin are
+                         compared with what was asked, and File Station's share_right tells whether the signed-in
+                         account can write to it (exit 1 with the Control Panel path when it cannot).
+                         Data checksum (Btrfs volumes): on unless --no-checksum; DSM cannot change it after the
+                         shared folder is created. Not encrypted, no quota; --vol may be left out when only one
+                         volume is writable.""",
+    "fs": """put -r LOCAL_DIR DEST_DIR: LOCAL_DIR's own folder goes into DEST_DIR (a/ into /SHARE/backup makes
+/SHARE/backup/a), with every folder and regular file under it. Before anything is sent: the shared folder must be
+writable by the signed-in account and its volume must keep 5% of its size free after the upload (list_share
+volume_status, else load_info). Then:
+  same size on the NAS      skipped (that is the resume: run the same command again after a stop)
+  different size on the NAS sent again, replacing the NAS copy (a partial file from a stopped upload); --force
+                            sends every file again
+  missing                   sent
+--jobs N (default 2, at most 8) uploads at a time, each in its own HTTP connection on the same session.
+--verify md5 (default with -r): the MD5 of each file is computed while it is sent and compared with the MD5 the NAS
+computes (SYNO.FileStation.MD5); a mismatch removes the NAS copy and marks the file failed. --verify size: sizes only.
+The next upload starts while the NAS checks the previous file (at most N checks at a time; an upload waits for one),
+so even --jobs 1 has the NAS take two streams: one upload and one MD5. An MD5 the NAS does not give (in time, or
+at all) keeps the copy and marks the file failed (not verified); the NAS gets more time for a bigger file and for
+more checks at once (the extra for checks at once stops at 2 hours per MD5; also with get -r and verify -r).
+A connection error, HTTP error or dropped session is retried once per file. Failed files are listed at the end
+(exit 1); running the same command again sends them, except files left on the NAS at full size without a matching
+MD5 (a stop before their check ended, an MD5 the NAS did not give, a copy that could not be removed): the same size
+is skipped, so check them with nas fs verify -r and the same arguments (Ctrl-C, exit 130, names them too). One line
+per file on stderr: time, MB/s, check.
+Symbolic links are not followed: nothing is sent for them; they are listed and written to
+DEST_DIR/NAME/.nas-put-symlinks.json (path -> target, relative when it stays inside LOCAL_DIR) so a restore can
+recreate them, also links that point outside LOCAL_DIR. --follow-symlinks sends what they point at instead.
+--dry-run: what would be sent, skipped and checked; sends nothing.
+
+verify -r LOCAL_DIR DEST_DIR: the same two arguments as put -r; checks DEST_DIR/NAME against LOCAL_DIR. Every
+file: present on both sides, same size, and the local MD5 (read again from disk) equal to the NAS's MD5, also for
+files put -r skipped by size. Also the folders, the symbolic links against .nas-put-symlinks.json, the file counts
+and byte totals; files or folders only on the NAS count as differences. The manifest (path, size, MD5 of every file,
+the links, the folders, the result) is written to DEST_DIR/NAME/.nas-verify-manifest.json and, with --manifest
+FILE, here (mode 644). Exit 0 only when everything matches: the check to pass before deleting the local copy.
+
+get -r NAS_DIR LOCAL_DIR: NAS_DIR's folder goes into LOCAL_DIR (LOCAL_DIR/NAME). A file here with the same size is
+skipped (the resume); another size, or a folder or link in its place, is left alone and reported (--force replaces
+regular files); nothing is written through a link. Each file is streamed to .NAME.nas-get-part, checked (size, and
+--verify md5 by default: the MD5 computed while receiving against the NAS's) and then moved into place. The links in
+.nas-put-symlinks.json are recreated when their target stays inside LOCAL_DIR; the others are listed (exit 1).
+LOCAL_DIR's volume must keep 5% of its size free. --dry-run lists what would be fetched.""",
     "root-exec": """  nas root-exec --script fix-perms.sh [--stage-dir /docker/.nas-cli-deploy]
   echo 'synoacltool -get /volume1/docker/app/db' | nas root-exec --script -
 
@@ -286,9 +339,10 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--timezone", metavar="ZONE", help="set: Control Panel time zone name, e.g. Taipei")
             sp.add_argument("--ntp", metavar="SERVER", help="set: NTP server (NTP is turned on), e.g. time.google.com")
         if name == "fs":
-            sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "rm"])
+            sp.add_argument("action", choices=["ls", "mkdir", "get", "put", "verify", "rm"])
             sp.add_argument("paths", nargs="*", metavar="PATH",
-                            help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR")
+                            help="File Station paths (/SHARE/dir/file); get: PATH [LOCAL]; put: LOCAL_FILE DEST_DIR; "
+                                 "put -r: LOCAL_DIR DEST_DIR")
             sp.add_argument("--secret", action="store_true",
                             help="get: write LOCAL with mode 600 (other downloads: 0666 minus the umask); not to stdout")
             sp.add_argument("--no-follow", action="store_true",
@@ -298,6 +352,33 @@ def build_parser() -> argparse.ArgumentParser:
                             help="get: write the file here (a folder keeps the NAS file name; --force overwrites); "
                                  "default: stdout")
             sp.add_argument("--timeout", type=int, default=600, help="rm: seconds to wait for File Station")
+            sp.add_argument("-r", "--recursive", action="store_true",
+                            help="put, get, verify: a folder and everything in it (see below)")
+            sp.add_argument("--jobs", type=int, metavar="N",
+                            help=f"put -r, get -r, verify -r: files at a time (default 2, at most {fs.MAX_JOBS})")
+            sp.add_argument("--verify", choices=["md5", "size"],
+                            help="put, get -r: compare the NAS's MD5 with the one computed while the bytes stream "
+                                 "(default with -r), or the size only (default for one file)")
+            sp.add_argument("--follow-symlinks", action="store_true",
+                            help="put -r, verify -r: the content symbolic links point at instead of the links")
+            sp.add_argument("--manifest", metavar="FILE",
+                            help="verify -r: also write the manifest (path, size, MD5, links) to this local file")
+            sp.add_argument("--dry-run", action="store_true",
+                            help="put, get -r: list what would be sent or fetched; change nothing")
+        if name == "share":
+            sp.add_argument("action", nargs="?", choices=["list", "create"], default="list")
+            sp.add_argument("name", nargs="?", metavar="NAME",
+                            help="create: the new shared folder (letters, digits, . _ -; at most 32)")
+            sp.add_argument("--desc", metavar="TEXT", help="create: description")
+            sp.add_argument("--vol", metavar="/volumeN", help="create: the volume (default: the only writable one)")
+            sp.add_argument("--recycle-bin", action="store_true",
+                            help="create: turn the recycle bin on (administrators only); default off")
+            sp.add_argument("--checksum", dest="checksum", action="store_true", default=None,
+                            help="create: data checksum for advanced data integrity (Btrfs; the default there). It "
+                                 "cannot be changed after the shared folder is created")
+            sp.add_argument("--no-checksum", dest="checksum", action="store_false",
+                            help="create: no data checksum (e.g. for databases and virtual machines)")
+            sp.add_argument("--dry-run", action="store_true", help="create: print the plan; send nothing")
         if name == "mail":
             sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
             sp.add_argument("rest", nargs="*", metavar="ARG",
@@ -469,11 +550,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                              "~/.config/synology-nas-cli/config.json)")
         if name == "mcp":
             sp.add_argument("--auto-confirm", action="store_true",
-                            help="write tools (incident_fix, mail_queue_flush, mail_queue_delete, "
-                                 "mail_quarantine_release, mail_quarantine_delete, mail_antispam_update) apply when "
+                            help="write tools (incident_fix, fs_put, share_create, mail_queue_flush, "
+                                 "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, "
+                                 "mail_antispam_update) apply when "
                                  "a call has no confirm argument (confirm: false stays a dry run; mail_queue_flush / "
-                                 "mail_queue_delete with all: true and mail_quarantine_release with kind virus need "
-                                 "confirm: true; NAS_YES and assume_yes do not apply to MCP)")
+                                 "mail_queue_delete with all: true, mail_quarantine_release with kind virus and "
+                                 "fs_put with force: true need confirm: true; NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "
@@ -512,6 +594,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if extra:
         if args.cmd == "api" and all("=" in x and not x.startswith("-") for x in extra):
             args.params += extra
+        elif args.cmd == "fs" and not any(x.startswith("-") for x in extra):
+            args.paths = list(args.paths or []) + extra  # `fs put -r SRC DEST`: paths after an option
         else:
             parser.error("unrecognized arguments: " + " ".join(extra))
     args.json = args.json or "--json" in found

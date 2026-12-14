@@ -1,6 +1,7 @@
 """The JSON Schemas in schemas/ describe the real `--json` output: build outputs from fake DSM sessions and
 validate them with a minimal stdlib validator (type, properties, required, additionalProperties, items, enum,
 minimum, oneOf/anyOf, local $ref)."""
+import io
 import json
 import os
 import sys
@@ -145,6 +146,56 @@ with open(fss.real("/docker/app/.env"), "w") as f:
 _dl = tempfile.mkdtemp(dir=_env.TMP)
 check("fs-get", fs.fs(fss, cli.parse_args(["fs", "get", "/docker/app/.env", os.path.join(_dl, "a.env"), "--secret"]))[1])
 check("fs-get", fs.fs(fss, cli.parse_args(["fs", "get", "/docker/app/.env", _dl + "/"]))[1])
+# fs put (one file, -r) and share list / create
+fs.MD5_POLL = 0
+_one = os.path.join(_dl, "one.txt")
+with open(_one, "w") as f:
+    f.write("one\n")
+check("fs-put", fs.fs(fss, cli.parse_args(["fs", "put", _one, "/docker/up", "--verify", "md5"]))[1])
+check("fs-put", fs.fs(fss, cli.parse_args(["fs", "put", _one, "/docker/up", "--dry-run", "--force"]))[1])
+_tree = os.path.join(tempfile.mkdtemp(dir=_env.TMP), "tree")
+os.makedirs(os.path.join(_tree, "sub"))
+with open(os.path.join(_tree, "sub", "x.bin"), "wb") as f:
+    f.write(b"x" * 100)
+os.symlink("sub/x.bin", os.path.join(_tree, "latest"))
+os.mkfifo(os.path.join(_tree, "pipe"))
+check("fs-put-tree", fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up", "--dry-run"]))[1])
+import contextlib  # noqa: E402
+with contextlib.redirect_stderr(io.StringIO()):
+    _put = fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up"]))
+assert _put[2] == 0 and _put[1]["not_sent"] == [{"path": "pipe", "reason": "not a regular file or folder"}], _put[1]
+check("fs-put-tree", _put[1])
+fss.md5_override["/docker/up/tree/sub/x.bin"] = "0" * 32
+with contextlib.redirect_stderr(io.StringIO()):
+    _put = fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up", "--force"]))
+assert _put[2] == 1 and _put[1]["retry"] == ["sub/x.bin"], _put[1]
+check("fs-put-tree", _put[1])
+os.symlink("/nowhere/outside", os.path.join(_tree, "far"))
+with contextlib.redirect_stderr(io.StringIO()):
+    _put = fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up2"]))
+assert _put[1]["summary"]["symlinks_outside"] == 1
+check("fs-put-tree", _put[1])
+fss.md5_override.clear()
+check("fs-verify", fs.fs(fss, cli.parse_args(["fs", "verify", "-r", _tree, "/docker/up2", "--jobs", "1"]))[1])
+os.remove(os.path.join(_tree, "pipe"))
+check("fs-verify", fs.fs(fss, cli.parse_args(["fs", "verify", "-r", _tree, "/docker/up2",
+                                              "--manifest", os.path.join(_dl, "m.json")]))[1])
+_back = tempfile.mkdtemp(dir=_env.TMP)
+check("fs-get-tree", fs.fs(fss, cli.parse_args(["fs", "get", "-r", "/docker/up2/tree", _back, "--dry-run"]))[1])
+with contextlib.redirect_stderr(io.StringIO()):
+    _got = fs.fs(fss, cli.parse_args(["fs", "get", "-r", "/docker/up2/tree", _back]))
+assert _got[1]["summary"]["symlinks_refused"] == 1 and _got[1]["summary"]["received"] == 1, _got[1]
+check("fs-get-tree", _got[1])
+from nas import share  # noqa: E402
+from nas.errors import set_no_input as _sni  # noqa: E402
+_sni(True)
+fss.extra = lambda a, m, p: ok({"volumes": [{"vol_path": "/volume1", "status": "normal", "is_writable": True}]}) \
+    if m == "load_info" else None
+check("share-list", share.share(fss, cli.parse_args(["share"]))[1])
+check("share-create", share.share(fss, cli.parse_args(["share", "create", "copies"]))[1])
+check("share-create", share.share(fss, cli.parse_args(["share", "create", "copies", "--desc", "d", "--yes"]))[1])
+check("share-list", share.share(fss, cli.parse_args(["share"]))[1])
+_sni(False)
 _script = os.path.join(_env.TMP, "schema-root-exec.sh")
 with open(_script, "w") as f:
     f.write("echo hi\nexit 2\n")
