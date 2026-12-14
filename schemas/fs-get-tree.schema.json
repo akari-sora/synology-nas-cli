@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:fs-get-tree",
+  "title": "nas --json fs get -r NAS_DIR LOCAL_DIR",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "nas",
+    "local",
+    "root",
+    "dry_run",
+    "verify",
+    "jobs",
+    "force",
+    "space",
+    "folders_to_create",
+    "files",
+    "symlinks"
+  ],
+  "properties": {
+    "nas": {
+      "type": "string"
+    },
+    "local": {
+      "type": "string"
+    },
+    "root": {
+      "type": "string",
+      "description": "LOCAL_DIR/NAME: where the folder lands"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "verify": {
+      "enum": [
+        "md5",
+        "size"
+      ]
+    },
+    "jobs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    },
+    "force": {
+      "type": "boolean"
+    },
+    "space": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "free",
+        "total",
+        "reserve",
+        "to_get",
+        "ok"
+      ],
+      "properties": {
+        "free": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "reserve": {
+          "type": "integer"
+        },
+        "to_get": {
+          "type": "integer"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      }
+    },
+    "folders_to_create": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "nas_path",
+          "bytes",
+          "action",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "relative to LOCAL_DIR/NAME"
+          },
+          "nas_path": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "action": {
+            "enum": [
+              "new",
+              "replace",
+              "skip",
+              "conflict"
+            ],
+            "description": "replace: --force; conflict: something else is here (left alone)"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "skipped",
+              "received",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "mb_per_s": {
+            "type": "number"
+          },
+          "md5": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "symlinks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "target",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "exists",
+              "created",
+              "refused",
+              "conflict",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "received",
+        "bytes",
+        "skipped",
+        "failed",
+        "symlinks_created",
+        "symlinks_refused",
+        "seconds",
+        "mb_per_s"
+      ],
+      "properties": {
+        "files": {
+          "type": "integer"
+        },
+        "received": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "skipped": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "symlinks_created": {
+          "type": "integer"
+        },
+        "symlinks_refused": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "mb_per_s": {
+          "type": "number"
+        }
+      }
+    },
+    "retry": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

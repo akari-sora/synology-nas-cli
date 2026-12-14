@@ -249,6 +249,7 @@ class FileStationSession:
         import itertools
         import threading
         self.root, self.extra, self.on_upload, self.before_upload = root, extra, None, None
+        self.before_download = None
         self.sent, self.tasks, self.ran, self.deleted = [], {}, [], []
         self.volume = {"freespace": 4 * 10 ** 12, "totalspace": 8 * 10 ** 12, "readonly": False}
         self.share_right, self.shares, self.md5_tasks, self.md5_override = {}, {}, {}, {}
@@ -332,6 +333,7 @@ class FileStationSession:
             os.makedirs(os.path.join(self.root, p["name"]))
             self.shares[p["name"]] = {k: info.get(k) for k in ("name", "vol_path", "desc", "enable_recycle_bin",
                                                                "recycle_bin_admin_only")}
+            self.shares[p["name"]]["enable_share_cow"] = bool(info.get("enable_share_cow"))
             self.shares[p["name"]]["encryption"] = 1 if info.get("encryption") else 0
             return ok({"name": p["name"]})
         if (api, method) == ("SYNO.FileStation.List", "getinfo"):
@@ -431,12 +433,18 @@ class FileStationSession:
             self.on_upload(target)
         return {"ok": True, "data": {}, "version": version}
 
-    def download_to(self, fs_path, local_path, timeout=600):
+    def download_to(self, fs_path, local_path, timeout=600, on_chunk=None):
+        if self.before_download:
+            self.before_download(fs_path, local_path)
         fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        n = 0
         with open(self.real(fs_path), "rb") as src, os.fdopen(fd, "wb") as out:
-            data = src.read()
-            out.write(data)
-        return len(data)
+            for block in iter(lambda: src.read(1 << 16), b""):
+                if on_chunk is not None:
+                    on_chunk(block)
+                out.write(block)
+                n += len(block)
+        return n
 
     def http_raw(self, path, data=None, headers=None, cookies=None, timeout=30, progress=None):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)

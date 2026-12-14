@@ -28,6 +28,8 @@ MD5 = "SYNO.FileStation.MD5"
 MKDIR = "SYNO.FileStation.CreateFolder"
 DELETE = "SYNO.FileStation.Delete"
 MANIFEST = ".nas-put-symlinks.json"  # symbolic links of a `put -r` tree, for a restore to recreate them
+VERIFY_MANIFEST = ".nas-verify-manifest.json"  # what `verify -r` checked: path, size, MD5, links
+SKIP_NAMES = ("@eaDir", "#recycle", "#snapshot")  # DSM's own folders, left out of NAS trees
 MAX_JOBS = 8
 BATCH = 100  # paths per getinfo / CreateFolder call
 RESERVE = 0.05  # share of the volume's total size `put -r` leaves free
@@ -245,9 +247,10 @@ class _Stopped(NasError):
     """Ctrl-C or a fatal error elsewhere: the upload in progress is abandoned."""
 
 
-def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None = None) -> str:
+def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None = None, meanwhile=None) -> str:
     """MD5 of a file on the NAS: SYNO.FileStation.MD5 start {file_path} -> {taskid}, status {taskid} until
-    {finished: true, md5}; stop {taskid} when it is abandoned. The wait grows with the file size."""
+    {finished: true, md5}; stop {taskid} when it is abandoned. The wait grows with the file size. meanwhile() runs
+    after the start, while the NAS computes (e.g. the local MD5)."""
     v = api_version(entry, 2)
     tid = (need(MD5, s.call(MD5, "start", version=v, params={"file_path": path})) or {}).get("taskid")
     if not tid:
@@ -255,6 +258,9 @@ def nas_md5(s, entry: dict, path: str, size: int, stop: threading.Event | None =
     wait = MD5_WAIT + size / MD5_RATE
     deadline, done = time.time() + wait, False
     try:
+        if meanwhile is not None:
+            meanwhile()
+            deadline = max(deadline, time.time() + MD5_WAIT)
         while True:
             st = need(MD5, s.call(MD5, "status", version=v, params={"taskid": _text_param(entry, tid)})) or {}
             if st.get("finished"):
@@ -325,14 +331,23 @@ def _bad_name(name: str) -> bool:
 
 
 def _walk(root: str, follow: bool) -> dict:
-    """The local tree: dirs, files [{rel, path, size, link}], links [{path, target}] (not followed; target
-    relative), other (not uploaded), problems (refuse the run). Links are never followed unless `follow`;
-    unfollowed ones must point inside root, followed folders must not lead back to one above them."""
+    """The local tree: dirs, files [{rel, path, size, link}], links [{path, target[, outside]}] (not sent; target
+    relative when it points inside root), other (not sent), problems (stop the run: names that cannot be sent,
+    folders that cannot be read). Links are not followed unless `follow`; a link that points outside root, or (with
+    `follow`) one whose target is missing or a folder above it, is recorded as a link."""
     real_root = os.path.realpath(root)
 
     def inside(p: str) -> bool:
         rp = os.path.realpath(p)
         return rp == real_root or rp.startswith(real_root.rstrip(os.sep) + os.sep)
+
+    def as_link(r: str, path: str) -> dict:
+        target = os.readlink(path)
+        if not inside(path):
+            return {"path": r, "target": target, "outside": True}
+        if os.path.isabs(target):
+            target = os.path.relpath(os.path.realpath(path), os.path.realpath(os.path.dirname(path)))
+        return {"path": r, "target": target}
 
     out = {"dirs": [], "files": [], "links": [], "other": [], "problems": []}
     st = os.stat(root)
@@ -352,25 +367,18 @@ def _walk(root: str, follow: bool) -> dict:
             try:
                 link = e.is_symlink()
                 if link and not follow:
-                    target = os.readlink(e.path)
-                    if not inside(e.path):
-                        out["problems"].append(f"{r} -> {target}: points outside {root} (--follow-symlinks sends "
-                                               "the content it points at instead)")
-                        continue
-                    if os.path.isabs(target):
-                        target = os.path.relpath(os.path.realpath(e.path), os.path.realpath(os.path.dirname(e.path)))
-                    out["links"].append({"path": r, "target": target})
+                    out["links"].append(as_link(r, e.path))
                 elif e.is_dir():
                     est = e.stat()
-                    if (est.st_dev, est.st_ino) in chain:
-                        out["problems"].append(f"{r}: a link back to a folder above it (a loop)")
+                    if (est.st_dev, est.st_ino) in chain:  # only links lead back up
+                        out["links"].append(dict(as_link(r, e.path), reason="a folder above it (a loop)"))
                         continue
                     out["dirs"].append(r)
                     stack.append((r, e.path, chain + ((est.st_dev, est.st_ino),)))
                 elif e.is_file():
                     out["files"].append({"rel": r, "path": e.path, "size": e.stat().st_size, "link": link})
                 elif link:
-                    out["problems"].append(f"{r} -> {os.readlink(e.path)}: the link's target does not exist")
+                    out["links"].append(dict(as_link(r, e.path), reason="its target does not exist"))
                 else:
                     out["other"].append({"path": r, "reason": "not a regular file or folder"})
             except OSError as ex:
@@ -435,7 +443,7 @@ class _Serial:
 class _Run:
     def __init__(self, s, apis: dict, verify: str, total: int):
         self.ls, self.apis, self.verify, self.total = _Serial(s), apis, verify, total
-        self.upload_v = api_version(apis[UPLOAD], 2)
+        self.upload_v = api_version(apis[UPLOAD], 2) if apis.get(UPLOAD) else 2
         self.stop, self.out, self.done = threading.Event(), threading.Lock(), 0
 
     def say(self, line: str, count: bool = False) -> None:
@@ -445,6 +453,17 @@ class _Run:
                 line = f"[{self.done}/{self.total}] {line}"
             sys.stderr.write(line + "\n")
             sys.stderr.flush()
+
+
+def _touch(run: _Run, path: str) -> None:
+    """One read through the serialized session before a retry: a dropped session is renewed there, once."""
+    try:
+        info(run.ls, [path])
+    except FATAL:
+        run.stop.set()
+        raise
+    except NasError:
+        pass
 
 
 def _remove(run: _Run, path: str) -> str | None:
@@ -508,6 +527,7 @@ def _send_one(run: _Run, item: dict) -> dict:
         if error is not None:
             if retry and attempt == 1:
                 run.say(f"  {item['rel']}: {error}; sending it once more")
+                _touch(run, item["parent"])
                 continue
             run.say(f"FAILED {item['rel']}: {error}", count=True)
             return dict(rec, status="failed", error=error)
@@ -636,7 +656,9 @@ def _plan(s, root: str, dest: str, args) -> tuple:
              f"{len(new_dirs)} folder(s) to create; verify {verify}; {data['jobs']} upload(s) at a time"]
     if tree["links"]:
         lines.append(f"{len(tree['links'])} symbolic link(s) not followed, listed in {manifest['path']}:")
-        lines += [f"  {clean(x['path'], 400)} -> {clean(x['target'], 400)}" for x in tree["links"]]
+        lines += [f"  {clean(x['path'], 400)} -> {clean(x['target'], 400)}"
+                  + (" (outside LOCAL_DIR: nothing sent for it)" if x.get("outside") else "")
+                  + (f" (not followed: {x['reason']})" if x.get("reason") else "") for x in tree["links"]]
     if tree["other"]:
         lines.append(f"{len(tree['other'])} entr(ies) not sent: " + ", ".join(clean(x["path"], 200)
                                                                           for x in tree["other"][:20]))
@@ -729,6 +751,11 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
                  f"size was there; not checked by MD5 in this run), {sm['failed']} failed; {sm['seconds']} s, "
                  f"{sm['mb_per_s']} MB/s" + (f"; {sm['md5_checked']} checked by MD5" if data["verify"] == "md5"
                                              else ""))
+    links = data["symlinks"]
+    sm["symlinks"], sm["symlinks_outside"] = len(links), sum(1 for x in links if x.get("outside"))
+    if links:
+        lines.append(f"{len(links)} symbolic link(s) recorded in {MANIFEST}, nothing sent for them"
+                     + (f"; {sm['symlinks_outside']} point outside LOCAL_DIR" if sm["symlinks_outside"] else ""))
     if bad:
         lines.append("Not sent or not verified (run the same command again to send them):")
         lines += [f"  {clean(f['local'], 400)}: {clean(f.get('error') or f['status'], 400)}" for f in bad]
@@ -783,7 +810,498 @@ def rm(s, path: str, yes: bool, timeout: float) -> tuple:
     return [f"deleted {what}"], {"path": path, "deleted": True, "isdir": bool(cur.get("isdir"))}
 
 
-PUT_FLAGS = ("recursive", "jobs", "verify", "follow_symlinks", "dry_run")
+# --- verify -r, get -r ------------------------------------------------------------------------------------
+
+def _safe_name(name: str) -> bool:
+    """A NAS file name that can be a local name: no '/', not '.' or '..', no control characters."""
+    return bool(name) and name not in (".", "..") and "/" not in name and not any(ord(c) < 32 for c in name)
+
+
+def _nas_tree(s, top: str) -> dict:
+    """{dirs: [rel], files: {rel: {path, size}}, odd: [rel]} below a NAS folder; DSM's own @eaDir, #recycle and
+    #snapshot are left out; odd: names that cannot be local names."""
+    out = {"dirs": [], "files": {}, "odd": []}
+    stack = [(top, "")]
+    while stack:
+        folder, rel = stack.pop()
+        for name, f in sorted(_listing(s, folder).items(), key=lambda x: str(x[0])):
+            name = str(name)
+            if name in SKIP_NAMES:
+                continue
+            r = f"{rel}/{name}" if rel else name
+            if not _safe_name(name):
+                out["odd"].append(r)
+            elif f.get("isdir"):
+                out["dirs"].append(r)
+                stack.append((f"{folder}/{name}", r))
+            else:
+                out["files"][r] = {"path": f"{folder}/{name}", "size": _int((f.get("additional") or {}).get("size"))}
+    out["dirs"].sort()
+    return out
+
+
+def _fetch_json(s, path: str, limit: int = 16 << 20):
+    """A small JSON file from the NAS (a manifest), through a temporary local file."""
+    if s.backend_name != "password":
+        raise NasError(f"the {s.backend_name} backend cannot download files; use --backend password")
+    tmpdir = tempfile.mkdtemp(prefix="nas-json-")
+    try:
+        tmp = os.path.join(tmpdir, "f")
+        n = s.backend.download_to(path, tmp)
+        if n > limit:
+            raise NasError(f"{path}: {n} bytes, more than a manifest")
+        with open(tmp, encoding="utf-8") as f:
+            return json.load(f)
+    except ValueError as e:
+        raise NasError(f"{path}: not JSON ({e})")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _local_md5(path: str, stop: threading.Event) -> tuple:
+    """(MD5, bytes) of a local file, read in 1 MB blocks."""
+    h, n = hashlib.md5(), 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            if stop.is_set():
+                raise _Stopped("stopped")
+            h.update(block)
+            n += len(block)
+    return h.hexdigest(), n
+
+
+def _verify_one(run: _Run, rel: str, lf: dict, nf: dict) -> dict:
+    """Local MD5 (read while the NAS computes its own) against SYNO.FileStation.MD5."""
+    rec = {"path": rel, "size": lf["size"], "nas_path": nf["path"]}
+    got = {}
+
+    def local():
+        got["md5"], got["n"] = _local_md5(lf["path"], run.stop)
+
+    try:
+        theirs = nas_md5(run.ls, run.apis[MD5], nf["path"], lf["size"], run.stop, meanwhile=local)
+    except FATAL:
+        run.stop.set()
+        raise
+    except _Stopped:
+        return dict(rec, status="cancelled")
+    except (NasError, OSError) as e:
+        run.say(f"FAILED {rel}: {e}", count=True)
+        return dict(rec, status="error", error=str(e))
+    rec.update(md5=got["md5"], nas_md5=theirs)
+    if got["n"] != lf["size"]:
+        rec.update(status="error", error=f"the local file changed while it was read ({got['n']} bytes)")
+    elif theirs != got["md5"]:
+        rec.update(status="differs", error=f"MD5 differs (NAS {theirs}, local {got['md5']})")
+    else:
+        rec["status"] = "ok"
+    run.say(("ok     " if rec["status"] == "ok" else "FAILED ") + f"{rel}  {_size(lf['size'])}"
+            + (f"  {rec['error']}" if rec.get("error") else "  md5 ok"), count=True)
+    return rec
+
+
+def _pool(run: _Run, fn, items: list, jobs: int) -> list:
+    """fn(run, item) for every item, `jobs` at a time; Ctrl-C or a fatal error stops the others at their next block."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    out = []
+    if not items:
+        return out
+    pool = ThreadPoolExecutor(max_workers=min(jobs, len(items)))
+    try:
+        for f in as_completed([pool.submit(fn, run, i) for i in items]):
+            out.append(f.result())
+    except FATAL as e:
+        run.stop.set()
+        pool.shutdown(wait=True)
+        raise type(e)(f"{e} (stopped; run the same command again)")
+    except BaseException:
+        run.stop.set()
+        raise
+    finally:
+        pool.shutdown(wait=True)
+    return out
+
+
+def _write_local_manifest(path: str, doc: dict) -> str:
+    """--manifest FILE: written next to it and moved into place (mode 644); never through a link or into a folder."""
+    import stat
+    out = os.path.abspath(os.path.expanduser(path))
+    if os.path.lexists(out) and not stat.S_ISREG(os.lstat(out).st_mode):
+        raise NasError(f"--manifest {out} exists and is not a regular file (a folder or a link)")
+    if not os.path.isdir(os.path.dirname(out)):
+        raise NasError(f"--manifest: {os.path.dirname(out)}: no such local folder")
+    fd, tmp = tempfile.mkstemp(prefix=".nas-verify-", dir=os.path.dirname(out))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, out)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return out
+
+
+def verify_tree(s, local: str, dest: str, args) -> tuple:
+    """`verify -r LOCAL_DIR DEST_DIR`: DEST_DIR/NAME against LOCAL_DIR, every file by MD5 on both sides (also the
+    ones put -r skipped by size), the folders, the symbolic links against .nas-put-symlinks.json, the counts and the
+    bytes. Writes the manifest locally (--manifest) and as DEST_DIR/NAME/.nas-verify-manifest.json. Exit 0 only when
+    everything matches."""
+    root = os.path.abspath(os.path.expanduser(local))
+    if not os.path.isdir(root):
+        raise NasError(f"{local}: no such local folder")
+    name = os.path.basename(root)
+    jobs = 2 if args.jobs is None else args.jobs
+    if not 1 <= jobs <= MAX_JOBS:
+        raise NasError(f"--jobs {jobs}: 1 to {MAX_JOBS}")
+    t0, top = time.time(), dest.rstrip("/") + "/" + name
+    apis = api_entries(s, [MD5, UPLOAD, DELETE])
+    if not apis[MD5]:
+        raise NasError(f"{MD5} is not registered on this NAS: verify compares MD5s; nothing was checked")
+    cur = info(s, [top])[top]
+    if cur is None or not cur.get("isdir"):
+        hint = (f"; verify takes the DEST_DIR given to put -r ({posixpath.dirname(dest) or '/'}) and checks its "
+                f"folder {name}" if posixpath.basename(dest) == name else "")
+        raise NasError(f"{top}: no such folder on the NAS{hint}")
+    tree = _walk(root, bool(args.follow_symlinks))
+    nas = _nas_tree(s, top)
+    meta = (MANIFEST, VERIFY_MANIFEST)
+    nas_files = {r: v for r, v in nas["files"].items() if r not in meta}
+    local_files = {f["rel"]: f for f in tree["files"]}
+    problems = [{"path": "", "problem": p} for p in tree["problems"]]
+    problems += [{"path": r, "problem": "a name on the NAS that cannot be a local file"} for r in nas["odd"]]
+    problems += [{"path": r, "problem": "missing on the NAS"} for r in sorted(set(local_files) - set(nas_files))]
+    problems += [{"path": r, "problem": "on the NAS, not here"} for r in sorted(set(nas_files) - set(local_files))]
+    problems += [{"path": d, "problem": "folder missing on the NAS"} for d in sorted(set(tree["dirs"]) - set(nas["dirs"]))]
+    problems += [{"path": d, "problem": "folder on the NAS, not here"}
+                 for d in sorted(set(nas["dirs"]) - set(tree["dirs"]))]
+    same = []
+    for r in sorted(set(local_files) & set(nas_files)):
+        if nas_files[r]["size"] != local_files[r]["size"]:
+            problems.append({"path": r, "problem": f"{nas_files[r]['size']} bytes on the NAS, {local_files[r]['size']} "
+                                                  "here"})
+        else:
+            same.append(r)
+    want = {(x["path"], x["target"]) for x in tree["links"]}
+    have = set()
+    if MANIFEST in nas["files"]:
+        doc = _fetch_json(s, nas["files"][MANIFEST]["path"])
+        have = {(x.get("path"), x.get("target")) for x in (doc.get("symlinks") if isinstance(doc, dict) else None) or []
+                if isinstance(x, dict)}
+    problems += [{"path": p, "problem": f"symbolic link -> {t} not in {MANIFEST} on the NAS"}
+                 for p, t in sorted(want - have)]
+    problems += [{"path": str(p), "problem": f"symbolic link -> {t} in {MANIFEST} on the NAS, not here"}
+                 for p, t in sorted(have - want, key=str)]
+    run = _Run(s, apis, "md5", len(same))
+    checked = sorted(_pool(run, lambda rn, r: _verify_one(rn, r, local_files[r], nas_files[r]), same, jobs),
+                     key=lambda x: x["path"])
+    problems += [{"path": c["path"], "problem": c.get("error") or c["status"]} for c in checked if c["status"] != "ok"]
+    md5s = {c["path"]: c.get("md5") for c in checked}
+    totals = {"local_files": len(local_files), "local_bytes": sum(f["size"] for f in local_files.values()),
+              "nas_files": len(nas_files), "nas_bytes": sum(f["size"] or 0 for f in nas_files.values()),
+              "md5_matched": sum(1 for c in checked if c["status"] == "ok"), "symlinks": len(tree["links"])}
+    result = "match" if not problems else "mismatch"
+    doc = {"version": 1, "written_by": "nas fs verify -r", "root": name, "local": root, "nas_root": top,
+           "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "result": result, "totals": totals,
+           "files": [{"path": r, "size": local_files[r]["size"], "md5": md5s.get(r)} for r in sorted(local_files)],
+           "symlinks": tree["links"], "folders": tree["dirs"]}
+    data = {"local": root, "dest": dest, "root": top, "result": result, "totals": totals, "problems": problems,
+            "files": checked, "manifest_local": None, "manifest_nas": None}
+    if args.manifest:
+        data["manifest_local"] = _write_local_manifest(args.manifest, doc)
+    tmpdir = tempfile.mkdtemp(prefix="nas-verify-")
+    try:
+        path = os.path.join(tmpdir, VERIFY_MANIFEST)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1)
+            f.write("\n")
+        up = s.upload(UPLOAD, "upload", api_version(apis[UPLOAD], 2) if apis[UPLOAD] else 2,
+                      {"path": top, "create_parents": "false", "overwrite": "true"}, path)
+        if up.get("ok"):
+            data["manifest_nas"] = f"{top}/{VERIFY_MANIFEST}"
+        else:
+            problems.append({"path": VERIFY_MANIFEST, "problem": f"not written on the NAS: {describe_error(UPLOAD, up)}"})
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    secs = time.time() - t0
+    lines = [f"{root} <-> {top}",
+             f"here: {totals['local_files']} files, {totals['local_bytes']} bytes; NAS: {totals['nas_files']} files, "
+             f"{totals['nas_bytes']} bytes; {totals['md5_matched']} MD5s match; {len(tree['links'])} symbolic "
+             f"link(s); {secs:.0f} s"]
+    if data["manifest_local"]:
+        lines.append(f"manifest: {data['manifest_local']}")
+    if data["manifest_nas"]:
+        lines.append(f"manifest on the NAS: {data['manifest_nas']}")
+    if problems:
+        data["result"] = "mismatch"
+        lines.append(f"MISMATCH: {len(problems)} difference(s); the NAS copy is not a verified copy of {root}:")
+        lines += [f"  {clean(p['path'], 400) or '.'}: {clean(p['problem'], 400)}" for p in problems[:200]]
+        if len(problems) > 200:
+            lines.append(f"  ... {len(problems) - 200} more (--json lists all)")
+        return lines, data, 1
+    lines.append(f"MATCH: every file, folder and symbolic link of {root} is on the NAS with the same MD5")
+    return lines, data, 0
+
+
+def _link_target_ok(base: str, link_abs: str, target: str) -> bool:
+    """A restored link's target stays inside base (LOCAL_DIR), also through links that exist already."""
+    joined = target if os.path.isabs(target) else os.path.join(os.path.dirname(link_abs), target)
+    for p in (os.path.normpath(joined), os.path.realpath(os.path.normpath(joined))):
+        if not (p == base or p.startswith(base.rstrip(os.sep) + os.sep)):
+            return False
+    return True
+
+
+def _get_one(run: _Run, item: dict) -> dict:
+    """Download one file to `.NAME.nas-get-part` next to it, check size (and MD5), then move it into place: a new
+    name is linked (an existing one is never replaced), --force replaces a regular file. Retried once."""
+    import stat
+    rec = {"path": item["rel"], "nas_path": item["remote"], "bytes": item["size"], "action": item["action"]}
+    final = item["local"]
+    tmp = os.path.join(os.path.dirname(final), "." + os.path.basename(final) + ".nas-get-part")
+    for attempt in (1, 2):
+        if run.stop.is_set():
+            return dict(rec, status="cancelled")
+        h, got = hashlib.md5(), [0]
+
+        def chunk(b, h=h, got=got):
+            if run.stop.is_set():
+                raise _Stopped("stopped")
+            h.update(b)
+            got[0] += len(b)
+
+        t0, error = time.time(), None
+        try:
+            if os.path.lexists(tmp):
+                if stat.S_ISDIR(os.lstat(tmp).st_mode):
+                    raise NasError(f"{tmp} is a folder")
+                os.unlink(tmp)
+            run.download(item["remote"], tmp, on_chunk=chunk)
+        except FATAL:
+            run.stop.set()
+            raise
+        except (NasError, OSError) as e:
+            error = str(e)
+        secs = max(time.time() - t0, 1e-6)
+        if run.stop.is_set():
+            _unlink(tmp)
+            return dict(rec, status="cancelled")
+        if error is not None:
+            _unlink(tmp)
+            if attempt == 1:
+                run.say(f"  {item['rel']}: {error}; fetching it once more")
+                _touch(run, item["remote"])
+                continue
+            run.say(f"FAILED {item['rel']}: {error}", count=True)
+            return dict(rec, status="failed", error=error)
+        try:
+            if got[0] != item["size"]:
+                raise NasError(f"{got[0]} bytes received, {item['size']} on the NAS")
+            if run.verify == "md5":
+                theirs = nas_md5(run.ls, run.apis[MD5], item["remote"], item["size"], run.stop)
+                if theirs != h.hexdigest():
+                    raise NasError(f"MD5 differs (NAS {theirs}, received {h.hexdigest()})")
+                rec["md5"] = theirs
+            os.chmod(tmp, run.mode)
+            if item["action"] == "replace":
+                if os.path.lexists(final) and not stat.S_ISREG(os.lstat(final).st_mode):
+                    raise NasError(f"{final} is no longer a regular file; not replaced")
+                os.replace(tmp, final)
+            else:
+                _place_new(tmp, final, run.mode)
+        except FATAL:
+            run.stop.set()
+            raise
+        except _Stopped:
+            return dict(rec, status="cancelled")
+        except (NasError, OSError) as e:
+            run.say(f"FAILED {item['rel']}: {e}", count=True)
+            return dict(rec, status="failed", error=str(e))
+        finally:
+            _unlink(tmp)
+        rec.update(status="received", seconds=round(secs, 1), mb_per_s=round(item["size"] / secs / 1e6, 1))
+        run.say(f"got {item['rel']}  {_size(item['size'])}  {secs:.1f} s  {item['size'] / secs / 1e6:.1f} MB/s  "
+                + ("md5 ok" if run.verify == "md5" else "size ok"), count=True)
+        return rec
+    return dict(rec, status="failed", error="not received")  # not reached
+
+
+def _unlink(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def get_tree(s, nas_dir: str, local: str, args) -> tuple:
+    """`get -r NAS_DIR LOCAL_DIR`: NAS_DIR's folder into LOCAL_DIR/NAME. Same size here: skipped (the resume);
+    another size or a folder or link in the way: not touched (--force replaces regular files); every download goes
+    to a temporary name and is moved into place after the size (and MD5) check. Then the symbolic links from
+    .nas-put-symlinks.json, each only when its target stays inside LOCAL_DIR."""
+    import stat
+    if s.backend_name != "password":
+        raise NasError(f"the {s.backend_name} backend cannot download files; use --backend password")
+    base_in = os.path.abspath(os.path.expanduser(local))
+    if not os.path.isdir(base_in):
+        raise NasError(f"{local}: no such local folder (LOCAL_DIR is the folder the NAS folder goes into)")
+    base = os.path.realpath(base_in)
+    name = posixpath.basename(nas_dir)
+    if not _safe_name(name):
+        raise NasError(f"{nas_dir}: no folder name to create in {local}")
+    jobs, verify, force = 2 if args.jobs is None else args.jobs, args.verify or "md5", bool(args.force)
+    if not 1 <= jobs <= MAX_JOBS:
+        raise NasError(f"--jobs {jobs}: 1 to {MAX_JOBS}")
+    root = os.path.join(base, name)
+    t0 = time.time()
+    cur = info(s, [nas_dir])[nas_dir]
+    if cur is None or not cur.get("isdir"):
+        raise NasError(f"{nas_dir}: no such folder on the NAS (one file: nas fs get PATH LOCAL)")
+    apis = api_entries(s, [MD5]) if verify == "md5" else {MD5: None}
+    if verify == "md5" and not apis[MD5]:
+        raise NasError(f"{MD5} is not registered on this NAS: --verify size checks sizes only; nothing was fetched")
+    nas = _nas_tree(s, nas_dir)
+    links = []
+    if MANIFEST in nas["files"]:
+        doc = _fetch_json(s, nas["files"][MANIFEST]["path"])
+        raw = doc.get("symlinks") if isinstance(doc, dict) else None
+        if not isinstance(raw, list):
+            raise NasError(f"{nas_dir}/{MANIFEST}: no symlinks list; nothing was fetched")
+        for x in raw:
+            p, t = (x.get("path"), x.get("target")) if isinstance(x, dict) else (None, None)
+            ok_ = (isinstance(p, str) and isinstance(t, str) and t and "\0" not in t
+                   and all(_safe_name(c) for c in p.split("/")))
+            link_abs = os.path.join(root, *p.split("/")) if ok_ else None
+            if not ok_:
+                links.append({"path": str(p), "target": str(t), "status": "refused", "error": "not a relative path "
+                              "and a target"})
+            elif not _link_target_ok(base, link_abs, t):
+                links.append({"path": p, "target": t, "status": "refused",
+                              "error": f"the target leaves {base}; create it yourself if you trust it"})
+            else:
+                links.append({"path": p, "target": t, "local": link_abs, "status": "planned"})
+    problems = [f"{r}: a name that cannot be a local file" for r in nas["odd"]]
+    if os.path.lexists(root) and not stat.S_ISDIR(os.lstat(root).st_mode):
+        problems.append(f"{root} exists and is not a folder")
+    new_dirs = []
+    for d in [""] + nas["dirs"]:
+        p = os.path.join(root, *d.split("/")) if d else root
+        if not os.path.lexists(p):
+            new_dirs.append(p)
+        elif not stat.S_ISDIR(os.lstat(p).st_mode):
+            problems.append(f"{p} exists and is not a folder (a file or a link): nothing is written through it")
+    if problems:
+        raise NasError(f"{len(problems)} problem(s); nothing was fetched:\n  " + "\n  ".join(problems[:50]))
+    items = []
+    for r, f in sorted(nas["files"].items()):
+        if r in (MANIFEST, VERIFY_MANIFEST):
+            continue
+        p = os.path.join(root, *r.split("/"))
+        it = {"rel": r, "remote": f["path"], "size": f["size"], "local": p, "action": "new", "local_bytes": None}
+        if os.path.lexists(p):
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode):
+                it.update(action="conflict", error="a folder or a link is there: not replaced")
+            elif st.st_size == f["size"] and not force:
+                it["action"] = "skip"
+            elif force:
+                it["action"] = "replace"
+            else:
+                it.update(action="conflict", local_bytes=st.st_size,
+                          error=f"exists with {st.st_size} bytes (NAS {f['size']}): --force replaces it")
+        items.append(it)
+    for x in links:
+        if x["status"] == "planned" and os.path.lexists(x["local"]):
+            if os.path.islink(x["local"]) and os.readlink(x["local"]) == x["target"]:
+                x["status"] = "exists"
+            elif not (force and os.path.islink(x["local"])):
+                x.update(status="conflict", error="something else is there (--force replaces a link)")
+    to_get = sum(i["size"] or 0 for i in items if i["action"] in ("new", "replace"))
+    du = shutil.disk_usage(base)
+    reserve = int(RESERVE * du.total)
+    space = {"free": du.free, "total": du.total, "reserve": reserve, "to_get": to_get,
+             "ok": to_get <= du.free - reserve}
+    n = {a: sum(1 for i in items if i["action"] == a) for a in ("new", "replace", "skip", "conflict")}
+    data = {"nas": nas_dir, "local": base, "root": root, "dry_run": bool(args.dry_run), "verify": verify,
+            "jobs": jobs, "force": force, "space": space, "folders_to_create": new_dirs,
+            "files": [{"path": i["rel"], "nas_path": i["remote"], "bytes": i["size"], "action": i["action"],
+                       "status": {"skip": "skipped", "conflict": "failed"}.get(i["action"], "planned"),
+                       **({"error": i["error"]} if i.get("error") else {})} for i in items],
+            "symlinks": [{k: v for k, v in x.items() if k != "local"} for x in links]}
+    lines = [f"{nas_dir} -> {root}",
+             f"{len(items)} files, {_size(sum(i['size'] or 0 for i in items))}: {n['new']} new, {n['replace']} to "
+             f"replace (--force), {n['skip']} already here with the same size (skipped), {n['conflict']} in the way",
+             f"{len(new_dirs)} folder(s) to create; {len(links)} symbolic link(s); verify {verify}; {jobs} at a time",
+             f"free space here: {_size(du.free)}, {_size(reserve)} kept free ({RESERVE:.0%} of {_size(du.total)}); "
+             f"{_size(to_get)} to fetch: " + ("ok" if space["ok"] else "NOT ENOUGH")]
+    if args.dry_run:
+        for i in items:
+            lines.append(f"  {i['action']:<8} {clean(i['rel'], 400)} ({_size(i['size'])})"
+                         + (f": {i['error']}" if i.get("error") else ""))
+        for x in links:
+            lines.append(f"  link     {clean(x['path'], 400)} -> {clean(x['target'], 400)}: {x['status']}"
+                         + (f" ({x['error']})" if x.get("error") else ""))
+        lines.append("Dry run: nothing was fetched or written."
+                     + ("" if space["ok"] else " The free-space check would refuse this run."))
+        return lines, data, 0 if space["ok"] else 1
+    if not space["ok"]:
+        raise NasError(f"not enough space here: {_size(to_get)} to fetch, {_size(du.free)} free and "
+                       f"{_size(reserve)} ({RESERVE:.0%}) kept free; nothing was fetched")
+    for p in new_dirs:
+        os.mkdir(p)
+        if not stat.S_ISDIR(os.lstat(p).st_mode):
+            raise NasError(f"{p} is not a folder after mkdir")
+    todo = [i for i in items if i["action"] in ("new", "replace")]
+    run = _Run(s, apis, verify, len(todo))
+    run.download, run.mode = s.backend.download_to, 0o666 & ~_umask()
+    results = {r["path"]: r for r in _pool(run, _get_one, todo, jobs)}
+    for f in data["files"]:
+        f.update(results.get(f["path"], {}))
+    for x in links:
+        if x["status"] != "planned":
+            continue
+        try:
+            if os.path.lexists(x["local"]):
+                if not os.path.islink(x["local"]):
+                    raise NasError("something else is there now; not replaced")
+                os.unlink(x["local"])  # --force replaces a link, nothing else
+            if not os.path.isdir(os.path.dirname(x["local"])) or os.path.islink(os.path.dirname(x["local"])):
+                raise NasError("its folder is not here")
+            os.symlink(x["target"], x["local"])
+            x["status"] = "created"
+        except (NasError, OSError) as e:
+            x.update(status="failed", error=str(e))
+    data["symlinks"] = [{k: v for k, v in x.items() if k != "local"} for x in links]
+    got = [f for f in data["files"] if f["status"] == "received"]
+    bad = [f for f in data["files"] if f["status"] in ("failed", "cancelled")]
+    bad_links = [x for x in data["symlinks"] if x["status"] in ("refused", "conflict", "failed")]
+    secs = time.time() - t0
+    nbytes = sum(f["bytes"] or 0 for f in got)
+    data["summary"] = {"files": len(items), "received": len(got), "bytes": nbytes,
+                       "skipped": sum(1 for f in data["files"] if f["status"] == "skipped"), "failed": len(bad),
+                       "symlinks_created": sum(1 for x in data["symlinks"] if x["status"] == "created"),
+                       "symlinks_refused": len(bad_links), "seconds": round(secs, 1),
+                       "mb_per_s": round(nbytes / secs / 1e6, 1) if secs > 0 else 0.0}
+    data["retry"] = [f["path"] for f in bad]
+    sm = data["summary"]
+    lines.append(f"{sm['files']} files: {sm['received']} fetched ({_size(nbytes)}), {sm['skipped']} skipped (same "
+                 f"size here), {sm['failed']} failed; {sm['symlinks_created']} link(s) created, "
+                 f"{sm['symlinks_refused']} not; {sm['seconds']} s, {sm['mb_per_s']} MB/s")
+    if bad:
+        lines.append("Not fetched (run the same command again; files in the way need --force):")
+        lines += [f"  {clean(f['path'], 400)}: {clean(f.get('error') or f['status'], 400)}" for f in bad]
+    if bad_links:
+        lines.append("Symbolic links not created:")
+        lines += [f"  {clean(x['path'], 400)} -> {clean(x['target'], 400)}: {clean(x.get('error') or '', 400)}"
+                  for x in bad_links]
+    return lines, data, 1 if bad or bad_links else 0
+
+
+# which options each action takes (the others stop the command)
+ACTION_FLAGS = {"put": ("recursive", "jobs", "verify", "follow_symlinks", "dry_run"),
+                "get": ("recursive", "jobs", "verify", "dry_run"),
+                "verify": ("recursive", "jobs", "follow_symlinks", "manifest")}
 
 
 def fs(s, args):
@@ -791,20 +1309,33 @@ def fs(s, args):
     for flag in ("secret", "no_follow"):
         if getattr(args, flag, False) and act != "get":
             raise NasError(f"--{flag.replace('_', '-')} goes with nas fs get")
-    for flag in PUT_FLAGS:
-        if getattr(args, flag, None) not in (None, False) and act != "put":
-            raise NasError(f"--{flag.replace('_', '-')} goes with nas fs put")
-    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 2), "rm": (1, 1), "put": (2, 2)}[act]
+    for flag in sorted({f for fl in ACTION_FLAGS.values() for f in fl}):
+        if getattr(args, flag, None) not in (None, False) and flag not in ACTION_FLAGS.get(act, ()):
+            takes = [a for a, fl in ACTION_FLAGS.items() if flag in fl]
+            raise NasError(f"--{flag.replace('_', '-')} goes with nas fs {' / '.join(takes)}")
+    want = {"ls": (0, 1), "mkdir": (1, 1), "get": (1, 2), "rm": (1, 1), "put": (2, 2), "verify": (2, 2)}[act]
     if not want[0] <= len(paths) <= want[1]:
         usage = {"ls": "nas fs ls [PATH]", "mkdir": "nas fs mkdir PATH",
-                 "get": "nas fs get PATH [LOCAL | -o FILE] [--secret]",
-                 "rm": "nas fs rm PATH --yes", "put": "nas fs put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR"}[act]
+                 "get": "nas fs get PATH [LOCAL | -o FILE] [--secret] | get -r NAS_DIR LOCAL_DIR",
+                 "rm": "nas fs rm PATH --yes", "put": "nas fs put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR",
+                 "verify": "nas fs verify -r LOCAL_DIR DEST_DIR [--manifest FILE]"}[act]
         raise NasError(f"usage: {usage}")
     if act == "ls":
         return ls(s, fs_path(paths[0]) if paths else "/")
     if act == "mkdir":
         return mkdir(s, fs_path(paths[0]))
+    if act == "verify":
+        if not args.recursive:
+            raise NasError("usage: nas fs verify -r LOCAL_DIR DEST_DIR (the folder tree put -r sent)")
+        return verify_tree(s, paths[0], fs_path(paths[1]), args)
     if act == "get":
+        if getattr(args, "recursive", False):
+            if len(paths) != 2 or args.output or getattr(args, "secret", False) or getattr(args, "no_follow", False):
+                raise NasError("usage: nas fs get -r NAS_DIR LOCAL_DIR [--jobs N] [--verify md5|size] [--dry-run]")
+            return get_tree(s, fs_path(paths[0]), paths[1], args)
+        for flag in ("jobs", "verify", "dry_run"):
+            if getattr(args, flag, None) not in (None, False):
+                raise NasError(f"--{flag.replace('_', '-')} goes with nas fs get -r NAS_DIR LOCAL_DIR")
         if len(paths) == 2 and args.output:
             raise NasError("give the local file once: LOCAL or -o FILE")
         return get(s, fs_path(paths[0]), paths[1] if len(paths) == 2 else args.output, args.force, args.json,

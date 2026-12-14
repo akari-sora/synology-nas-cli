@@ -712,8 +712,9 @@ class PasswordBackend:
         return {"ok": False, "error": r.get("error"), "version": version}
 
 
-    def download_to(self, fs_path: str, local_path: str, timeout: float = 600) -> int:
-        """Stream one File Station file (e.g. /share/dir/file) to a new local file (mode 600). Returns bytes."""
+    def download_to(self, fs_path: str, local_path: str, timeout: float = 600, on_chunk=None) -> int:
+        """Stream one File Station file (e.g. /share/dir/file) to a new local file (mode 600). Returns bytes.
+        on_chunk(bytes) sees each block as it is written; an exception it raises stops the download."""
         if not self._sid:
             self.login()
         origin = self.select_origin()
@@ -732,6 +733,8 @@ class PasswordBackend:
             with os.fdopen(fd, "wb") as out:
                 block = first
                 while block:
+                    if on_chunk is not None:
+                        on_chunk(block)
                     out.write(block)
                     n += len(block)
                     block = r.read(1 << 20)

@@ -15,7 +15,10 @@ from .mail import _apply
 
 SHARE = "SYNO.Core.Share"
 STORAGE = "SYNO.Storage.CGI.Storage"
-LIST_ADDITIONAL = ["encryption", "recyclebin", "hidden"]
+LIST_ADDITIONAL = ["encryption", "recyclebin", "hidden", "enable_share_cow"]
+# shareinfo key of "Enable data checksum for advanced data integrity" (Btrfs only, chosen at creation, cannot be
+# changed later; the name is the one the N4S4/synology-api client sends)
+CHECKSUM_KEY = "enable_share_cow"
 # Names this command creates: letters, digits, `.`, `_`, `-`, at most 32, starting with a letter or digit (DSM
 # allows more; such names are created in Control Panel > Shared Folder).
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
@@ -36,11 +39,13 @@ def _row(name: str, core: dict | None, fsrec: dict | None) -> dict:
         vol = "/" + a["real_path"].strip("/").split("/")[0]
     enc = (core or {}).get("encryption")
     recycle = (core or {}).get("enable_recycle_bin", (core or {}).get("recyclebin"))
+    cow = (core or {}).get(CHECKSUM_KEY)
     return {"name": name, "path": "/" + name, "volume": vol,
             "real_path": a.get("real_path") or (f"{vol}/{name}" if vol else None),
             "description": (core or {}).get("desc") if core is not None else None,
             "recycle_bin": recycle if isinstance(recycle, bool) else None,
             "encrypted": bool(enc) if isinstance(enc, (bool, int)) else None, "encryption": enc,
+            "checksum": cow if isinstance(cow, bool) else None,
             "access": perm.get("share_right"), "free_bytes": _int(vs.get("freespace")),
             "total_bytes": _int(vs.get("totalspace"))}
 
@@ -55,11 +60,12 @@ def share_list(s, args) -> tuple:
     fsrecs = share_records(s)
     by_name = {x.get("name"): x for x in core or [] if x.get("name")}
     rows = [_row(n, by_name.get(n), fsrecs.get(n)) for n in sorted(set(by_name) | set(fsrecs), key=str.lower)]
-    lines = [f"{'NAME':<20} {'VOLUME':<9} {'ACCESS':<6} {'RECYCLE':<7} {'ENCRYPTED':<9} {'FREE':>10}  DESCRIPTION"]
+    lines = [f"{'NAME':<20} {'VOLUME':<9} {'ACCESS':<6} {'RECYCLE':<7} {'CHECKSUM':<8} {'ENCRYPTED':<9} "
+             f"{'FREE':>10}  DESCRIPTION"]
     for r in rows:
         enc = "?" if r["encrypted"] is None else "yes" if r["encrypted"] else "no"
         lines.append(f"{clean(r['name'], 64):<20} {_t(r['volume']):<9} {_t(r['access']):<6} "
-                     f"{_onoff(r['recycle_bin']):<7} {enc:<9} {_size(r['free_bytes']):>10}  "
+                     f"{_onoff(r['recycle_bin']):<7} {_onoff(r['checksum']):<8} {enc:<9} {_size(r['free_bytes']):>10}  "
                      f"{clean(r['description'] or '', 200)}")
     if not rows:
         lines = ["no shared folders the signed-in account can see"]
@@ -112,17 +118,27 @@ def share_create(s, args) -> tuple:
     else:
         raise NasError("pick the volume with --vol: " + (", ".join(x["path"] for x in usable) or "no writable volume"))
     desc = args.desc or ""
+    btrfs = str(vol["fs"] or "").lower() == "btrfs"
+    if args.checksum and not btrfs:
+        raise NasError(f"--checksum: data checksums need a Btrfs volume; {vol['path']} is {_t(vol['fs'])}")
+    checksum = btrfs if args.checksum is None else bool(args.checksum)
     info = {"name": name, "vol_path": vol["path"], "desc": desc, "name_org": "",
             "enable_recycle_bin": bool(args.recycle_bin), "recycle_bin_admin_only": True}
+    if btrfs:
+        info[CHECKSUM_KEY] = checksum
     account = getattr(getattr(s, "backend", None), "account", None) or "the signed-in account"
     data = {"name": name, "volume": vol["path"], "description": desc, "recycle_bin": bool(args.recycle_bin),
+            "checksum": checksum,
             "call": {"api": SHARE, "method": "create", "version": v, "params": {"name": name, "shareinfo": info}},
             "account": account}
     lines = [f"create shared folder /{name} on {vol['path']} ({_t(vol['fs'])}, {_size(vol['free_bytes'])} free)",
              f"  description: {clean(desc, 200) or '-'}",
              "  recycle bin: " + ("on (administrators only)" if args.recycle_bin else "off"),
+             "  data checksum: " + ("on" if checksum else "off") + (
+                 " (Btrfs: it cannot be changed after the shared folder is created; --no-checksum / --checksum)"
+                 if btrfs else f" ({_t(vol['fs'])} volume: Btrfs only)"),
              "  encryption: off (encrypted shared folders: Control Panel > Shared Folder)",
-             f"  call: {SHARE} create v{v} name={name} shareinfo={json.dumps(info)}",
+             "  call: " + json.dumps(data["call"]),
              f"  then: read it back, and check that {account} can write to it"]
 
     def send():
@@ -140,6 +156,8 @@ def share_create(s, args) -> tuple:
         data["read_back"] = row
         checks = [("volume", row["volume"], vol["path"]), ("description", row["description"], desc),
                   ("recycle bin", row["recycle_bin"], bool(args.recycle_bin))]
+        if btrfs:
+            checks.append(("data checksum", row["checksum"], checksum))
         bad = [f"{k}: {have!r}, asked {want!r}" for k, have, want in checks if have is not None and have != want]
         unread = [k for k, have, _ in checks if have is None]
         out = [f"created /{name} on {row['volume']}" + (f" ({'; '.join(bad)})" if bad else "")
@@ -157,8 +175,9 @@ def share_create(s, args) -> tuple:
 
 def share(s, args):
     if args.action == "list":
-        for flag in ("name", "desc", "vol", "recycle_bin", "dry_run"):
-            if getattr(args, flag, None):
+        for flag in ("name", "desc", "vol", "recycle_bin", "dry_run", "checksum"):
+            v = getattr(args, flag, None)
+            if v if flag != "checksum" else v is not None:
                 raise NasError(f"--{flag.replace('_', '-')} goes with nas share create" if flag != "name"
                                else "usage: nas share list")
         return share_list(s, args)

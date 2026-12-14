@@ -115,21 +115,7 @@
     "symlinks": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": [
-          "path",
-          "target"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string",
-            "description": "relative"
-          }
-        }
+        "$ref": "#/$defs/link"
       }
     },
     "manifest": {
@@ -181,7 +167,9 @@
         "failed",
         "seconds",
         "mb_per_s",
-        "md5_checked"
+        "md5_checked",
+        "symlinks",
+        "symlinks_outside"
       ],
       "properties": {
         "files": {
@@ -206,6 +194,12 @@
           "type": "number"
         },
         "md5_checked": {
+          "type": "integer"
+        },
+        "symlinks": {
+          "type": "integer"
+        },
+        "symlinks_outside": {
           "type": "integer"
         }
       }
@@ -269,6 +263,32 @@
         },
         "error": {
           "type": "string"
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "path",
+        "target"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "relative to LOCAL_DIR"
+        },
+        "target": {
+          "type": "string",
+          "description": "relative when it stays inside LOCAL_DIR, else as the link has it"
+        },
+        "outside": {
+          "type": "boolean",
+          "description": "points outside LOCAL_DIR: nothing sent for it"
+        },
+        "reason": {
+          "type": "string",
+          "description": "--follow-symlinks: why it was not followed"
         }
       }
     }

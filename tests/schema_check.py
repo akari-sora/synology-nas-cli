@@ -170,6 +170,22 @@ with contextlib.redirect_stderr(io.StringIO()):
     _put = fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up", "--force"]))
 assert _put[2] == 1 and _put[1]["retry"] == ["sub/x.bin"], _put[1]
 check("fs-put-tree", _put[1])
+os.symlink("/nowhere/outside", os.path.join(_tree, "far"))
+with contextlib.redirect_stderr(io.StringIO()):
+    _put = fs.fs(fss, cli.parse_args(["fs", "put", "-r", _tree, "/docker/up2"]))
+assert _put[1]["summary"]["symlinks_outside"] == 1
+check("fs-put-tree", _put[1])
+fss.md5_override.clear()
+check("fs-verify", fs.fs(fss, cli.parse_args(["fs", "verify", "-r", _tree, "/docker/up2", "--jobs", "1"]))[1])
+os.remove(os.path.join(_tree, "pipe"))
+check("fs-verify", fs.fs(fss, cli.parse_args(["fs", "verify", "-r", _tree, "/docker/up2",
+                                              "--manifest", os.path.join(_dl, "m.json")]))[1])
+_back = tempfile.mkdtemp(dir=_env.TMP)
+check("fs-get-tree", fs.fs(fss, cli.parse_args(["fs", "get", "-r", "/docker/up2/tree", _back, "--dry-run"]))[1])
+with contextlib.redirect_stderr(io.StringIO()):
+    _got = fs.fs(fss, cli.parse_args(["fs", "get", "-r", "/docker/up2/tree", _back]))
+assert _got[1]["summary"]["symlinks_refused"] == 1 and _got[1]["summary"]["received"] == 1, _got[1]
+check("fs-get-tree", _got[1])
 from nas import share  # noqa: E402
 from nas.errors import set_no_input as _sni  # noqa: E402
 _sni(True)

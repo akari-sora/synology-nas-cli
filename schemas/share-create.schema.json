@@ -12,7 +12,8 @@
     "call",
     "account",
     "applied",
-    "dry_run"
+    "dry_run",
+    "checksum"
   ],
   "properties": {
     "name": {
@@ -75,6 +76,10 @@
     },
     "verify_error": {
       "type": "string"
+    },
+    "checksum": {
+      "type": "boolean",
+      "description": "data checksum asked for (Btrfs only; fixed at creation)"
     }
   },
   "$defs": {
@@ -92,7 +97,8 @@
         "encryption",
         "access",
         "free_bytes",
-        "total_bytes"
+        "total_bytes",
+        "checksum"
       ],
       "properties": {
         "name": {
@@ -160,6 +166,13 @@
             "integer",
             "null"
           ]
+        },
+        "checksum": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "enable_share_cow: data checksum (Btrfs)"
         }
       }
     }

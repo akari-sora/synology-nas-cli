@@ -111,7 +111,9 @@ assert all(p["taskid"].startswith('"') for a, m, p in s.sent if a == "SYNO.FileS
     "a task id goes to a JSON-format API as a JSON string"
 ups = [p for a, m, p in s.sent if a == "SYNO.FileStation.Upload"]
 assert all(p["overwrite"] == "false" for p in ups[:3]) and ups[3]["overwrite"] == "true", ups  # manifest replaced
-assert "3 files: 3 sent" in lines[-1] and "3 checked by MD5" in lines[-1], lines
+assert "3 files: 3 sent" in lines[-2] and "3 checked by MD5" in lines[-2], lines
+assert lines[-1] == "2 symbolic link(s) recorded in .nas-put-symlinks.json, nothing sent for them", lines
+assert (sm["symlinks"], sm["symlinks_outside"]) == (2, 0), sm
 
 # 3. resume: same size is skipped (no upload of a file), a partial file (other size) is sent again with overwrite
 s.sent.clear()
@@ -255,24 +257,36 @@ raises(NasError, put, s5, "-r", src5, "/archive/y", want="a folder where it has 
 raises(NasError, put, s5, "-r", src5, "/", want="/SHARE or /SHARE/dir")
 assert not writes(s5)
 
-# 9. symbolic links: outside the tree refused unless followed; followed = content sent; loops refused; odd names
+# 9. symbolic links: one pointing outside the tree is recorded (target as it is), nothing sent for it, the run goes
+# on; followed = the content is sent; with --follow-symlinks a loop or a missing target is recorded as a link
 s6, src6 = session(), tree()
 outside = os.path.join(BASE, "outside.txt")
 with open(outside, "w") as f:
     f.write("outside\n")
 os.symlink(outside, os.path.join(src6, "ext"))
-raises(NasError, put, s6, "-r", src6, "/archive/l", want="points outside")
-assert not writes(s6)
+os.symlink("../../sibling/w.bin", os.path.join(src6, "b", "w.bin"))
+lines, data, rc, _ = put(s6, "-r", src6, "/archive/m")
+top6 = s6.real("/archive/m/dataset")
+assert rc == 0 and not os.path.lexists(os.path.join(top6, "ext")) and not os.path.lexists(os.path.join(top6, "b", "w.bin"))
+assert {"path": "ext", "target": outside, "outside": True} in data["symlinks"], data["symlinks"]
+assert {"path": "b/w.bin", "target": "../../sibling/w.bin", "outside": True} in data["symlinks"], data["symlinks"]
+man6 = json.load(open(os.path.join(top6, ".nas-put-symlinks.json")))["symlinks"]
+assert {"path": "ext", "target": outside, "outside": True} in man6 and len(man6) == 4, man6
+assert data["summary"]["symlinks_outside"] == 2 and "2 point outside LOCAL_DIR" in lines[-1], lines
+assert "ext -> " + outside + " (outside LOCAL_DIR: nothing sent for it)" in "\n".join(lines)
+os.remove(os.path.join(src6, "b", "w.bin"))
 lines, data, rc, _ = put(s6, "-r", src6, "/archive/l", "--follow-symlinks")
 top6 = s6.real("/archive/l/dataset")
 assert rc == 0 and open(os.path.join(top6, "ext")).read() == "outside\n" and data["symlinks"] == [], data
 assert md5(os.path.join(top6, "b", "latest.bin")) == md5(os.path.join(src6, "b", "c.bin"))
 assert not os.path.exists(os.path.join(top6, ".nas-put-symlinks.json")) and data["manifest"] is None
 os.symlink("..", os.path.join(src6, "b", "up"))
-raises(NasError, put, s6, "-r", src6, "/archive/l", "--follow-symlinks", want="a loop")
-os.remove(os.path.join(src6, "b", "up"))
 os.symlink("missing", os.path.join(src6, "dangling"))
-raises(NasError, put, s6, "-r", src6, "/archive/l", "--follow-symlinks", want="target does not exist")
+lines, data, rc, _ = put(s6, "-r", src6, "/archive/l", "--follow-symlinks")
+assert rc == 0 and data["symlinks"] == [{"path": "b/up", "target": "..", "reason": "a folder above it (a loop)"},
+                                        {"path": "dangling", "target": "missing",
+                                         "reason": "its target does not exist"}], data["symlinks"]
+os.remove(os.path.join(src6, "b", "up"))
 os.remove(os.path.join(src6, "dangling"))
 with open(os.path.join(src6, 'say "hi"'), "w") as f:
     f.write("x")
@@ -324,15 +338,29 @@ lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "
 assert rc == 3 and not data["applied"] and "Not applied: add --yes" in lines[-1] and "copies" not in s9.shares
 assert data["call"]["params"]["shareinfo"] == {"name": "copies", "vol_path": "/volume1", "desc": "nightly",
                                                "name_org": "", "enable_recycle_bin": True,
-                                               "recycle_bin_admin_only": True}, data["call"]
+                                               "recycle_bin_admin_only": True, "enable_share_cow": True}, data["call"]
+assert data["checksum"] is True and "cannot be changed after the shared folder is created" in "\n".join(lines)
 lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--dry-run", "--yes"]))
 assert rc == 0 and data["dry_run"] and not [x for x in s9.sent if x[:2] == ("SYNO.Core.Share", "create")]
+callline = next(x for x in lines if x.startswith("  call: "))
+assert json.loads(callline[len("  call: "):]) == data["call"] and data["call"]["method"] == "create", callline
+# --no-checksum; on a volume that is not Btrfs the key is left out and --checksum is refused
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--no-checksum", "--dry-run"]))
+assert data["call"]["params"]["shareinfo"]["enable_share_cow"] is False and data["checksum"] is False
+LOAD_INFO["volumes"][0]["fs_type"] = "ext4"
+lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--dry-run"]))
+assert "enable_share_cow" not in data["call"]["params"]["shareinfo"] and "ext4 volume: Btrfs only" in "\n".join(lines)
+raises(NasError, share.share, s9, cli.parse_args(["share", "create", "copies", "--checksum"]), want="need a Btrfs")
+LOAD_INFO["volumes"][0]["fs_type"] = "btrfs"
+raises(NasError, share.share, s9, cli.parse_args(["share", "list", "--no-checksum"]), want="goes with nas share create")
 lines, data, rc = share.share(s9, cli.parse_args(["share", "create", "copies", "--desc", "nightly", "--recycle-bin",
                                                   "--yes"]))
 assert rc == 0 and data["applied"] and data["access"] == "RW" and "ops can read and write /copies" in lines, lines
 sent = [p for a, m, p in s9.sent if (a, m) == ("SYNO.Core.Share", "create")]
 assert len(sent) == 1 and sent[0]["name"] == "copies", sent
 assert data["read_back"]["recycle_bin"] is True and data["read_back"]["description"] == "nightly"
+assert data["read_back"]["checksum"] is True and s9.shares["copies"]["enable_share_cow"] is True
+assert "CHECKSUM" in share.share(s9, cli.parse_args(["share"]))[0][0]
 raises(NasError, share.share, s9, cli.parse_args(["share", "create", "COPIES", "--yes"]), want="exists")
 raises(NasError, share.share, s9, cli.parse_args(["share", "create", "bad/name", "--yes"]), want="letters, digits")
 raises(NasError, share.share, s9, cli.parse_args(["share", "create", "x", "--vol", "/volume9"]), want="no volume")

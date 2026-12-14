@@ -410,17 +410,22 @@ TOOLS = {
                + _opt(a, "verify") + _flag(a, "follow_symlinks") + _flag(a, "force")
                + (_strict(a) if a.get("force") else _apply(a))),
     "share_list": ("Shared folders: name, File Station path, volume, the account's access (RW / RO), recycle bin, "
-                   "encryption, free space on the volume, description.", _obj(), READ, lambda a: ["share", "list"]),
-    "share_create": ("Create a shared folder (not encrypted, no quota) and read it back, including whether the "
+                   "data checksum, encryption, free space on the volume, description.", _obj(), READ, lambda a: ["share", "list"]),
+    "share_create": ("Create a shared folder (not encrypted, no quota; data checksum on Btrfs unless checksum: "
+                     "false) and read it back, including whether the "
                      "signed-in account can write to it (exit_code 1 with the Control Panel path when it cannot). "
                      "Returns the plan; confirm: true creates it.",
                      _obj({"name": {"type": "string", "description": "letters, digits, . _ -; at most 32"},
                            "desc": {"type": "string"},
                            "vol": {"type": "string", "description": "volume, e.g. /volume1 (default: the only "
                                    "writable one)"},
-                           "recycle_bin": {"type": "boolean"}, "confirm": _CONFIRM}, ["name"]), WRITE,
+                           "recycle_bin": {"type": "boolean"},
+                           "checksum": {"type": "boolean", "description": "data checksum (Btrfs; default true there); "
+                                        "it cannot be changed after creation"},
+                           "confirm": _CONFIRM}, ["name"]), WRITE,
                      lambda a: ["share", "create", a["name"]] + _opt(a, "desc") + _opt(a, "vol")
-                     + _flag(a, "recycle_bin") + _apply(a)),
+                     + _flag(a, "recycle_bin") + (["--checksum" if a["checksum"] else "--no-checksum"]
+                                                  if "checksum" in a else []) + _apply(a)),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
                        _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,

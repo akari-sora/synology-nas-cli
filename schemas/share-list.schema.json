@@ -37,7 +37,8 @@
         "encryption",
         "access",
         "free_bytes",
-        "total_bytes"
+        "total_bytes",
+        "checksum"
       ],
       "properties": {
         "name": {
@@ -105,6 +106,13 @@
             "integer",
             "null"
           ]
+        },
+        "checksum": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "enable_share_cow: data checksum (Btrfs)"
         }
       }
     }
