@@ -34,7 +34,8 @@ COMMANDS = {
     "logs": (commands.logs, "connection-log summary: failed sign-ins, external successful sign-ins"),
     "incident": (incident.incident, "C3RB3R/.L0CK3D audit (read-only); `incident fix` applies the hardening"),
     "upgrade": (upgrade.upgrade, "DSM manual update: download .pat, upload, PreCheck, install with --yes"),
-    "pkg": (manage.pkg, "packages: list | start ID | stop ID | install ID | uninstall ID | default-volume [VOL]"),
+    "pkg": (manage.pkg, "packages: list | start ID | stop ID | install ID [--dry-run] (dependencies first, the "
+                        "whole tree) | uninstall ID | default-volume [VOL]"),
     "volume": (manage.volume, "volumes: list | atime VOLUME_ID {noatime|relatime}"),
     "tailscale": (manage.tailscale, "Tailscale package: status | login-url"),
     "beep": (manage.beep, "beep status (why the NAS beeps) | beep off (silence the current beep; alarm settings stay)"),
@@ -317,6 +318,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--volume", help="install: target volume (default: Package Center default)")
             sp.add_argument("--remove-data", action="store_true",
                             help="uninstall: tick the wizard's 'also delete data' options")
+            sp.add_argument("--dry-run", action="store_true",
+                            help="install: print the plan (the whole dependency tree, leaves first); install nothing")
             sp.add_argument("--timeout", type=int, default=900, help="seconds to wait for the operation")
         if name == "volume":
             sp.add_argument("action", choices=["list", "atime"])

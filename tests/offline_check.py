@@ -511,6 +511,47 @@ try:
     raise AssertionError("C 2-0 accepted for C >= 3-0")
 except NasError as e:
     assert "B needs C >= 3-0; Package Center offers C 2-0" in str(e) and _installs(_pc) == [], e
+# a deep tree (5 levels, a shared dependency): every package once, each after all it needs; an installed dependency
+# that satisfies its condition is left out and named; --dry-run prints the plan and installs nothing
+_deep = [{"id": "MailClient", "dname": "Synology MailPlus", "version": "3.2-1",
+          "deppkgs": {"SynologyApplicationService": "", "PHP8.2": ""}},
+         {"id": "SynologyApplicationService", "dname": "Synology Application Service", "version": "1.8-1",
+          "deppkgs": {"Node.js_v26": {">=": "26.0-1"}}},
+         {"id": "Node.js_v26", "dname": "Node.js v26", "version": "26.1-1", "deppkgs": {"Lib4": ""}},
+         {"id": "Lib4", "version": "4-1", "deppkgs": {"Lib5": "", "Perl": ""}},
+         {"id": "Lib5", "version": "5-1", "deppkgs": {"Perl": ""}},
+         {"id": "PHP8.2", "dname": "PHP 8.2", "version": "8.2-1", "deppkgs": {"Lib5": ""}},
+         {"id": "Perl", "dname": "Perl", "version": "5.34.1-0301"},
+         {"id": "MailPlus-Server", "dname": "Synology MailPlus Server", "version": "4.1.2-31787"}]
+_pc = PackageCenterSession({"Perl": "5.34.1-0301"}, store=_deep)
+_err = _io.StringIO()
+with _cl.redirect_stderr(_err):
+    _il, _id = _install(_pc, "MailClient")
+_want = ["Lib5", "Lib4", "Node.js_v26", "SynologyApplicationService", "PHP8.2", "MailClient"]
+assert _installs(_pc) == _want and _id["planned"] == _want, (_installs(_pc), _id)
+assert _id["installed_already"] == [{"id": "Perl", "version": "5.34.1-0301"}], _id
+assert "installed already: Perl 5.34.1-0301" in _err.getvalue() and len(_id["dependencies_installed"]) == 5, _err.getvalue()
+_pc = PackageCenterSession({"Perl": "5.34.1-0301"}, store=_deep)
+_dl, _dd = _manage.pkg(_pc, types.SimpleNamespace(action="install", pkg_id="MailClient", volume="/volume1", timeout=5,
+                                                  dry_run=True))
+assert _dd["dry_run"] and _dd["planned"] == _want and _installs(_pc) == [] and _dl[-1].startswith("Dry run"), _dd
+assert _dl[0].startswith("plan: install Lib5, Lib4, Node.js_v26") and "volume /volume1" in _dl[0], _dl
+try:
+    _manage.pkg(_pc, types.SimpleNamespace(action="list", pkg_id=None, dry_run=True))
+    raise AssertionError("--dry-run accepted for list")
+except NasError as e:
+    assert "--dry-run goes with nas pkg install" in str(e), e
+# an ID that is a display name: the IDs whose name matches are suggested and nothing is installed
+for _ref, _ids in (("Synology MailPlus", ["MailClient", "MailPlus-Server"]), ("mailplus", ["MailClient",
+                                                                                         "MailPlus-Server"]),
+                   ("node.js", ["Node.js_v26"])):
+    _pc = PackageCenterSession(store=_deep)
+    try:
+        _install(_pc, _ref)
+        raise AssertionError(f"{_ref} installed")
+    except NasError as e:
+        assert all(f"{i} (" in str(e) for i in _ids) and "nothing was installed" in str(e) and _installs(_pc) == [], e
+assert _manage._named({p["id"]: p for p in _deep}, "Synology MailPlus")[0] == "MailClient"
 # the store list times out: the install goes ahead as before
 _pc = PackageCenterSession({"Perl": "5.34.1-0301"})
 _real = _pc.call

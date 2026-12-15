@@ -112,9 +112,9 @@ def _deps(pid: str, entry: dict, field: str) -> dict:
     return v
 
 
-def _install_plan(pid: str, store: dict, installed: dict) -> list:
+def _install_plan(pid: str, store: dict, installed: dict, kept: list | None = None) -> list:
     """_install_order, then each planned package's conflictpkgs against the other planned packages."""
-    order = _install_order(pid, store, installed)
+    order = _install_order(pid, store, installed, kept=kept)
     for x in order:
         for other, cond in _deps(x, store[x], "conflictpkgs").items():
             if other != x and other in order and _matches(store[other].get("version"), cond):
@@ -124,13 +124,15 @@ def _install_plan(pid: str, store: dict, installed: dict) -> list:
     return order
 
 
-def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, path: list | None = None,
-                   order: list | None = None) -> list:
-    """Packages to install for `pid`, dependencies first (deppkgs, at most 3 levels). Stops, naming the package,
-    when a dependency is installed but too old, is not in Package Center, when the dependencies form a cycle, or
-    when an installed package conflicts."""
+def _install_order(pid: str, store: dict, installed: dict, path: list | None = None, order: list | None = None,
+                   kept: list | None = None) -> list:
+    """Packages to install for `pid`: the whole deppkgs tree, leaves first (a dependency before every package that
+    needs it, each once). Installed dependencies whose version satisfies the condition are left out and listed in
+    `kept`. Stops, naming the package, when a dependency is installed but too old, is not in Package Center, when
+    the dependencies form a cycle, or when an installed package conflicts."""
     path = [] if path is None else path  # packages whose dependencies are being planned (cycle check)
     order = [] if order is None else order
+    kept = [] if kept is None else kept
     if pid in path:
         raise NasError("Package Center's dependencies form a cycle (" + " -> ".join(clean(x, 64) for x in path + [pid])
                        + "); install them in Package Center; nothing was installed")
@@ -147,6 +149,8 @@ def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, path:
                 raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}; {clean(dep, 64)} "
                                f"{clean(installed[dep]['version'], 40)} is installed: update {clean(dep, 64)} in "
                                "Package Center first; nothing was installed")
+            if dep not in kept:
+                kept.append(dep)
             continue
         if dep not in store:
             raise NasError(f"{clean(pid, 64)} needs {_cond(dep, cond)}, which is not in Package Center's list for "
@@ -156,13 +160,25 @@ def _install_order(pid: str, store: dict, installed: dict, depth: int = 0, path:
                            f"{clean(store[dep].get('version'), 40)}; nothing was installed")
         if dep in order:  # planned already for another package
             continue
-        if depth >= 3:
-            raise NasError(f"{pid}: dependencies nested deeper than 3 levels ({dep}); install them one by one with "
-                           "nas pkg install; nothing was installed")
-        _install_order(dep, store, installed, depth + 1, path, order)
+        _install_order(dep, store, installed, path, order, kept)
     path.pop()
     order.append(pid)
     return order
+
+
+def _norm(text) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def _named(store: dict, ref: str) -> list:
+    """Store IDs whose ID or display name (dname, e.g. "Synology MailPlus" for MailClient) matches `ref` without case,
+    spaces or punctuation: equal names first, then names that contain it."""
+    q = _norm(ref)
+    if not q:
+        return []
+    exact = [i for i, p in store.items() if q in (_norm(i), _norm(p.get("dname")))]
+    part_ = [i for i, p in store.items() if i not in exact and (q in _norm(p.get("dname")) or q in _norm(i))]
+    return sorted(exact, key=str.lower) + sorted(part_, key=str.lower)
 
 
 def _install_one(s, pid: str, vol: str, timeout: float, entry: dict | None) -> dict:
@@ -222,6 +238,8 @@ def _default_volume(s):
 
 def pkg(s, args):
     act = args.action
+    if getattr(args, "dry_run", False) and act != "install":
+        raise NasError("--dry-run goes with nas pkg install")
     if act == "list":
         pk = _packages(s)
         lines = [f"{'id':<20} {'version':<18} {'status':<8} {'volume':<9} startable"]
@@ -291,9 +309,20 @@ def pkg(s, args):
         # missing "finishes" without an error and without the package. An unreadable store list (offline NAS) or a
         # package that is not in it (another source) goes straight to the install, as before.
         store = _store(s)
-        order = _install_plan(pid, store, installed) if store and pid in store else [pid]
-        print(f"  plan: install {', '.join(order)}" + (" (dependencies first)" if len(order) > 1 else ""),
-              file=sys.stderr)
+        if store and pid not in store and _named(store, pid):
+            raise NasError(f"no package with the ID {clean(pid, 64)!r} in Package Center; IDs whose name matches: "
+                           + ", ".join(f"{clean(i, 64)} ({clean(store[i].get('dname') or '-', 80)})"
+                                       for i in _named(store, pid)[:8])
+                           + " (nas pkg install ID); nothing was installed")
+        kept = []
+        order = _install_plan(pid, store, installed, kept) if store and pid in store else [pid]
+        have = [{"id": k, "version": installed[k]["version"]} for k in kept]
+        plan = (f"plan: install {', '.join(order)}" + (" (dependencies first)" if len(order) > 1 else "")
+                + ("; installed already: " + ", ".join(f"{x['id']} {x['version']}" for x in have) if have else ""))
+        if getattr(args, "dry_run", False):
+            return ([f"{plan}; volume {vol}", "Dry run: nothing was installed."],
+                    {"id": pid, "planned": order, "installed_already": have, "volume": vol, "dry_run": True})
+        print(f"  {plan}", file=sys.stderr)
         lines, deps = [], []
         for x in order:
             if x != pid:
@@ -309,7 +338,7 @@ def pkg(s, args):
                 deps.append({"id": x, "version": p["version"]})
                 lines.append(f"dependency {x} {p['version']} installed at {p['path']} ({p['status']})")
         lines.append(f"{pid} {p['version']} installed at {p['path']} ({p['status']})")
-        return lines, dict(p, dependencies_installed=deps, planned=order)
+        return lines, dict(p, dependencies_installed=deps, planned=order, installed_already=have)
 
     if act == "uninstall":
         pk = _packages(s)
