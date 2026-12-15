@@ -263,6 +263,42 @@ e = raises(CertificateChanged, run, s, "import", "--key", KEY, "--cert", CRT, "-
            want="sent: the import. DSM now presents another certificate")
 assert e.exit_code == 7 and "nas trust --reset" in str(e)
 
+# 7b. the default is set back before the imported certificate is looked for: a replace that comes back under a new
+# id (said, services followed it), an imported certificate not in the list (exit 1, the default still set back)
+s = CertSession()
+s.replace_new_id = True
+lines, data, rc, _ = run(s, "import", "--key", KEY, "--cert", CRT, "--replace", "Ef34Gh", "--yes")
+assert rc == 0 and data["id"] == "New001" and s.by_id("Ab12Cd")["is_default"] and data["problems"] == [], (lines, data)
+assert "DSM gave the replaced certificate a new id: New001 (was Ef34Gh)" in lines, lines
+s = CertSession()
+real_hide = s.call
+s.call = lambda api, method, params=None, version=None, timeout=None: (
+    lambda got: {"ok": True, "data": {"certificates": [c for c in got["data"]["certificates"] if c["id"] != "New001"]}}
+    if (api, method) == ("SYNO.Core.Certificate.CRT", "list") else got)(real_hide(api, method, params, version, timeout))
+lines, data, rc, _ = run(s, "import", "--key", KEY, "--cert", CRT, "--assign", "MailPlus-Server", "--yes")
+assert rc == 1 and s.by_id("Ab12Cd")["is_default"] and "not in the list" in data["problems"][0], (lines, data)
+assert not [x for x in s.sent if x[:2] == ("SYNO.Core.Certificate.Service", "set")]
+# a failure after the import says what DSM was left with: a read-back that fails (exit 1, verify_error), a sign-in
+# failure after the default went back (its own exit code)
+from nas.errors import Unreachable  # noqa: E402
+for exc, after_set, want in ((NasError, False, "may still be the imported one"), (Unreachable, True, "setting it back was sent")):
+    s = CertSession()
+    real_fail = s.call
+
+    def fails(api, method, params=None, version=None, timeout=None, exc=exc, after_set=after_set):
+        if s.uploads and (api, method) == ("SYNO.Core.Certificate.CRT", "list") and (
+                not after_set or any(x[:2] == ("SYNO.Core.Certificate.CRT", "set") for x in s.sent)):
+            raise exc("HTTP to https://192.0.2.10:5001 failed: ConnectionResetError")
+        return real_fail(api, method, params, version, timeout)
+
+    s.call = fails
+    if exc is NasError:
+        lines, data, rc, _ = run(s, "import", "--key", KEY, "--cert", CRT, "--yes")
+        assert rc == 1 and data["applied"] and want in data["verify_error"] and "Ab12Cd" in data["verify_error"], data
+    else:
+        e = raises(exc, run, s, "import", "--key", KEY, "--cert", CRT, "--yes", want=want)
+        assert e.exit_code == 6 and "sent: the import; SYNO.Core.Certificate.CRT set (default set back to Ab12Cd)" in str(e), str(e)
+
 # 8. delete: the default and a used certificate are refused before anything is sent; an unused one is deleted and
 # read back; a certificate DSM keeps because it became the default meanwhile is detected (quirk 2)
 s = CertSession()

@@ -880,14 +880,14 @@ class CertSession:
     (api, method, version, params); `uploads` (api, method, version, fields, [(form field, file name, sha256)]).
     `fail[(api, method)] = code` makes a call fail; `on_delete(ids)` runs inside a delete before it is applied;
     `dsm_follows_default`: DSM's web service moves with the default (import and CRT set); `answer_id`: the import
-    answer carries the id."""
+    answer carries the id; `replace_new_id`: a replaced certificate comes back under a new id (its services with it)."""
 
     backend_name = "password"
 
     def __init__(self):
         self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account="ops")
         self.sent, self.uploads, self.fail, self.on_delete = [], [], {}, None
-        self.dsm_follows_default, self.answer_id, self.next_id = False, True, 1
+        self.dsm_follows_default, self.answer_id, self.replace_new_id, self.next_id = False, True, False, 1
         dsm = _cert_service("DSM Desktop Service", "system", "default")
         ftps = _cert_service("FTPS", "system", "ftpd")
         smtp = _cert_service("MailPlus Server SMTP", "MailPlus-Server", "postfix", True)
@@ -972,6 +972,9 @@ class CertSession:
             c = self.by_id(fields["id"])
             if c is None:
                 return err(120)
+            if self.replace_new_id:
+                c["id"] = f"New{self.next_id:03d}"
+                self.next_id += 1
         else:
             c = self._cert(f"New{self.next_id:03d}", "", False, "mail.example.com", [])
             self.next_id += 1

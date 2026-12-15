@@ -136,9 +136,10 @@ def _pick(certs: list, subscribers: list, services: list, include_dsm: bool, tai
     return out
 
 
-def _diff(before: list, now: list, moved: list, target: str) -> list:
-    """Services that are not where they should be: the moved ones on `target`, every other one where it was."""
-    want = _where(before)
+def _diff(before: list, now: list, moved: list, target: str, renamed: dict | None = None) -> list:
+    """Services that are not where they should be: the moved ones on `target`, every other one where it was (on the
+    certificate's new id when DSM `renamed` it)."""
+    want = {k: {(renamed or {}).get(c, c) for c in v} for k, v in _where(before).items()}
     for x, old in moved:
         want.setdefault(_key(x), set()).discard(old)
         want[_key(x)].add(target)
@@ -297,42 +298,69 @@ def cert_import(s, args) -> tuple:
             return _after_import(s, args, data, before, old, answer, done)
         except CertificateChanged as e:
             raise _changed(done, e, "nothing more was sent and the result was not read")
+        except NasError as e:  # same class (exit code), with what DSM was left with
+            back = any("default set back to" in x for x in done)
+            state = ("" if old is None or args.make_default else
+                     f"; DSM makes an imported certificate the default: the default was {clean(old.get('id'), 40)}"
+                     + ("; setting it back was sent" if back else " and may still be the imported one"))
+            raise type(e)(f"sent: {'; '.join(done)}; then {e}{state}. Check with nas cert list (or {UI}) before "
+                          "repeating anything")
 
     return _apply(args, "Import the certificate", lines, data, send, verify)
 
 
 def _after_import(s, args, data: dict, before: list, old, answer: dict, done: list) -> tuple:
+    problems, out = data["problems"], []
+    old_id = str(old.get("id")) if old else None
     now = _certs(s)
-    ids = {str(c.get("id")) for c in now}
-    new = args.replace or (str(answer["id"]) if str(answer.get("id")) in ids else None)
-    if new is None:
-        fresh = sorted(ids - {str(c.get("id")) for c in before})
-        new = fresh[0] if len(fresh) == 1 else None
-    problems = data["problems"]
-    if new not in ids:
-        problems.append("DSM answered success, but the imported certificate is not in the list; no default set back, "
-                        f"no service moved (check with nas cert list and {UI})")
-        data["default_after"] = _default(now)
-        return problems[:], False
-    data["id"] = new
-    out = []
-    want = new if args.make_default else (str(old.get("id")) if old else None)
-    if want and _default(now) != want:
-        c = next((x for x in now if str(x.get("id")) == want), {})
+
+    def set_default(certs: list, want: str, what: str):
+        """CRT set as_default for `want`, then the list read back; None (with a problem) when it is not the default."""
+        c = next((x for x in certs if str(x.get("id")) == want), {})
         r = s.call(CRT, "set", {"id": _text(want), "desc": _text(c.get("desc") or ""), "as_default": True}, version=1)
-        now = _certs(s)
-        if _default(now) != want:
-            problems.append(f"the default certificate is {clean(_t(_default(now)), 40)}, not {clean(want, 40)}: "
+        if r.get("ok"):
+            done.append(f"{CRT} set (default {what} {want})")
+        got = _certs(s)
+        if _default(got) != want:
+            problems.append(f"the default certificate is {clean(_t(_default(got)), 40)}, not {clean(want, 40)}: "
                             f"{CRT} set answered " + (describe_error(CRT, r) if not r.get("ok") else "success")
                             + f"; set it in {UI} (Edit > Set as default certificate); no service moved")
-            data["default_after"] = _default(now)
-            return problems[:], False
-        done.append(f"default set {'to' if args.make_default else 'back to'} {want}")
-        out.append(f"default: {clean(want, 40)} (DSM had made "
-                   + ("another certificate the default; set)" if args.make_default
-                      else "the imported certificate the default; set back)"))
-    elif want:
-        out.append(f"default: {clean(want, 40)}" + (" (unchanged)" if not args.make_default else ""))
+            data["default_after"] = _default(got)
+            return None
+        return got
+
+    # the previous default first: it does not need the imported certificate's id
+    if old_id and not args.make_default:
+        if _default(now) != old_id:
+            now = set_default(now, old_id, "set back to")
+            if now is None:
+                return problems[:], False
+            out.append(f"default: {clean(old_id, 40)} (DSM had made the imported certificate the default; set back)")
+        else:
+            out.append(f"default: {clean(old_id, 40)} (unchanged)")
+    ids = {str(c.get("id")) for c in now}
+    fresh = sorted(ids - {str(c.get("id")) for c in before})
+    new = args.replace if args.replace in ids else None
+    if new is None and str(answer.get("id")) in ids:
+        new = str(answer["id"])
+    if new is None and len(fresh) == 1:
+        new = fresh[0]
+    if new is None:
+        problems.append("DSM answered success, but the imported certificate is not in the list; no service moved "
+                        f"(check with nas cert list and {UI})")
+        data["default_after"] = _default(now)
+        return out + problems, False
+    data["id"] = new
+    renamed = {args.replace: new} if args.replace and new != args.replace else {}
+    if renamed:
+        out.append(f"DSM gave the replaced certificate a new id: {clean(new, 40)} (was {clean(args.replace, 40)})")
+    want = new if args.make_default else old_id
+    if args.make_default:
+        if _default(now) != new:
+            now = set_default(now, new, "set to")
+            if now is None:
+                return out + problems, False
+        out.append(f"default: {clean(new, 40)} (--make-default)")
     moved = []
     if args.assign:
         try:
@@ -350,7 +378,7 @@ def _after_import(s, args, data: dict, before: list, old, answer: dict, done: li
                 now = _certs(s)
         data["moves"] = [_move(x, cid, new) for x, cid in moved]
         out += [f"moved {_svc(x)} from {clean(cid, 40)} to {clean(new, 40)}" for x, cid in moved]
-    problems += _diff(before, now, moved, new)
+    problems += _diff(before, now, moved, new, renamed)
     data["default_after"] = _default(now)
     if data["default_after"] != want and want and not problems:
         problems.append(f"the default certificate is {clean(_t(data['default_after']), 40)}, not {clean(want, 40)}")
@@ -389,7 +417,7 @@ def cert_assign(s, args) -> tuple:
         return [f"nothing to move: every service asked for is on {_name(by_id[args.id])} already"], data, 0
     lines = ([f"Plan: move {len(moves)} service(s) to {_name(by_id[args.id])}"]
              + [f"  {_svc(x)}: {clean(cid, 40)} -> {clean(args.id, 40)}" for x, cid in moves]
-             + [f"  call: {SERVICE} set v1, settings: each service as listed with old_id and id (JSON in --json)",
+             + ["  call: " + json.dumps(data["call"], ensure_ascii=False) + " (settings sent JSON-encoded)",
                 "  then: read every certificate back"] + [f"  note: {w}" for w in warnings])
     state = {"before": before, "moves": moves}
 
