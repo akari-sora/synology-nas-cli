@@ -724,6 +724,28 @@ def _fw_rule(net) -> dict:
             "source_ip": f"{net.network_address}/{net.netmask}", "source_ip_group": "netmask"}
 
 
+def apply_firewall_profile(s, name: str, profile: dict) -> None:
+    """Profile set, Profile.Apply start, status until it finishes (60 s), stop. Applying also turns the firewall on."""
+    need("SYNO.Core.Security.Firewall.Profile", s.call("SYNO.Core.Security.Firewall.Profile", "set",
+                                                         {"profile": profile, "profile_applying": False}, version=1))
+    st = need("SYNO.Core.Security.Firewall.Profile.Apply", s.call(
+        "SYNO.Core.Security.Firewall.Profile.Apply", "start", {"name": name, "profile_applying": False}, version=1))
+    tid = (st or {}).get("task_id")
+    ok = None
+    for _ in range(60):
+        time.sleep(1)
+        d, _e = part("SYNO.Core.Security.Firewall.Profile.Apply", s.call(
+            "SYNO.Core.Security.Firewall.Profile.Apply", "status", {"task_id": tid}, version=1))
+        if d and (d.get("finish") or "success" in d):
+            ok = d.get("success", True)
+            break
+    s.call("SYNO.Core.Security.Firewall.Profile.Apply", "stop", version=1)
+    if ok is False:
+        raise NasError("firewall profile apply reported failure")
+    if ok is None:
+        raise NasError("firewall profile apply did not finish within 60 s")
+
+
 def plan_firewall(s, f, override: bool = False) -> dict | None:
     fw, _ = f["fw"]
     prof, e_prof = f["fw_profile"]
@@ -801,24 +823,7 @@ def plan_firewall(s, f, override: bool = False) -> dict | None:
              call("SYNO.Core.Security.Firewall.Profile.Apply", "stop", 1)]
 
     def apply(s_):
-        need("SYNO.Core.Security.Firewall.Profile", s_.call("SYNO.Core.Security.Firewall.Profile", "set",
-                                                              {"profile": new, "profile_applying": False}, version=1))
-        st = need("SYNO.Core.Security.Firewall.Profile.Apply", s_.call(
-            "SYNO.Core.Security.Firewall.Profile.Apply", "start", {"name": name, "profile_applying": False}, version=1))
-        tid = (st or {}).get("task_id")
-        ok = None
-        for _ in range(60):
-            time.sleep(1)
-            d, _e = part("SYNO.Core.Security.Firewall.Profile.Apply", s_.call(
-                "SYNO.Core.Security.Firewall.Profile.Apply", "status", {"task_id": tid}, version=1))
-            if d and (d.get("finish") or "success" in d):
-                ok = d.get("success", True)
-                break
-        s_.call("SYNO.Core.Security.Firewall.Profile.Apply", "stop", version=1)
-        if ok is False:
-            raise NasError("firewall profile apply reported failure")
-        if ok is None:
-            raise NasError("firewall profile apply did not finish within 60 s")
+        apply_firewall_profile(s_, name, new)
 
     def verify(s_):
         d = need("SYNO.Core.Security.Firewall", s_.call("SYNO.Core.Security.Firewall", "get", version=1))

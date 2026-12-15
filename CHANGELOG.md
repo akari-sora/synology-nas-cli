@@ -9,9 +9,12 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 ### Added
 
 - **`nas cert`**: `list` (every DSM certificate: default, common name, SANs, issuer, validity, the services on each), `import --key FILE --cert FILE [--chain FILE] [--desc TEXT] [--replace ID] [--assign SUBSCRIBER]` (a new certificate, or one replaced in place; DSM makes an imported certificate the default, so the previous default is set back and read back; `--assign` moves every service of a subscriber such as `MailPlus-Server`), `assign ID --subscriber NAME | --service SUBSCRIBER:SERVICE` and `delete ID` (refused for the default and for a certificate a service uses; a certificate DSM keeps after answering success is reported). Each write prints its plan, applies with `--yes` and reads every certificate back. The DSM web pages and the default change only with `--include-dsm` / `--make-default`, with a note on the pinned certificate and `nas trust --reset`. The key file's content is never printed.
-- **4 new MCP tools**, 69 in total: `cert_list`, `cert_import`, `cert_assign`, `cert_delete` (`cert_import` with `replace` and `cert_delete` need `confirm: true` in the call).
+- **4 new MCP tools**: `cert_list`, `cert_import`, `cert_assign`, `cert_delete` (`cert_import` with `replace` and `cert_delete` need `confirm: true` in the call).
 - `PasswordBackend.upload_files`: one multipart request with form fields and several files.
 - `nas pkg install --dry-run`: the plan (install order) without installing.
+- **`nas firewall`**: `list` (the active profile, each interface's policy and rules), `allow PORTS --name NAME [--proto tcp|udp] [--from all|CIDR]` and `remove NAME` (one custom rule in `global`, every other rule as read, the profile applied and read back, a fresh sign-in tried). A change that could drop the address DSM sees for this session waits for `--force-firewall`.
+- **`nas security`**: `show` (AutoBlock and its allow list, account protection, trusted proxies), `autoblock [on|off] [--attempts N] [--within MIN] [--expire-days D]`, `protection on|off`, `trusted-proxy add|remove CIDR` (plan, `--yes`, read back).
+- MCP: `firewall_list` and `security_show` (read), 71 tools in total.
 
 ### Fixed
 

@@ -118,8 +118,9 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_postscreen_set", "mail_license_activate", "mail_license_deactivate",
                       "mail_blacklist_check", "mail_send_test", "docker_project_update", "fs_get", "api_read_batch",
                       "mail_verify", "mail_verify_set", "fs_put", "share_list", "share_create",
-                      "cert_list", "cert_import", "cert_assign", "cert_delete", "api_read"}, set(tools)
-assert len(tools) == 69
+                      "cert_list", "cert_import", "cert_assign", "cert_delete", "firewall_list", "security_show",
+                      "api_read"}, set(tools)
+assert len(tools) == 71
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
                "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
                "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",
@@ -135,7 +136,7 @@ assert tools["fs_get"]["annotations"] == mcp.WRITE and "confirm" in tools["fs_ge
 assert tools["api_read_batch"]["annotations"] == mcp.READ
 for n in ("fs_put", "share_create", "cert_import", "cert_assign", "cert_delete"):
     assert tools[n]["annotations"] == mcp.WRITE and "confirm" in tools[n]["inputSchema"]["properties"], n
-assert tools["share_list"]["annotations"] == mcp.READ and tools["cert_list"]["annotations"] == mcp.READ
+assert all(tools[n]["annotations"] == mcp.READ for n in ("share_list", "cert_list", "firewall_list", "security_show"))
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]
@@ -549,6 +550,11 @@ assert body["dry_run"] and not body["applied"] and "copies" not in pfs.shares, b
 r = psrv.call_tool("share_create", {"name": "copies", "desc": "d", "recycle_bin": True, "confirm": True})
 assert r["_meta"]["exit_code"] == 0 and J(r)["applied"] and J(r)["access"] == "RW", r
 assert pfs.shares["copies"]["enable_recycle_bin"] is True and pfs.shares["copies"]["desc"] == "d"
+# firewall_list / security_show read
+from fakenas import FakeNas as _FN, FakeSession as _FS  # noqa: E402
+_fsrv = mcp.Server(lambda: _FS(_FN()))
+assert J(_fsrv.call_tool("firewall_list", {}))["profile"] == "default"
+assert J(_fsrv.call_tool("security_show", {}))["autoblock"]["attempts"] == 10
 # mail_verify reads; mail_verify_set: on applies on --auto-confirm, off needs confirm: true in the call
 ms = MailSession()
 asrv = mcp.Server(lambda: ms, auto_confirm=True)

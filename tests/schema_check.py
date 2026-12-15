@@ -224,6 +224,30 @@ _cs = CertSession()
 _cs.on_delete = lambda ids: _cs._make_default(ids[0])
 check("cert-change", cj("delete", "Ij56Kl", "--yes"))  # kept by DSM as the default
 check("cert-list", cj("list"))
+# firewall list / allow / remove, security show / autoblock / protection / trusted-proxy
+from nas import security  # noqa: E402
+_fn = FakeNas()
+
+
+def sj(*argv):
+    ns = cli.parse_args(list(argv))
+    with contextlib.redirect_stderr(io.StringIO()):
+        return getattr(security, ns.cmd)(FakeSession(_fn), ns)[1]
+
+
+check("firewall", sj("firewall"))
+check("firewall-change", sj("firewall", "allow", "8080,8443", "--name", "web", "--dry-run"))
+check("firewall-change", sj("firewall", "allow", "8080,8443", "--name", "web", "--from", "192.0.2.0/24", "--yes"))
+check("firewall-change", sj("firewall", "remove", "web", "--yes"))
+check("firewall", sj("firewall", "list"))
+check("security", sj("security"))
+_fn.st["ab_list_broken"] = True
+check("security", sj("security", "show"))
+check("security-change", sj("security", "autoblock", "on", "--attempts", "5", "--yes"))
+check("security-change", sj("security", "autoblock", "--attempts", "5"))  # nothing to change
+check("security-change", sj("security", "protection", "on", "--dry-run"))
+check("security-change", sj("security", "trusted-proxy", "add", "172.16.0.0/16", "--yes"))
+check("security-change", sj("security", "trusted-proxy", "add", "172.16.0.0/16"))  # there already
 _sni(False)
 _script = os.path.join(_env.TMP, "schema-root-exec.sh")
 with open(_script, "w") as f:
@@ -323,10 +347,10 @@ ms.blacklist = [{"blacklist": "bl.example.net", "listed": True}]
 check("mail-blacklist", mj("blacklist-check"))
 check("mail-config", mj("send-test", "bob@example.com", "--stage-dir", "/docker/.stage", "--dry-run"))
 _real_query = dnsq.query
-dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: {("mail.example.com", "A"): ["192.0.2.7"]}.get((n, t), [])
-check("mail-dns", mj("dns", "example.com", "--public-ip", "192.0.2.7"))
+dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: {("mail.example.com", "A"): ["10.0.0.7"]}.get((n, t), [])
+check("mail-dns", mj("dns", "example.com", "--public-ip", "10.0.0.7"))
 dnsq.query = lambda n, t, server="1.1.1.1", timeout=3.0, port=53: (_ for _ in ()).throw(dnsq.DnsError("timed out"))
-check("mail-dns", mj("dns", "example.com", "--public-ip", "192.0.2.7"))
+check("mail-dns", mj("dns", "example.com", "--public-ip", "10.0.0.7"))
 dnsq.query = _real_query
 
 # api --batch

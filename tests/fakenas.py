@@ -71,7 +71,12 @@ class FakeNas:
                                                                            "total": 2})),
             ("SYNO.Core.QuickConnect", "get"): ok({"enabled": st["qc"], "server_alias": "example"}),
             ("SYNO.Core.QuickConnect.Upnp", "get"): ok({"enabled": st["qc_upnp"]}),
-            ("SYNO.Core.Security.AutoBlock", "get"): ok({"enable": st["ab"], "attempts": 10, "within_mins": 5, "expire_day": 0}),
+            ("SYNO.Core.Security.AutoBlock", "get"): ok(dict({"attempts": 10, "within_mins": 5, "expire_day": 0},
+                                                             **st.get("ab_cfg", {}), enable=st["ab"])),
+            ("SYNO.Core.SmartBlock", "get"): ok(dict(st.setdefault("smart", {
+                "enabled": False, "trust_try": 10, "trust_minute": 1, "trust_lock": 30, "untrust_try": 5,
+                "untrust_minute": 1, "untrust_lock": 30}))),
+            ("SYNO.Core.Security.DSM.Proxy", "get"): ok({"proxylist": list(st.setdefault("proxies", []))}),
             ("SYNO.Core.Security.AutoBlock.Rules", "list"): (
                 ok({"ip_info": [{"ip": ip} for ip in sorted(st["ab_allow"])], "total": len(st["ab_allow"])})
                 if p.get("type") == "allow" and not st.get("ab_list_broken") else err(103)),
@@ -117,6 +122,13 @@ class FakeNas:
             return ok(None)
         if (api, method) == ("SYNO.Core.Security.AutoBlock", "set"):
             st["ab"] = p["enable"]
+            st["ab_cfg"] = {k: p[k] for k in ("attempts", "within_mins", "expire_day") if k in p}
+            return ok(None)
+        if (api, method) == ("SYNO.Core.SmartBlock", "set"):
+            st["smart"] = dict(p)
+            return ok(None)
+        if (api, method) == ("SYNO.Core.Security.DSM.Proxy", "set"):
+            st["proxies"] = list(p["proxylist"])
             return ok(None)
         if (api, method) == ("SYNO.Core.Security.AutoBlock.Rules", "create"):
             st["ab_allow"] |= set(p["ip"])

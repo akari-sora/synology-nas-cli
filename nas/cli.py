@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from . import (__version__, alert, cert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
-               rootexec, selfmon, share, storage, tasks, upgrade)
+               rootexec, security, selfmon, share, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
 from .credentials import Credentials
@@ -54,6 +54,11 @@ COMMANDS = {
     "cert": (cert.cert, "DSM certificates: list | import --key FILE --cert FILE [--chain FILE] [--desc TEXT] "
                         "[--replace ID] [--assign SUBSCRIBER] | assign ID --subscriber NAME | --service SUBSCRIBER:SERVICE "
                         "| delete ID (writes: plan, --yes applies, then read back)"),
+    "firewall": (security.firewall, "firewall rules: list | allow PORTS [--proto tcp|udp] [--from all|CIDR] --name NAME "
+                                    "| remove NAME (a rule in global; plan, --yes applies the profile, then read back)"),
+    "security": (security.security, "Control Panel > Security: show | autoblock [on|off] [--attempts N] [--within MIN] "
+                                    "[--expire-days D] | protection on|off | trusted-proxy add|remove CIDR (plan; "
+                                    "--yes applies, then read back)"),
     "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
                         "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
                         "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
@@ -109,6 +114,27 @@ once DSM presents another one, every request stops with exit 7 ("the TLS certifi
 change itself included. Check the new certificate, then nas trust --reset ORIGIN for each origin in the config
 (nas trust lists them): the next connection trusts and pins the certificate DSM presents. With tls.verify true the
 new certificate has to pass this computer's CA and host name checks instead.""",
+    "firewall": """  nas firewall [list]    the active profile: on/off, every interface's policy for unmatched traffic and its rules
+  nas firewall allow 8080,8443 --name web [--proto tcp|udp] [--from all|192.168.1.0/24]
+                         adds one allow rule to the profile's global rules (port_group custom; --proto default tcp;
+                         --from default all); every other rule stays as read
+  nas firewall remove web
+                         takes the global rules of that name out again
+The profile is then applied (Profile set, Profile.Apply start, status, stop); applying also turns the firewall on.
+Before that, a change that could cut this session is checked: the address DSM logged for this session's newest
+sign-in (the same check as incident fix's firewall change) must still reach DSM's port on every interface it reached
+before. When it would not, or when that address cannot be told (a proxy, a loopback or public origin, NAT), the
+change waits for --force-firewall (or --force). Adding an allow rule while the firewall is on is not checked: it only
+lets more in. --dry-run sends nothing; --yes, NAS_YES=1 or y applies; afterwards the profile is read back and a fresh
+sign-in over the same origin is tried.""",
+    "security": """  nas security [show]    AutoBlock, its allow list, account protection, trusted proxies
+  nas security autoblock [on|off] [--attempts N] [--within MIN] [--expire-days D]   (0 days: blocks never expire)
+  nas security protection on|off   account protection (SYNO.Core.SmartBlock): locks out clients after failed sign-ins
+  nas security trusted-proxy add|remove ADDRESS|CIDR
+                         reverse proxies whose X-Forwarded-For DSM believes; outside the private
+                         ranges (10/8, 172.16/12, 192.168/16, 100.64/10, loopback, link-local) it needs --force
+Each setting is read again right before sending and sent back with the change; --dry-run sends nothing; --yes, NAS_YES=1 or y applies; then it is
+read back (exit 1 when it differs).""",
     "fs": """put -r LOCAL_DIR DEST_DIR: LOCAL_DIR's own folder goes into DEST_DIR (a/ into /SHARE/backup makes
 /SHARE/backup/a), with every folder and regular file under it. Before anything is sent: the shared folder must be
 writable by the signed-in account and its volume must keep 5% of its size free after the upload (list_share
@@ -433,6 +459,26 @@ def build_parser() -> argparse.ArgumentParser:
                             help="import: keep the imported certificate as DSM's default (else the previous default "
                                  "is set back)")
             sp.add_argument("--dry-run", action="store_true", help="import, assign, delete: print the plan; send nothing")
+        if name == "firewall":
+            sp.add_argument("action", nargs="?", choices=list(security.FW_ACTIONS), default="list")
+            sp.add_argument("target", nargs="?", metavar="PORTS|NAME",
+                            help="allow: ports, e.g. 8080,8443; remove: the rule's name")
+            sp.add_argument("--name", metavar="NAME", help="allow: the rule's name (remove takes it)")
+            sp.add_argument("--proto", choices=["tcp", "udp"], help="allow: protocol (default tcp)")
+            sp.add_argument("--from", dest="source", metavar="all|CIDR",
+                            help="allow: source addresses (default all), e.g. 192.168.1.0/24")
+            sp.add_argument("--force-firewall", action="store_true",
+                            help="apply even when the lockout check does not pass")
+            sp.add_argument("--dry-run", action="store_true", help="allow, remove: print the plan; send nothing")
+        if name == "security":
+            sp.add_argument("action", nargs="?", choices=list(security.SEC_ACTIONS), default="show")
+            sp.add_argument("rest", nargs="*", metavar="ARG", help="autoblock: on|off; protection: on|off; "
+                                                                   "trusted-proxy: add|remove ADDRESS|CIDR")
+            sp.add_argument("--attempts", type=int, metavar="N", help="autoblock: failed sign-ins that block")
+            sp.add_argument("--within", type=int, metavar="MIN", help="autoblock: within this many minutes")
+            sp.add_argument("--expire-days", type=int, metavar="D", help="autoblock: blocks expire after D days "
+                                                                         "(0: never)")
+            sp.add_argument("--dry-run", action="store_true", help="changes: print the plan; send nothing")
         if name == "mail":
             sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
             sp.add_argument("rest", nargs="*", metavar="ARG",

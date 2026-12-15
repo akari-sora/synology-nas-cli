@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:security-change",
+  "title": "nas --json security autoblock|protection|trusted-proxy",
+  "type": "object",
+  "required": [
+    "setting",
+    "before",
+    "after",
+    "problems",
+    "applied",
+    "dry_run"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "setting": {
+      "type": "string",
+      "enum": [
+        "AutoBlock",
+        "account protection",
+        "trusted proxies"
+      ]
+    },
+    "before": {
+      "type": "object"
+    },
+    "after": {
+      "type": "object",
+      "description": "sent back as read with the change"
+    },
+    "call": {
+      "type": "object",
+      "required": [
+        "api",
+        "method",
+        "version",
+        "params"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      }
+    },
+    "read_back": {
+      "type": "object"
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "applied": {
+      "type": "boolean"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "verify_error": {
+      "type": "string"
+    }
+  }
+}

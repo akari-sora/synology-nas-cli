@@ -56,12 +56,16 @@ Error codes (common / `SYNO.API.Auth`):
 - A rule: `{"enable": true, "log": false, "name": "", "policy": "allow", "port_direction": "destination", "port_group": "all", "ports": "all", "protocol": "all", "source_ip": "192.0.2.0/255.255.255.0", "source_ip_group": "netmask"}`. `source_ip_group` is `all` (with `source_ip: "all"`), `ip` (one address), `iprange` (`a-b`) or `netmask` (`address/mask`). The PPPoE "allow services" dialog writes rules with `source_ip: "all"`, which allow those ports from anywhere.
 - Changing it: `SYNO.Core.Security.Firewall.Profile set` v1 `profile={...}` `profile_applying=false`, then `SYNO.Core.Security.Firewall.Profile.Apply start` v1 `name=<profile>` `profile_applying=false` (returns `task_id`), poll `status task_id=...` until `finish` / `success`, then `stop`. Applying the profile also turns the firewall on.
 - Applying a default-deny profile cuts any session that reaches the NAS from an address the profile does not allow, including your own session through the public address. Apply it from an allowed address.
+- A rule for some ports (what `nas firewall allow` writes; DSM 7 applied a rule of this shape): `{"enable": true, "log": false, "name": "web", "policy": "allow", "port_direction": "destination", "port_group": "custom", "ports": "8080,8443", "protocol": "tcp", "source_ip": "all", "source_ip_group": "all"}`, appended to `global` with every other rule sent back as read. Not confirmed yet: port ranges in `ports`, `protocol` values other than `tcp`, `udp` and `all`.
 - Tailscale's DSM package in userspace networking mode (its default) delivers tailnet connections to DSM from `127.0.0.1`; the DSM firewall did not filter them in testing.
 
 ## AutoBlock
 
 - `SYNO.Core.Security.AutoBlock get` / `set` v1: `enable`, `attempts`, `within_mins`, `enable_expire`, `expire_day` (`0` = blocks never expire). DSM's default is 10 attempts in 5 minutes.
 - `SYNO.Core.Security.AutoBlock.Rules`: `list` (`type`, `offset`, `limit`; entries under `ip_info`), `get ip=...` (returns `type`: `allow`, `deny`, ...), `create` with `type=allow|deny`, `block_days` (0 = permanent), `overwrite=true`, `ip=[...]` (single addresses or `address/mask`).
+- `nas security autoblock` sends the object as read with the changes; `--expire-days` also sends `enable_expire` (as `incident fix` does), which the DSM 7.4 `get` did not list: not confirmed that it is read.
+- `SYNO.Core.SmartBlock get` / `set` (account protection): `{enabled, trust_try, trust_minute, trust_lock, untrust_try, untrust_minute, untrust_lock}`; `set` with the whole object as read and `enabled` changed was accepted (2026-12-15). `nas security` calls it without a version (the highest that works).
+- `SYNO.Core.Security.DSM.Proxy get` -> `{proxylist: [...]}`; `set {proxylist: ["172.16.0.0/16"]}` (CIDR strings) was accepted and read back the same (2026-12-15). These are the reverse proxies whose `X-Forwarded-For` DSM uses as the client address (for AutoBlock and the logs).
 - Allow-list `127.0.0.1` when using Tailscale in userspace mode: every tailnet device reaches DSM as `127.0.0.1`, so ten failed logins from any of them would block all of them.
 
 ## QuickConnect, router configuration

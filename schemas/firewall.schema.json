@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:firewall",
+  "title": "nas --json firewall list",
+  "type": "object",
+  "required": [
+    "enabled",
+    "profile",
+    "interfaces"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "profile": {
+      "type": "string",
+      "description": "the active profile"
+    },
+    "interfaces": {
+      "type": "object",
+      "description": "global (rules for every interface) and each interface",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "rules"
+        ],
+        "properties": {
+          "policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "unmatched traffic: allow, drop (none on global)"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "a rule as DSM lists it: enable, log, name, policy, port_direction, port_group, ports, protocol, source_ip, source_ip_group"
+            }
+          }
+        }
+      }
+    }
+  }
+}

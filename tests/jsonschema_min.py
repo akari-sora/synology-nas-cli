@@ -42,6 +42,8 @@ def validate(v, s, root, path="$"):
                 errs += validate(sub, props[k], root, f"{path}.{k}")
             elif s.get("additionalProperties") is False:
                 errs.append(f"{path}: unexpected {k}")
+            elif isinstance(s.get("additionalProperties"), dict):
+                errs += validate(sub, s["additionalProperties"], root, f"{path}.{k}")
     if isinstance(v, list) and "items" in s:
         for i, x in enumerate(v):
             errs += validate(x, s["items"], root, f"{path}[{i}]")

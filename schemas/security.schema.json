@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:security",
+  "title": "nas --json security show",
+  "type": "object",
+  "required": [
+    "autoblock",
+    "allow_list",
+    "protection",
+    "trusted_proxies",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "autoblock": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "SYNO.Core.Security.AutoBlock get: enable, attempts, within_mins, expire_day (0: never)"
+    },
+    "allow_list": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "AutoBlock allow list (never blocked)"
+    },
+    "protection": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "SYNO.Core.SmartBlock get: enabled, trust_try, trust_minute, trust_lock, untrust_try, untrust_minute, untrust_lock"
+    },
+    "trusted_proxies": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "reads that failed (null fields)"
+    }
+  }
+}

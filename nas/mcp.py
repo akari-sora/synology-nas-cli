@@ -467,6 +467,13 @@ TOOLS = {
                     "in the call deletes it.",
                     _obj({"id": {"type": "string", "description": "the certificate (cert_list)"}, "confirm": _CONFIRM},
                          ["id"]), WRITE, lambda a: ["cert", "delete", a["id"]] + _strict(a)),
+    "firewall_list": ("The active firewall profile: on or off, and for global (rules for every interface) and each "
+                      "interface the policy for unmatched traffic and the rules (policy, ports, protocol, source, "
+                      "name). Changes: `nas firewall allow|remove` on the command line.", _obj(), READ,
+                      lambda a: ["firewall", "list"]),
+    "security_show": ("AutoBlock (attempts, minutes, expiry), its allow list, account protection (SmartBlock) and the "
+                      "trusted reverse proxies. Changes: `nas security autoblock|protection|trusted-proxy` on the "
+                      "command line.", _obj(), READ, lambda a: ["security", "show"]),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
                        _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,
