@@ -1,7 +1,8 @@
 #!/bin/sh
 # Offline check of tools/install-pre-push-guard.sh: a temporary repository pushing to a local bare one.
-# Added lines and commit messages (subject and body) that match a pattern refuse the push with file:line or the
-# commit and the pattern number, never the matching text; no patterns file lets the push through with a note.
+# Added lines, added paths, commit messages (subject and body), a commit's author / committer name and email, tag
+# messages and a tag's tagger that match a pattern refuse the push with file:line, the path's number, or the commit /
+# tag and the field, and the pattern number, never the matching text; no patterns file lets the push through.
 set -u
 cd "$(dirname "$0")/.."
 here=$(pwd)
@@ -23,7 +24,7 @@ sh "$here/tools/install-pre-push-guard.sh" >/dev/null || fail "install"
 [ -x .git/hooks/pre-push ] || fail "hook not installed"
 
 pats="$work/patterns.txt"
-printf '# private words\n\nsecret-[0-9]+\nExample Corp\n' >"$pats"
+printf '# private words\n\nsecret-[0-9]+\nExample Corp\nprivate@example\\.org\n' >"$pats"
 export NAS_GUARD_PATTERNS="$pats"
 
 printf 'one\ntwo\n' >a.txt
@@ -112,6 +113,32 @@ grep -q "m.txt:1 matches pattern 3" "$work/err" || fail "merge: $(cat "$work/err
 [ "$(grep -c "matches pattern" "$work/err")" = 1 ] || fail "merge: the clean sides were reported: $(cat "$work/err")"
 git reset -q --hard origin/main
 git branch -q -D side
+
+# who a commit names: its author email, its committer name (as recorded, also when .mailmap maps them to clean
+# values); each refused by commit and field, the value never printed. A clean identity passes (the pushes above).
+printf 'five\n' >i.txt && git add i.txt
+GIT_AUTHOR_EMAIL="Private@example.org" git commit -q -m "clean message" || fail "commit"
+printf 'Dev <dev@example.com> <private@example.org>\n' >.mailmap
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "a matching author email was pushed"; fi
+grep -q "commit [0-9a-f]* author email matches pattern 5" "$work/err" || fail "author email: $(cat "$work/err")"
+[ "$(grep -c "matches pattern" "$work/err")" = 1 ] || fail "author email: other fields reported: $(cat "$work/err")"
+grep -qi "private@example" "$work/err" && fail "the matching email was printed"
+rm -f .mailmap
+git reset -q --hard HEAD~1
+printf 'six\n' >j.txt && git add j.txt
+GIT_COMMITTER_NAME="Example Corp Builder" git commit -q -m "clean too" || fail "commit"
+if git push -q origin HEAD:refs/heads/main 2>"$work/err"; then fail "a matching committer name was pushed"; fi
+grep -q "commit [0-9a-f]* committer name matches pattern 4" "$work/err" || fail "committer: $(cat "$work/err")"
+grep -q "Example Corp" "$work/err" && fail "the matching name was printed"
+git reset -q --hard HEAD~1
+# an annotated tag's tagger (the commit it points to is clean and on the remote already)
+GIT_COMMITTER_EMAIL="private@example.org" git tag -a v11 -m "release eleven"
+if git push -q origin v11 2>"$work/err"; then fail "a matching tagger was pushed"; fi
+grep -q "tag v11 tagger email matches pattern 5" "$work/err" || fail "tagger: $(cat "$work/err")"
+grep -qi "private@example" "$work/err" && fail "the tagger email was printed"
+git tag -d v11 >/dev/null
+GIT_COMMITTER_NAME="Release" git tag -a v12 -m "release twelve"
+git push -q origin v12 2>"$work/err" || fail "a tag with a clean tagger was refused: $(cat "$work/err")"
 
 # a patterns file saved with CRLF line ends still matches
 printf '# private words\r\n\r\nsecret-[0-9]+\r\nExample Corp\r\n' >"$pats"

@@ -1,11 +1,12 @@
 #!/bin/sh
 # Install an opt-in git pre-push hook that refuses a push when an added line (merge resolutions too), an added file
-# path, a commit message (subject and body) or an annotated tag message matches one of your private regular
-# expressions (case-insensitive). The patterns live OUTSIDE the repository, one extended regular expression
+# path, a commit message (subject and body), a commit's author or committer name or email, an annotated tag message
+# or a tag's tagger name or email matches one of your private regular expressions (case-insensitive). The patterns live OUTSIDE the repository, one extended regular expression
 # (grep -iE) per line, in $NAS_GUARD_PATTERNS or ~/.config/oss-guard/patterns.txt (CRLF line ends are fine); blank
 # lines and lines starting with # are skipped. Without a patterns file the hook prints a note and lets the push
-# through. On a match it prints file:line (added lines), the added path's number, or the commit / tag (messages) and
-# the pattern's line number in the patterns file, never the matching text.
+# through. On a match it prints file:line (added lines), the added path's number, or the commit / tag and the field
+# (message, author name, author email, committer name, committer email, tagger name, tagger email) with the
+# pattern's line number in the patterns file, never the matching text.
 #
 #   tools/install-pre-push-guard.sh [--force]   # --force replaces a pre-push hook that this script did not write
 set -eu
@@ -31,8 +32,9 @@ cat >"$tmp" <<'HOOK'
 #!/bin/sh
 # oss-guard pre-push hook (written by tools/install-pre-push-guard.sh)
 # Refuses the push when, in what is pushed, an added line (merge resolutions too), an added file path, a commit
-# message or an annotated tag message matches a pattern (case-insensitive) from $NAS_GUARD_PATTERNS or
-# ~/.config/oss-guard/patterns.txt. Prints where and the pattern number, never the text.
+# message, a commit's author / committer name or email, an annotated tag message or its tagger's name or email
+# matches a pattern (case-insensitive) from $NAS_GUARD_PATTERNS or ~/.config/oss-guard/patterns.txt. Prints where
+# (and which field) and the pattern number, never the text.
 remote="$1"
 patterns="${NAS_GUARD_PATTERNS:-$HOME/.config/oss-guard/patterns.txt}"
 if [ ! -f "$patterns" ]; then
@@ -77,6 +79,20 @@ scan() {  # scan FILE WHAT: report each pattern that matches FILE (a message), n
   done <"$work/pats"
 }
 
+scan_text() {  # scan_text TEXT WHAT: one value (a name, an email) through scan
+  printf '%s\n' "$1" >"$work/field"
+  scan "$work/field" "$2"
+}
+
+scan_ident() {  # scan_ident OBJECT ROLE WHAT: the ROLE line (author, committer, tagger) of a raw commit or tag
+  # object, "ROLE Name <email> time zone", as recorded (no .mailmap): its name and its email, each on its own
+  ident=$(sed -n "/^\$/q; s/^$2 //p" "$1" | head -n 1)
+  [ -n "$ident" ] || return 0
+  scan_text "${ident%% <*}" "$3 $2 name"
+  email=${ident#*<}
+  scan_text "${email%%>*}" "$3 $2 email"
+}
+
 scan_lines() {  # scan_lines TEXTS LOCS PREFIX: each matching line of TEXTS, named by the same line of LOCS
   while read -r num; do
     for hit in $(grep -n -i -E -e "$(pattern "$num")" "$1" 2>/dev/null | cut -d: -f1); do
@@ -114,8 +130,10 @@ added() {
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue  # a deleted ref: nothing new is pushed
   if [ "$(git cat-file -t "$lsha" 2>/dev/null)" = tag ]; then  # an annotated tag: its message too
-    git cat-file tag "$lsha" | sed '1,/^$/d' >"$work/tagmsg" 2>/dev/null || refuse "cannot read the tag $lref"
+    git cat-file tag "$lsha" >"$work/tag" 2>/dev/null || refuse "cannot read the tag $lref"
+    sed '1,/^$/d' "$work/tag" >"$work/tagmsg"
     scan "$work/tagmsg" "tag ${lref#refs/tags/} message"
+    scan_ident "$work/tag" tagger "tag ${lref#refs/tags/}"
   fi
   if [ "$rsha" = "$zero" ] || ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then
     # a new ref, or the remote's tip is not here (a force push over commits not fetched): what no remote ref has
@@ -131,6 +149,9 @@ while read -r c; do
   short=$(git rev-parse --short "$c")
   git log -1 --format=%B "$c" >"$work/msg" 2>/dev/null || refuse "cannot read the message of $short"
   scan "$work/msg" "commit $short message"
+  git cat-file commit "$c" >"$work/commit" 2>/dev/null || refuse "cannot read the commit $short"
+  scan_ident "$work/commit" author "commit $short"
+  scan_ident "$work/commit" committer "commit $short"
   if git rev-parse -q --verify "$c^2" >/dev/null 2>&1; then
     # a merge: what its resolution changed against every parent (the merged commits are scanned on their own)
     git -c core.quotePath=false diff-tree --no-commit-id -r --cc -U0 --no-color --no-ext-diff "$c" >"$work/diff" \

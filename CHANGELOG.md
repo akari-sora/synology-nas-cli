@@ -20,6 +20,7 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 
 - `nas pkg install` resolves the whole dependency tree (it stopped at three levels: "dependencies nested deeper than 3 levels", seen with MailClient -> SynologyApplicationService -> Node.js_v26) and installs it leaves first; installed dependencies that satisfy the version are named in the plan. An ID that is a Package Center name ("Synology MailPlus") is answered with the matching IDs (`MailClient`).
 - Pre-push guard: it now also scans annotated tag messages, added file paths and merge resolutions, matches case-insensitively, accepts a patterns file with CRLF line ends, and no longer skips an added line that starts with `++ `.
+- Pre-push guard: it now also matches each pushed commit's author name, author email, committer name and committer email, and an annotated tag's tagger name and email, as recorded in the objects (not through `.mailmap`), against the patterns; a match refuses the push naming the commit or tag and the field, never the value. Before, a personal address in a commit's author or committer could be pushed although it was in the patterns file. Reinstall the hook (`tools/install-pre-push-guard.sh`) to get it.
 
 ## 1.7.0 (2026-12-15)
 
