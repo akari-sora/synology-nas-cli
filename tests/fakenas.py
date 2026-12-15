@@ -865,3 +865,119 @@ class PackageCenterSession:
 
     def call_many(self, calls):
         return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
+
+
+def _cert_service(display, subscriber, service, pkg=False):
+    return {"display_name": display, "display_name_i18n": "", "isPkg": pkg, "owner": "root", "service": service,
+            "subscriber": subscriber, "multiple_cert": False, "user_setable": True}
+
+
+class CertSession:
+    """DSM 7 certificates: SYNO.Core.Certificate.CRT list / set / delete, SYNO.Core.Certificate.Service set, and
+    SYNO.Core.Certificate import through upload_files, shaped like DSM 7's answers (2026-12-15) with invented names.
+    Both quirks: import makes the imported certificate the default whatever as_default says; CRT delete answers
+    success and keeps a certificate that is the default. SYNO.Core.Certificate set|delete answer 103. `sent` holds
+    (api, method, version, params); `uploads` (api, method, version, fields, [(form field, file name, sha256)]).
+    `fail[(api, method)] = code` makes a call fail; `on_delete(ids)` runs inside a delete before it is applied;
+    `dsm_follows_default`: DSM's web service moves with the default (import and CRT set); `answer_id`: the import
+    answer carries the id."""
+
+    backend_name = "password"
+
+    def __init__(self):
+        self.backend = types.SimpleNamespace(origin="https://192.0.2.10:5001", account="ops")
+        self.sent, self.uploads, self.fail, self.on_delete = [], [], {}, None
+        self.dsm_follows_default, self.answer_id, self.next_id = False, True, 1
+        dsm = _cert_service("DSM Desktop Service", "system", "default")
+        ftps = _cert_service("FTPS", "system", "ftpd")
+        smtp = _cert_service("MailPlus Server SMTP", "MailPlus-Server", "postfix", True)
+        imap = _cert_service("MailPlus Server IMAP/POP3", "MailPlus-Server", "dovecot", True)
+        self.certs = [self._cert("Ab12Cd", "nas.example.com", True, "nas.example.com", [dsm, ftps]),
+                      self._cert("Ef34Gh", "mail.example.com (old)", False, "mail.example.com", [smtp, imap]),
+                      self._cert("Ij56Kl", "unused", False, "old.example.com", [])]
+
+    @staticmethod
+    def _cert(cid, desc, default, cn, services):
+        return {"id": cid, "desc": desc, "is_default": default, "is_broken": False,
+                "subject": {"common_name": cn, "sub_alt_name": [cn, "www." + cn], "organization": ""},
+                "issuer": {"common_name": "Example CA R1", "organization": "Example CA"},
+                "valid_from": "Dec 15 00:00:00 2026 GMT", "valid_till": "Mar 15 23:59:59 2027 GMT",
+                "signature_algorithm": "sha256WithRSAEncryption", "key_types": "RSA", "services": services}
+
+    def by_id(self, cid):
+        return next((c for c in self.certs if c["id"] == cid), None)
+
+    def _make_default(self, cid):
+        for c in self.certs:
+            c["is_default"] = c["id"] == cid
+        if self.dsm_follows_default:
+            for c in self.certs:
+                c["services"] = [x for x in c["services"] if (x["subscriber"], x["service"]) != ("system", "default")]
+            self.by_id(cid)["services"].append(_cert_service("DSM Desktop Service", "system", "default"))
+
+    def call(self, api, method, params=None, version=None, timeout=None):
+        p = params or {}
+        self.sent.append((api, method, version, copy.deepcopy(p)))
+        if (api, method) in self.fail:
+            return err(self.fail[(api, method)])
+        if api == "SYNO.Core.Certificate" and method in ("set", "delete"):
+            return err(103)
+        if api in ("SYNO.Core.Certificate.CRT", "SYNO.Core.Certificate.Service"):
+            assert version == 1, (api, method, version)
+        if (api, method) == ("SYNO.Core.Certificate.CRT", "list"):
+            return ok({"certificates": copy.deepcopy(self.certs)})
+        if (api, method) == ("SYNO.Core.Certificate.CRT", "set"):
+            c = self.by_id(p["id"])
+            if c is None:
+                return err(120)
+            c["desc"] = p["desc"]
+            if p.get("as_default") is True:
+                self._make_default(c["id"])
+            return ok({})
+        if (api, method) == ("SYNO.Core.Certificate.CRT", "delete"):
+            ids = json.loads(p["ids"])  # a string containing JSON
+            if self.on_delete:
+                self.on_delete(ids)
+            self.certs = [c for c in self.certs if c["id"] not in ids or c["is_default"]]
+            return ok({})
+        if (api, method) == ("SYNO.Core.Certificate.Service", "set"):
+            for st in json.loads(p["settings"]):
+                old, new, svc = self.by_id(st["old_id"]), self.by_id(st["id"]), st["service"]
+                key = (svc["subscriber"], svc["service"])
+                if old is None or new is None or key not in [(x["subscriber"], x["service"]) for x in old["services"]]:
+                    return err(120)
+                old["services"] = [x for x in old["services"] if (x["subscriber"], x["service"]) != key]
+                new["services"].append(svc)
+            return ok({})
+        return err(102)
+
+    def call_many(self, calls):
+        return [self.call(c["api"], c["method"], c.get("params"), c.get("version")) for c in calls]
+
+    def upload_files(self, api, method, version, fields, files, timeout=120):
+        import hashlib
+        parts = []
+        for name, filename, path in files:
+            with open(path, "rb") as f:
+                parts.append((name, filename, hashlib.sha256(f.read()).hexdigest()))
+        self.uploads.append((api, method, version, dict(fields), parts))
+        if (api, method) in self.fail:
+            return err(self.fail[(api, method)])
+        if (api, method) != ("SYNO.Core.Certificate", "import"):
+            return err(103)
+        names = [n for n, _, _ in parts]
+        if names[:2] != ["key", "cert"] or set(fields) != {"id", "desc", "as_default"}:
+            return err(114)
+        if fields["id"]:
+            c = self.by_id(fields["id"])
+            if c is None:
+                return err(120)
+        else:
+            c = self._cert(f"New{self.next_id:03d}", "", False, "mail.example.com", [])
+            self.next_id += 1
+            self.certs.append(c)
+        c.update(desc=fields["desc"], subject={"common_name": "mail.example.com",
+                                               "sub_alt_name": ["mail.example.com"], "organization": ""},
+                 valid_till="Jun 13 23:59:59 2027 GMT")
+        self._make_default(c["id"])  # quirk 1: whatever as_default says
+        return ok({"id": c["id"]} if self.answer_id else {})

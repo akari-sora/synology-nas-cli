@@ -6,6 +6,12 @@ Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output 
 
 ## Unreleased
 
+### Added
+
+- **`nas cert`**: `list` (every DSM certificate: default, common name, SANs, issuer, validity, the services on each), `import --key FILE --cert FILE [--chain FILE] [--desc TEXT] [--replace ID] [--assign SUBSCRIBER]` (a new certificate, or one replaced in place; DSM makes an imported certificate the default, so the previous default is set back and read back; `--assign` moves every service of a subscriber such as `MailPlus-Server`), `assign ID --subscriber NAME | --service SUBSCRIBER:SERVICE` and `delete ID` (refused for the default and for a certificate a service uses; a certificate DSM keeps after answering success is reported). Each write prints its plan, applies with `--yes` and reads every certificate back. The DSM web pages and the default change only with `--include-dsm` / `--make-default`, with a note on the pinned certificate and `nas trust --reset`. The key file's content is never printed.
+- **4 new MCP tools**, 69 in total: `cert_list`, `cert_import`, `cert_assign`, `cert_delete` (`cert_import` with `replace` and `cert_delete` need `confirm: true` in the call).
+- `PasswordBackend.upload_files`: one multipart request with form fields and several files.
+
 ### Fixed
 
 - Pre-push guard: it now also scans annotated tag messages, added file paths and merge resolutions, matches case-insensitively, accepts a patterns file with CRLF line ends, and no longer skips an added line that starts with `++ `.

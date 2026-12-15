@@ -118,8 +118,8 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_postscreen_set", "mail_license_activate", "mail_license_deactivate",
                       "mail_blacklist_check", "mail_send_test", "docker_project_update", "fs_get", "api_read_batch",
                       "mail_verify", "mail_verify_set", "fs_put", "share_list", "share_create",
-                      "api_read"}, set(tools)
-assert len(tools) == 65
+                      "cert_list", "cert_import", "cert_assign", "cert_delete", "api_read"}, set(tools)
+assert len(tools) == 69
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
                "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
                "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",
@@ -133,9 +133,9 @@ assert tools["docker_project_update"]["annotations"] == mcp.WRITE and "confirm" 
     "inputSchema"]["properties"]
 assert tools["fs_get"]["annotations"] == mcp.WRITE and "confirm" in tools["fs_get"]["inputSchema"]["properties"]
 assert tools["api_read_batch"]["annotations"] == mcp.READ
-for n in ("fs_put", "share_create"):
+for n in ("fs_put", "share_create", "cert_import", "cert_assign", "cert_delete"):
     assert tools[n]["annotations"] == mcp.WRITE and "confirm" in tools[n]["inputSchema"]["properties"], n
-assert tools["share_list"]["annotations"] == mcp.READ
+assert tools["share_list"]["annotations"] == mcp.READ and tools["cert_list"]["annotations"] == mcp.READ
 for x in tools.values():
     low = x["description"].lower()
     assert not any(w in low for w in ("refused", "must not", "never ", "only the user", "be careful", "caution")), x["description"]

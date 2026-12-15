@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:cert-list",
+  "title": "nas --json cert list",
+  "type": "object",
+  "required": [
+    "certificates"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "certificates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/certificate"
+      }
+    }
+  },
+  "$defs": {
+    "certificate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "default",
+        "common_name",
+        "sans",
+        "issuer",
+        "valid_from",
+        "valid_until",
+        "services"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "common_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sans": {
+          "type": "array",
+          "description": "subject alternative names as DSM lists them"
+        },
+        "issuer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the issuer's common name"
+        },
+        "valid_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valid_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "as DSM gives it, e.g. Mar 15 23:59:59 2027 GMT"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/service"
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name",
+        "subscriber",
+        "service",
+        "dsm"
+      ],
+      "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subscriber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dsm": {
+          "type": "boolean",
+          "description": "system:default, the DSM Desktop Service: the certificate DSM's own web pages present"
+        }
+      }
+    }
+  }
+}

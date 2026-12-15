@@ -23,7 +23,7 @@ Only the latest release gets fixes. The install commands in the README always na
 In scope:
 
 - A write that goes out without the confirmation the docs promise: a read command or a read-only MCP tool that changes the NAS, a `--dry-run` that sends something, a write that skips `--yes` / `confirm`.
-- Secrets (passwords, SIDs, SynoTokens, 2-step codes, webhook headers, the root-script marker) that end up in output, logs, a command line, a file readable by other users, or a name on the NAS.
+- Secrets (passwords, SIDs, SynoTokens, 2-step codes, webhook headers, the root-script marker, a private key given to `nas cert import`) that end up in output, logs, a command line, a file readable by other users, or a name on the NAS.
 - A DSM request that leaves the pinned, proxy-free connection, or a certificate change that is accepted without `nas trust --reset`.
 - Text from the NAS or from a device on the LAN (file names, log lines, task names, discovery answers) that reaches the terminal unfiltered, changes what an agent is told to do, or changes a command.
 - A root script (`incident --deep`, `incident contain`, `incident rescue`, `root-exec`, `net`, `alert-deploy`, `mail send-test`) that another account on the NAS can replace, read the result of, or forge the result of; a path that follows a symlink out of its folder.
@@ -41,7 +41,7 @@ These hold for every command and are checked by the offline tests. A change that
 
 - **Reads and writes are separate.** Every command that changes the NAS is listed in the README under "What changes the NAS". Writes print the exact calls first and need a confirmation; `nas api` refuses a write method without `--allow-write` (or `--yes`); the audit and every `--dry-run` send read methods only.
 - **MCP tools say what they do.** Each tool is annotated as read or write. Write tools apply only with `confirm: true` (or on a server started with `--auto-confirm`), and the destructive ones need `confirm: true` in the call even then. Request fields (`api`, `method`, `version`, `_sid`, `SynoToken`) cannot be passed as parameters.
-- **Secrets stay out of sight.** Passwords, SIDs and SynoTokens are never printed or logged and never put on a command line; commands that need one get it on stdin. Session and token files are mode 600.
+- **Secrets stay out of sight.** Passwords, SIDs, SynoTokens and the private key given to `nas cert import` are never printed or logged and never put on a command line; commands that need one get it on stdin. Session and token files are mode 600.
 - **One connection to DSM.** No proxy settings are used. The certificate is verified, or pinned on first use and then required to stay the same.
 - **A failed sign-in is not retried** with the same password, so a wrong password cannot trigger DSM's AutoBlock by itself.
 - **Root scripts** read their arguments from stdin, write one result into a new private folder (mode 700, no ACL) under a random name, and carry a random marker that the result must repeat. Uploaded scripts are checked for type, size and hash before they run.

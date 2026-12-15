@@ -9,7 +9,7 @@ import re
 import sys
 import traceback
 
-from . import (__version__, alert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
+from . import (__version__, alert, cert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
                rootexec, selfmon, share, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
@@ -50,6 +50,9 @@ COMMANDS = {
     "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
                            "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
                            "--yes applies, then read back)"),
+    "cert": (cert.cert, "DSM certificates: list | import --key FILE --cert FILE [--chain FILE] [--desc TEXT] "
+                        "[--replace ID] [--assign SUBSCRIBER] | assign ID --subscriber NAME | --service SUBSCRIBER:SERVICE "
+                        "| delete ID (writes: plan, --yes applies, then read back)"),
     "mail": (mail.mail, "MailPlus Server: status | queue [flush|delete ID...|--all] | log [--since] | quarantine "
                         "[virus|content|moderation [release|delete UID...]] | reported | domains | users | aliases | "
                         "license [activate|deactivate USER...] | diagnose | security | antispam-update | setup "
@@ -82,6 +85,29 @@ EPILOGS = {
                          Data checksum (Btrfs volumes): on unless --no-checksum; DSM cannot change it after the
                          shared folder is created. Not encrypted, no quota; --vol may be left out when only one
                          volume is writable.""",
+    "cert": """  nas cert [list]        every certificate: id, description, default, common name, SANs, issuer, validity,
+                         and the services that use it (display name, SUBSCRIBER:SERVICE)
+  nas cert import --key FILE --cert FILE [--chain FILE] [--desc TEXT] [--replace ID] [--assign SUBSCRIBER]...
+                         adds a certificate, or with --replace ID replaces one in place (its services stay on it).
+                         The key must be a PEM key without a passphrase; its content goes into the request to DSM
+                         only. DSM makes an imported certificate the default whatever it is asked: nas sets the
+                         previous default back right after and reads it back. --assign moves every service of that
+                         subscriber (e.g. a package name such as MailPlus-Server) to the imported certificate.
+  nas cert assign ID --subscriber NAME | --service SUBSCRIBER:SERVICE   (each repeatable)
+                         moves those services to certificate ID (the services are read again right before sending)
+  nas cert delete ID     only a certificate that is not the default and that no service uses (DSM answers success
+                         for a default certificate and keeps it; the list is read back)
+Every write prints its plan; --dry-run sends nothing; --yes, NAS_YES=1 or y at the prompt applies it; without a
+terminal or with --no-input and without --yes it exits 3. Afterwards every certificate is read back: a service that
+is not where it should be, or another default than before, exits 1.
+
+The DSM web pages (DSM Desktop Service, system:default) are left alone: moving them, replacing the certificate that
+holds them, or --assign system needs --include-dsm, and keeping the imported certificate as the default needs
+--make-default. nas pins the certificate DSM presents on first use (tls.known_certs_file, one SHA-256 per origin);
+once DSM presents another one, every request stops with exit 7 ("the TLS certificate of ORIGIN changed"), the
+change itself included. Check the new certificate, then nas trust --reset ORIGIN for each origin in the config
+(nas trust lists them): the next connection trusts and pins the certificate DSM presents. With tls.verify true the
+new certificate has to pass this computer's CA and host name checks instead.""",
     "fs": """put -r LOCAL_DIR DEST_DIR: LOCAL_DIR's own folder goes into DEST_DIR (a/ into /SHARE/backup makes
 /SHARE/backup/a), with every folder and regular file under it. Before anything is sent: the shared folder must be
 writable by the signed-in account and its volume must keep 5% of its size free after the upload (list_share
@@ -379,6 +405,31 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--no-checksum", dest="checksum", action="store_false",
                             help="create: no data checksum (e.g. for databases and virtual machines)")
             sp.add_argument("--dry-run", action="store_true", help="create: print the plan; send nothing")
+        if name == "cert":
+            sp.add_argument("action", nargs="?", choices=list(cert.ACTIONS), default="list")
+            sp.add_argument("id", nargs="?", metavar="ID", help="assign, delete: the certificate (nas cert list)")
+            sp.add_argument("--key", metavar="FILE", help="import: PEM private key without a passphrase (its content "
+                                                          "goes to DSM only, never to the output)")
+            sp.add_argument("--cert", metavar="FILE", help="import: PEM certificate")
+            sp.add_argument("--chain", metavar="FILE", help="import: PEM intermediate certificate(s)")
+            sp.add_argument("--desc", metavar="TEXT", help="import: description (default: the replaced "
+                                                           "certificate's, else empty)")
+            sp.add_argument("--replace", metavar="ID", help="import: replace this certificate in place; its services "
+                                                            "stay on it")
+            sp.add_argument("--assign", action="append", metavar="SUBSCRIBER",
+                            help="import: move every service of this subscriber (e.g. a package name) to the imported "
+                                 "certificate (repeatable)")
+            sp.add_argument("--subscriber", action="append", metavar="NAME",
+                            help="assign: every service of this subscriber (repeatable)")
+            sp.add_argument("--service", action="append", metavar="SUBSCRIBER:SERVICE",
+                            help="assign: one service as nas cert list shows it (repeatable)")
+            sp.add_argument("--include-dsm", action="store_true",
+                            help="import, assign: also move the DSM web pages (system:default) or replace the "
+                                 "certificate that holds them; see below for what that does to nas")
+            sp.add_argument("--make-default", action="store_true",
+                            help="import: keep the imported certificate as DSM's default (else the previous default "
+                                 "is set back)")
+            sp.add_argument("--dry-run", action="store_true", help="import, assign, delete: print the plan; send nothing")
         if name == "mail":
             sp.add_argument("action", nargs="?", choices=list(mail.ACTIONS), default="status")
             sp.add_argument("rest", nargs="*", metavar="ARG",
@@ -550,12 +601,13 @@ def build_parser() -> argparse.ArgumentParser:
                                                              "~/.config/synology-nas-cli/config.json)")
         if name == "mcp":
             sp.add_argument("--auto-confirm", action="store_true",
-                            help="write tools (incident_fix, fs_put, share_create, mail_queue_flush, "
-                                 "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, "
+                            help="write tools (incident_fix, fs_put, share_create, cert_import, cert_assign, "
+                                 "mail_queue_flush, mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, "
                                  "mail_antispam_update) apply when "
                                  "a call has no confirm argument (confirm: false stays a dry run; mail_queue_flush / "
-                                 "mail_queue_delete with all: true, mail_quarantine_release with kind virus and "
-                                 "fs_put with force: true need confirm: true; NAS_YES and assume_yes do not apply to MCP)")
+                                 "mail_queue_delete with all: true, mail_quarantine_release with kind virus, "
+                                 "fs_put with force: true, cert_import with replace and cert_delete need confirm: true; "
+                                 "NAS_YES and assume_yes do not apply to MCP)")
         if name == "trust":
             sp.add_argument("--reset", metavar="ORIGIN",
                             help="forget the certificate trusted for ORIGIN (e.g. https://192.0.2.10:5001); "

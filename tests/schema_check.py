@@ -195,6 +195,35 @@ check("share-list", share.share(fss, cli.parse_args(["share"]))[1])
 check("share-create", share.share(fss, cli.parse_args(["share", "create", "copies"]))[1])
 check("share-create", share.share(fss, cli.parse_args(["share", "create", "copies", "--desc", "d", "--yes"]))[1])
 check("share-list", share.share(fss, cli.parse_args(["share"]))[1])
+# cert list / import / assign / delete
+from nas import cert  # noqa: E402
+from fakenas import CertSession  # noqa: E402
+_cs, _pems = CertSession(), {}
+for _n, _kind in (("key", "PRIVATE KEY"), ("cert", "CERTIFICATE")):
+    _pems[_n] = os.path.join(_env.TMP, f"schema-{_n}.pem")
+    with open(_pems[_n], "w") as f:
+        f.write(f"-----BEGIN {_kind}-----\nAAAA\n-----END {_kind}-----\n")
+
+
+def cj(*argv):
+    return cert.cert(_cs, cli.parse_args(["cert", *argv]))[1]
+
+
+check("cert-list", cj())
+_imp = ["import", "--key", _pems["key"], "--cert", _pems["cert"], "--assign", "MailPlus-Server"]
+check("cert-change", cj(*_imp, "--dry-run"))
+check("cert-change", cj(*_imp))  # not confirmed
+check("cert-change", cj(*_imp, "--yes"))
+check("cert-change", cj("import", "--key", _pems["key"], "--cert", _pems["cert"], "--replace", "Ef34Gh",
+                        "--desc", "d", "--yes"))
+check("cert-change", cj("assign", "Ef34Gh", "--service", "system:default", "--include-dsm", "--dry-run"))
+check("cert-change", cj("assign", "Ef34Gh", "--service", "system:ftpd", "--yes"))
+check("cert-change", cj("assign", "Ef34Gh", "--service", "system:ftpd", "--yes"))  # nothing to move
+check("cert-change", cj("delete", "Ij56Kl", "--yes"))
+_cs = CertSession()
+_cs.on_delete = lambda ids: _cs._make_default(ids[0])
+check("cert-change", cj("delete", "Ij56Kl", "--yes"))  # kept by DSM as the default
+check("cert-list", cj("list"))
 _sni(False)
 _script = os.path.join(_env.TMP, "schema-root-exec.sh")
 with open(_script, "w") as f:

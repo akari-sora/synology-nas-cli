@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:cert-change",
+  "title": "nas --json cert import|assign|delete",
+  "type": "object",
+  "required": [
+    "action",
+    "id",
+    "call",
+    "applied",
+    "dry_run",
+    "warnings",
+    "problems"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "import",
+        "assign",
+        "delete"
+      ]
+    },
+    "id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the certificate; import: the replaced one, or the new one once imported"
+    },
+    "replace": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "cert",
+        "chain"
+      ],
+      "description": "import: absolute local paths (their content is not in the output)",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "cert": {
+          "type": "string"
+        },
+        "chain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "make_default": {
+      "type": "boolean"
+    },
+    "include_dsm": {
+      "type": "boolean"
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "api",
+        "method",
+        "version",
+        "params"
+      ],
+      "description": "the write: import, its multipart form fields and the names of the file parts; assign, settings (sent JSON-encoded); delete, ids",
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "params": {
+          "type": "object"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "default_before": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "default_after": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "moves": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/move"
+      }
+    },
+    "still_listed": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "delete: the certificate is still listed after DSM answered success"
+    },
+    "read_back": {
+      "$ref": "#/$defs/certificate"
+    },
+    "applied": {
+      "type": "boolean"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "verify_error": {
+      "type": "string",
+      "description": "sent, but the read-back failed"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "what a new certificate on the DSM web pages does to nas (the pinned certificate)"
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "read-back differences: a service not where it should be, another default, a certificate still listed"
+    }
+  },
+  "$defs": {
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name",
+        "subscriber",
+        "service",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subscriber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": "string",
+          "description": "the certificate it is on"
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null in the plan of an import as a new certificate (no id yet)"
+        }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "default",
+        "common_name",
+        "sans",
+        "issuer",
+        "valid_from",
+        "valid_until",
+        "services"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "common_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sans": {
+          "type": "array",
+          "description": "subject alternative names as DSM lists them"
+        },
+        "issuer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the issuer's common name"
+        },
+        "valid_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valid_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "as DSM gives it, e.g. Mar 15 23:59:59 2027 GMT"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/service"
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name",
+        "subscriber",
+        "service",
+        "dsm"
+      ],
+      "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subscriber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dsm": {
+          "type": "boolean",
+          "description": "system:default, the DSM Desktop Service: the certificate DSM's own web pages present"
+        }
+      }
+    }
+  }
+}

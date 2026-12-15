@@ -4,10 +4,11 @@ JSON-RPC 2.0, one message per line on stdin/stdout (stdout carries nothing else;
 stderr). Each tool runs the matching `nas` command with the same arguments and returns the same JSON
 as `nas --json <command>` as text content; `_meta.exit_code` is the exit status the command would
 have. Prompts answer with exit code 3 (`--no-input`). The write tools (`incident_fix`, `fs_put`,
-`share_create` and the `mail_*` tools annotated WRITE) return the plan, or apply it when the call has
-`"confirm": true`, or omits `confirm` on a server started with `--auto-confirm`; `"confirm": false` is always a
-dry run. `mail_queue_flush` / `mail_queue_delete` with `"all": true`, `mail_quarantine_release` with
-`"kind": "virus"` and `fs_put` with `"force": true` apply only with `"confirm": true` in the call (`_strict`).
+`share_create`, `cert_import`, `cert_assign`, `cert_delete` and the `mail_*` tools annotated WRITE) return the plan,
+or apply it when the call has `"confirm": true`, or omits `confirm` on a server started with `--auto-confirm`;
+`"confirm": false` is always a dry run. `mail_queue_flush` / `mail_queue_delete` with `"all": true`,
+`mail_quarantine_release` with `"kind": "virus"`, `fs_put` with `"force": true`, `cert_import` with `replace` and
+`cert_delete` apply only with `"confirm": true` in the call (`_strict`).
 NAS_YES and config
 `assume_yes` do not change MCP calls. A string argument that becomes a positional CLI argument
 (POSITIONAL) may not start with `-`, and the argv is parsed with stdout redirected, so argparse
@@ -36,10 +37,11 @@ INSTRUCTIONS = (
     "<command>`; _meta.exit_code is the CLI exit status (0 ok, 1 findings/failure, 3 input needed, 4 login failed, "
     "5 AutoBlock, 6 unreachable, 7 certificate changed). Write tools (incident_fix, mail_queue_flush, "
     "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update, fs_put, "
-    "share_create) return the plan; "
+    "share_create, cert_import, cert_assign, cert_delete) return the plan; "
     "confirm: true applies it, confirm: false is always a dry run, and a call without confirm applies it only on a "
     "server started with --auto-confirm (mail_queue_flush / mail_queue_delete with all: true, "
-    "mail_quarantine_release with kind virus and fs_put with force: true need confirm: true in the call). mail_status "
+    "mail_quarantine_release with kind virus, fs_put with force: true, cert_import with replace and cert_delete need "
+    "confirm: true in the call). mail_status "
     "reads "
     "everything about MailPlus Server in one call. DSM's AutoBlock blocks an address after 10 failed logins in 5 "
     "minutes. Some result fields hold "
@@ -426,6 +428,45 @@ TOOLS = {
                      lambda a: ["share", "create", a["name"]] + _opt(a, "desc") + _opt(a, "vol")
                      + _flag(a, "recycle_bin") + (["--checksum" if a["checksum"] else "--no-checksum"]
                                                   if "checksum" in a else []) + _apply(a)),
+    "cert_list": ("DSM certificates: id, description, default, common name, SANs, issuer, valid from / until, and the "
+                  "services that use each (display name, subscriber, service; dsm: true for DSM's own web pages).",
+                  _obj(), READ, lambda a: ["cert", "list"]),
+    "cert_import": ("Import a certificate from PEM files on the computer running `nas mcp` (absolute paths: key "
+                    "without a passphrase, certificate, optional chain), as a new certificate or, with replace, in "
+                    "place of one (its services stay on it). assign moves every service of those subscribers (e.g. "
+                    "MailPlus-Server) to it. DSM makes an imported certificate the default; the previous default is "
+                    "set back. Every certificate is read back. The file contents go to DSM only, not into the "
+                    "result. The DSM web pages' certificate (moving them, replacing theirs, keeping the new one as "
+                    "default) is changed with `nas cert import` on the command line. Returns the plan; confirm: true "
+                    "imports (with replace: confirm: true in the call).",
+                    _obj({"key": {"type": "string", "minLength": 1, "description": "PEM private key file"},
+                          "cert": {"type": "string", "minLength": 1, "description": "PEM certificate file"},
+                          "chain": {"type": "string", "minLength": 1, "description": "PEM intermediate certificate(s)"},
+                          "desc": {"type": "string"},
+                          "replace": {"type": "string", "description": "id of the certificate to replace (cert_list)"},
+                          "assign": {"type": "array", "items": {"type": "string"},
+                                     "description": "subscribers whose services move to it, e.g. MailPlus-Server"},
+                          "confirm": _CONFIRM}, ["key", "cert"]), WRITE,
+                    lambda a: ["cert", "import", "--key", a["key"], "--cert", a["cert"]] + _opt(a, "chain")
+                    + _opt(a, "desc") + _opt(a, "replace") + [x for v in a.get("assign") or [] for x in ("--assign", v)]
+                    + (_strict(a) if a.get("replace") else _apply(a))),
+    "cert_assign": ("Move services to a certificate: every service of each subscriber (e.g. MailPlus-Server) and each "
+                    "SUBSCRIBER:SERVICE as cert_list shows them, then read every certificate back. The DSM web pages "
+                    "(system:default) move with `nas cert assign --include-dsm` on the command line. Returns the "
+                    "plan; confirm: true moves them.",
+                    _obj({"id": {"type": "string", "description": "the certificate (cert_list)"},
+                          "subscriber": {"type": "array", "items": {"type": "string"}},
+                          "service": {"type": "array", "items": {"type": "string"},
+                                      "description": "SUBSCRIBER:SERVICE"},
+                          "confirm": _CONFIRM}, ["id"]), WRITE,
+                    lambda a: ["cert", "assign", a["id"]]
+                    + [x for v in a.get("subscriber") or [] for x in ("--subscriber", v)]
+                    + [x for v in a.get("service") or [] for x in ("--service", v)] + _apply(a)),
+    "cert_delete": ("Delete a certificate that is not the default and that no service uses, then read the list back "
+                    "(DSM answers success for a default certificate and keeps it). Returns the plan; confirm: true "
+                    "in the call deletes it.",
+                    _obj({"id": {"type": "string", "description": "the certificate (cert_list)"}, "confirm": _CONFIRM},
+                         ["id"]), WRITE, lambda a: ["cert", "delete", a["id"]] + _strict(a)),
     "api_read_batch": ("Several DSM Web API read calls in one session: calls = [{api, method, version, params}]; "
                        "returns one result per call (ok, data or error).",
                        _obj({"calls": {"type": "array", "items": {"type": "object"}}}, ["calls"]), READ,
@@ -472,6 +513,8 @@ POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project
               "mail_license_deactivate": ("users",), "mail_send_test": ("to", "from"),
               "docker_project_update": ("project", "compose"), "fs_get": ("path", "local"),
               "fs_put": ("local", "dest"), "share_create": ("name", "desc", "vol"),
+              "cert_import": ("key", "cert", "chain", "desc", "replace", "assign"),
+              "cert_assign": ("id", "subscriber", "service"), "cert_delete": ("id",),
               "mail_verify": ("check",), "mail_verify_set": ("check",)}
 
 
@@ -673,6 +716,11 @@ class Server:
         if name == "fs_put" and not os.path.isabs(os.path.expanduser(args["local"])):
             return self._error(f"local {args['local']!r}: an absolute path (or one starting with ~) on the computer "
                                "running nas mcp", 2)
+        if name == "cert_import":
+            for k in ("key", "cert", "chain"):
+                if k in args and not os.path.isabs(os.path.expanduser(args[k])):
+                    return self._error(f"{k} {args[k]!r}: an absolute path (or one starting with ~) on the computer "
+                                       "running nas mcp", 2)
         batch_file = None
         if name == "api_read_batch":
             bad = [c for c in args["calls"] if not isinstance(c.get("method"), str)

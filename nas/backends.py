@@ -711,6 +711,41 @@ class PasswordBackend:
             return {"ok": True, "data": r.get("data"), "version": version}
         return {"ok": False, "error": r.get("error"), "version": version}
 
+    def upload_files(self, api: str, method: str, version: int, fields: dict[str, str], files: list,
+                     timeout: float = 120) -> dict:
+        """multipart/form-data POST of form fields, then several small files (a certificate import: key, cert,
+        inter_cert); api, method, version and _sid go in the query string only. files: [(form field, file name sent,
+        local path)]. The files are read here into the request body and nowhere else: their content (a private key)
+        is never returned, printed or logged."""
+        check_params(api, method, fields)
+        if not self._sid:
+            self.login()
+        info = self._api_info().get(api)
+        if not info:
+            return {"ok": False, "noapi": True}
+        boundary = "----nascli" + os.urandom(12).hex()
+        body = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                for k, v in fields.items()]
+        for name, filename, path in files:
+            try:
+                with open(path, "rb") as f:
+                    content = f.read()
+            except OSError as e:
+                raise NasError(f"{path}: {e.strerror or type(e).__name__}")
+            body.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                        f'Content-Type: application/octet-stream\r\n\r\n'.encode() + content + b"\r\n")
+            del content
+        body.append(f"--{boundary}--\r\n".encode())
+        q = urllib.parse.urlencode({"api": api, "method": method, "version": str(version), "_sid": self._sid})
+        req = urllib.request.Request(self._url(f"/webapi/{info['path']}?{q}"), data=b"".join(body),
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        del body
+        r = self._send(req, timeout)
+        if r.get("raw"):
+            return {"ok": False, "raw": True, "version": version}
+        if r.get("success"):
+            return {"ok": True, "data": r.get("data"), "version": version}
+        return {"ok": False, "error": r.get("error"), "version": version}
 
     def download_to(self, fs_path: str, local_path: str, timeout: float = 600, on_chunk=None) -> int:
         """Stream one File Station file (e.g. /share/dir/file) to a new local file (mode 600). Returns bytes.
@@ -856,6 +891,11 @@ class Session:
         if not hasattr(self.backend, "upload"):
             raise NasError(f"the {self.backend.name} backend cannot upload files; use --backend password")
         return self.backend.upload(*a, **kw)
+
+    def upload_files(self, *a, **kw) -> dict:
+        if not hasattr(self.backend, "upload_files"):
+            raise NasError(f"the {self.backend.name} backend cannot upload files; use --backend password")
+        return self.backend.upload_files(*a, **kw)
 
     def close(self) -> None:
         if hasattr(self.backend, "logout"):
