@@ -56,6 +56,7 @@ Sessions: by default each command signs in and out. `nas login` caches the sessi
 | SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock | `nas services` |
 | Shares, packages (SA-26:14), containers, users and 2FA, scheduled tasks | `nas inventory` |
 | Failed and external sign-ins | `nas logs [--since "YYYY-MM-DD HH:MM"] [--limit N] [--top N]` |
+| Which machine an account signs in from (every entry of one account: time, source IP, LAN or not, to what, ok or failed) | `nas logs --user NAME [--since ...]` |
 | Search shares for `*.L0CK3D`, `*.LOCK3D`, `read-me3.txt` | `nas ransom-scan [--pattern P] [--timeout SEC]` (every share the account can see) |
 | Ransomware incident audit / fix / freeze / key recovery | `nas incident [--probe] [--scan] [--deep]`, `nas incident fix --dry-run`, `nas incident contain [--yes]`, `nas incident rescue --yes --capture-dir /SHARE/rescue` (see `synology-ransomware-response`) |
 | Ports reachable from this machine | `nas exposure [--probe-timeout SEC]` |

@@ -23,7 +23,7 @@
 | `beep_status` | - | `nas --json beep status` | no (`nas beep off` silences the beep: command line) |
 | `net` | - | `nas --json net` | no |
 | `services` | - | `nas --json services` | no |
-| `logs` | `since` (string), `limit` (int), `top` (int) | `nas --json logs` | no |
+| `logs` | `since` (string), `limit` (int), `top` (int), `user` (string: also every entry of that account) | `nas --json logs` | no |
 | `alert` | `window` (int), `failed_threshold` (int) | `nas --json alert --no-update` | no |
 | `incident_audit` | `probe` (bool), `scan` (bool), `deep` (bool), `hours` (int), `failed_threshold` (int) | `nas --json incident` | no (`scan` creates temporary File Station search tasks; `deep` a temporary root task and one private result folder, both deleted) |
 | `incident_fix` | `confirm` (bool), `only` / `skip` (string or string array of fix names), `share` (string array), `ransom_scan`, `i_know_snapshots_may_rotate`, `upgrade`, `rotate_password`, `force_firewall`, `force_admin`, `force` (bool) | `nas --json incident fix --dry-run`; with `confirm: true`, or no `confirm` and `--auto-confirm`: `... --yes` | with `confirm: true`, or no `confirm` on an `--auto-confirm` server |

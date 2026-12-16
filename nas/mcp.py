@@ -138,11 +138,14 @@ TOOLS = {
     "services": ("SSH, FTP, SMB, AFP, NFS, rsync, QuickConnect, AutoBlock and DSM ports.", _obj(), READ,
                  lambda a: ["services"]),
     "logs": ("Connection-log summary: failed sign-ins by user and address, successful sign-ins from outside "
-             "the LAN.",
+             "the LAN; with user, every entry of that account and its source IPs (which machine someone uses).",
              _obj({"since": {"type": "string", "description": "YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (NAS time)"},
                    "limit": {"type": "integer", "minimum": 1, "description": "entries to read, newest first"},
-                   "top": {"type": "integer", "minimum": 1}}), READ,
-             lambda a: ["logs"] + _opt(a, "since") + _opt(a, "limit") + _opt(a, "top")),
+                   "top": {"type": "integer", "minimum": 1},
+                   "user": {"type": "string", "minLength": 1,
+                            "description": "also every entry of this account: when, source IP, to what, ok or failed"}}),
+             READ,
+             lambda a: ["logs"] + _opt(a, "since") + _opt(a, "limit") + _opt(a, "top") + _opt(a, "user")),
     "alert": ("One pass of the health and security checks (baseline not updated). Result: list of findings "
               "{level, code, kind, message}; empty list = all clear.",
               _obj({"window": {"type": "integer", "minimum": 1, "description": "minutes of connection log"},
@@ -509,7 +512,7 @@ def tool_list() -> list:
 
 
 # tool -> arguments whose strings become positional CLI arguments (a leading '-' would read as an option)
-POSITIONAL = {"fs_ls": ("path",), "docker_logs": ("container",), "docker_project": ("project",),
+POSITIONAL = {"fs_ls": ("path",), "logs": ("user",), "docker_logs": ("container",), "docker_project": ("project",),
               "api_read": ("api", "method"), "mail_queue_flush": ("ids",), "mail_queue_delete": ("ids",),
               "mail_quarantine": ("kind",), "mail_quarantine_release": ("kind", "uids"),
               "mail_quarantine_delete": ("kind", "uids"), "mail_reported": ("kind",),

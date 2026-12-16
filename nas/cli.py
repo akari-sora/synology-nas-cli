@@ -31,7 +31,8 @@ COMMANDS = {
     "health": (commands.health, "disks/SMART/temps, pools, volumes, UPS, CPU and memory"),
     "storage": (storage.storage, "pools with their RAID members (present vs designed, missing slots), volumes, "
                                  "disks (sataN and Drive N); why a pool is degraded or crashed"),
-    "logs": (commands.logs, "connection-log summary: failed sign-ins, external successful sign-ins"),
+    "logs": (commands.logs, "connection-log summary: failed sign-ins, external successful sign-ins; --user NAME: "
+                            "every entry of one account with its source IP"),
     "incident": (incident.incident, "C3RB3R/.L0CK3D audit (read-only); `incident fix` applies the hardening"),
     "upgrade": (upgrade.upgrade, "DSM manual update: download .pat, upload, PreCheck, install with --yes"),
     "pkg": (manage.pkg, "packages: list | start ID | stop ID | install ID [--dry-run] (dependencies first, the "
@@ -324,6 +325,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--since", help="only entries at/after this time: YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
             sp.add_argument("--limit", type=int, default=20000, help="max entries to fetch (newest first)")
             sp.add_argument("--top", type=int, default=10, help="how many users/IPs to list")
+            sp.add_argument("--user", metavar="NAME", help="also every entry of this account (case-insensitive): "
+                                                           "when, from which IP (LAN or not), to what, ok or failed")
         if name == "upgrade":
             sp.add_argument("--pat", help="use this .pat instead of downloading the latest official one")
             sp.add_argument("--dry-run", action="store_true", help="only show current/target versions")

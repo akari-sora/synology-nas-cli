@@ -69,6 +69,19 @@ text = "\n".join(lines)
 assert "\x1b" not in text, "control characters from logs never reach the terminal"
 lg = "\n".join(commands.logs(FakeSession(nas), types.SimpleNamespace(since=None, limit=100, top=5))[0])
 assert "\x1b" not in lg and "admin\\nPLUGIN_VALUE_END" in lg, lg
+# logs --user: every entry of one account (case-insensitive), its source IPs, LAN or not, ok or failed
+nas2 = FakeNas()
+lines, d = commands.logs(FakeSession(nas2), types.SimpleNamespace(since=None, limit=100, top=5, user="OPS"))
+u = d["user"]
+assert u["ok"] == 3 and u["failed"] == 0 and u["by_ip"] == [("192.0.2.50", 2), ("1.2.3.4", 1)], u
+assert u["entries"][0] == {"time": "2026/10/30 11:59:00", "ip": "192.0.2.50", "lan": True, "via": "password",
+                           "to": "DSM", "ok": True} and u["entries"][1]["lan"] is False, u
+text = "\n".join(lines)
+assert "Account OPS: 3 entries (3 ok, 0 failed)" in text and "192.0.2.50 (LAN) ×2" in text and "1.2.3.4 ×1" in text, text
+lines, d = commands.logs(FakeSession(nas2), types.SimpleNamespace(since=None, limit=100, top=5, user="admin"))
+assert d["user"]["failed"] == 25 and d["user"]["entries"][0]["to"] is None and "... 5 older" in "\n".join(lines), d
+lines, d = commands.logs(FakeSession(nas2), types.SimpleNamespace(since=None, limit=100, top=5, user="nobody"))
+assert d["user"]["entries"] == [] and "widen --since / --limit" in "\n".join(lines)
 assert all(i["status"] == "SKIP" and "--deep" in i["detail"] for i in data["items"] if i["id"] in ioc.DEEP_IDS)
 
 # --- the collector itself, against a fake root (runs the exact code the NAS runs) ------------------------

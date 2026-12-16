@@ -717,6 +717,7 @@ def health(s, args):
 _LOG_USER = re.compile(r"User \[([^\]]*)\]")
 _LOG_FROM = re.compile(r"from \[([^\]]*)\]")
 _LOG_VIA = re.compile(r"via \[([^\]]*)\]")
+_LOG_TO = re.compile(r"(?:signed|logged) in to \[([^\]]*)\]")
 _IP_IN = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)")
 
 
@@ -784,6 +785,18 @@ def logs(s, args):
             e["count"] += 1
 
     times = sorted(x.get("time") or "" for x in items)
+    who = getattr(args, "user", None)
+    mine = []  # every entry of one account, newest first: when, from where (LAN or not), how, to what, ok or failed
+    if who:
+        for x in items:
+            descr = x.get("descr") or ""
+            user = (_LOG_USER.search(descr) or [None, ""])[1]
+            if user.lower() != who.lower():
+                continue
+            ip = _ip_of((_LOG_FROM.search(descr) or [None, ""])[1])
+            to = (_LOG_TO.search(descr) or [None, None])[1]
+            mine.append({"time": x.get("time"), "ip": ip, "lan": _is_internal(ip),
+                         "via": (_LOG_VIA.search(descr) or [None, None])[1], "to": to, "ok": "fail" not in descr})
     data = {
         "fetched": len(items), "total_in_log": total, "since": since,
         "span": [times[0], times[-1]] if times else None,
@@ -792,6 +805,10 @@ def logs(s, args):
         "external_success": sorted(ok_ext.values(), key=lambda e: e["last"] or "", reverse=True),
         "kinds": kinds.most_common(),
     }
+    if who:
+        by_ip = collections.Counter(e["ip"] for e in mine)
+        data["user"] = {"name": who, "entries": mine, "by_ip": by_ip.most_common(),
+                        "ok": sum(1 for e in mine if e["ok"]), "failed": sum(1 for e in mine if not e["ok"])}
     lines = [
         f"Connection log: {len(items)} entries fetched of {total} in the log"
         + (f", since {since}" if since else "") + (f", span {times[0]} → {times[-1]}" if times else ""),
@@ -806,6 +823,19 @@ def logs(s, args):
     lines.append("Entry kinds:")
     for k, n in data["kinds"]:
         lines.append(f"  {n:>6}  {clean(k, 110)}")
+    if who:
+        u = data["user"]
+        lines.append(f"Account {clean(who, 80)}: {len(mine)} entries ({u['ok']} ok, {u['failed']} failed)"
+                     + ("" if mine else " in the entries read (widen --since / --limit to look further back)"))
+        if mine:
+            lines.append("  from: " + ", ".join(f"{clean(ip, 60)}{' (LAN)' if _is_internal(ip) else ''} ×{n}"
+                                                for ip, n in u["by_ip"][:args.top]))
+        for e in mine[:20]:
+            lines.append(f"  {clean(e['time'], 30)}  {'ok    ' if e['ok'] else 'FAILED'}  {clean(e['ip'], 60)}"
+                         + (f"  to {clean(e['to'], 30)}" if e["to"] else "")
+                         + (f"  via {clean(e['via'], 30)}" if e["via"] else ""))
+        if len(mine) > 20:
+            lines.append(f"  ... {len(mine) - 20} older (all in --json)")
     return lines, data
 
 

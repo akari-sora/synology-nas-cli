@@ -153,7 +153,12 @@ assert st["sa_26_19"]["status"] == "patched" and st["dsm_patch"]["status"] == "p
 who = json.loads(call("whoami")["content"][0]["text"])
 assert who["account"] == "ops" and who["hostname"] == "nas-test"
 logs = json.loads(call("logs", since="2026-10-30 00:00", limit=100)["content"][0]["text"])
-assert logs["since"] == "2026/10/30 00:00" and logs["fetched"] == 0
+assert logs["since"] == "2026/10/30 00:00" and logs["fetched"] == 0 and "user" not in logs
+# --user reaches the command (the entries themselves are checked in ioc_check against a fake NAS with a log)
+u = json.loads(call("logs", limit=100, user="OPS")["content"][0]["text"])["user"]
+assert u == {"name": "OPS", "entries": [], "by_ip": [], "ok": 0, "failed": 0}, u
+assert "error" in rpc("tools/call", {"name": "logs", "arguments": {"user": "-x"}})
+assert "error" in rpc("tools/call", {"name": "logs", "arguments": {"user": ""}})
 al = call("alert")
 assert isinstance(json.loads(al["content"][0]["text"]), list) and al["_meta"]["exit_code"] in (0, 1)
 assert mcp.TOOLS["beep_status"][3]({"x": "off"}) == ["beep", "status"], "the tool cannot reach `beep off`"
