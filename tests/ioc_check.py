@@ -82,6 +82,28 @@ lines, d = commands.logs(FakeSession(nas2), types.SimpleNamespace(since=None, li
 assert d["user"]["failed"] == 25 and d["user"]["entries"][0]["to"] is None and "... 5 older" in "\n".join(lines), d
 lines, d = commands.logs(FakeSession(nas2), types.SimpleNamespace(since=None, limit=100, top=5, user="nobody"))
 assert d["user"]["entries"] == [] and "widen --since / --limit" in "\n".join(lines)
+# DSM's real failure line names the service too; a crafted account cannot pass for another account or a LAN source;
+# "fail" inside a bracketed field (a share named failover) is not a failure; control characters never reach the text
+lines, d = commands.logs(FakeSession(nas), types.SimpleNamespace(since=None, limit=100, top=5, user="admin"))
+e = next(x for x in d["user"]["entries"] if x["ip"] == "203.0.113.125")
+assert e == {"time": "2001/02/03 01:02:03", "ip": "203.0.113.125", "lan": True, "via": "password", "to": "DSM",
+             "ok": False}, e  # 203.0.113/24 is a documentation range: not global, so "lan" by _is_internal
+nas3 = FakeNas()
+nas3.st["own_signin"] = [
+    {"time": "2026/10/30 11:50:00", "descr": "User [ops] from [192.0.2.5] signed in to [DSM] successfully via [password] "
+                                             "x] from [198.51.100.66] failed to sign in to [DSM] via [password]"},
+    {"time": "2026/10/30 11:40:00", "descr": "User [ops] from [WIN10(192.0.2.20)] via [CIFS(SMB3)] accessed shared "
+                                             "folder [failover]."},
+    {"time": "2026/10/30 11:30:00", "descr": "User [ops] from [\x1b[31mhost] signed in to [Photo\x07] successfully "
+                                             "via [pass\rword]"}]
+lines, d = commands.logs(FakeSession(nas3), types.SimpleNamespace(since=None, limit=100, top=1, user=" Ops "))
+u = d["user"]
+times = [x["time"] for x in u["entries"]]
+assert "2026/10/30 11:50:00" not in times and times[:2] == ["2026/10/30 11:40:00", "2026/10/30 11:30:00"], u  # forged
+assert u["entries"][0]["ok"] and u["entries"][0]["ip"] == "192.0.2.20" and u["matched"] == ["ops"], u
+text = "\n".join(lines)
+assert "\x1b" not in text and "\x07" not in text and "\r" not in text and text.count("  from: ") == 1, text
+assert "198.51.100.66" not in text.split("Account")[1] and " ×1" in text, text  # --top 1: one source shown
 assert all(i["status"] == "SKIP" and "--deep" in i["detail"] for i in data["items"] if i["id"] in ioc.DEEP_IDS)
 
 # --- the collector itself, against a fake root (runs the exact code the NAS runs) ------------------------

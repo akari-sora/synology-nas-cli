@@ -498,6 +498,7 @@ nas inventory     # shares, packages (SA-26:14 flags), containers, users (2FA), 
 nas health        # disks (SMART, temperature), pools, volumes (crashed / degraded = FAIL, exit 1), UPS, CPU, memory (available = free + cache), swap
 nas storage       # pools (used / total): RAID members present vs designed, missing slots, why degraded/crashed; volumes (used / total / free); disks (sataN = Drive N)
 nas logs --since "2026-10-30 00:00" --top 5   # failed sign-ins by user/IP, external successes
+nas logs --user alice --since 2026-12-01      # every entry of one account: time, source IP, to what, ok / failed
 nas ransom-scan   # File Station search for *.L0CK3D, *.LOCK3D, read-me3.txt (one task per pattern)
 nas exposure      # TCP probe of LAN and public addresses from this machine
 nas incident [--probe] [--scan] [--deep] [--hours 24] [--failed-threshold 20]

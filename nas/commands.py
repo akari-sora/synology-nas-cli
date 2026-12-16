@@ -717,7 +717,9 @@ def health(s, args):
 _LOG_USER = re.compile(r"User \[([^\]]*)\]")
 _LOG_FROM = re.compile(r"from \[([^\]]*)\]")
 _LOG_VIA = re.compile(r"via \[([^\]]*)\]")
-_LOG_TO = re.compile(r"(?:signed|logged) in to \[([^\]]*)\]")
+_LOG_TO = re.compile(r"(?:sign(?:ed)?|log(?:ged)?) in to \[([^\]]*)\]")  # "signed in to [DSM]", "failed to sign in to [DSM]"
+_LOG_USER_TAIL = re.compile(r"User \[(.*)\] from \[([^\]]*)\]", re.S)  # greedy account: DSM's own last source field
+_USER_LINES = 20  # entries of one account shown as text (all of them in --json)
 _IP_IN = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)")
 
 
@@ -785,18 +787,23 @@ def logs(s, args):
             e["count"] += 1
 
     times = sorted(x.get("time") or "" for x in items)
-    who = getattr(args, "user", None)
-    mine = []  # every entry of one account, newest first: when, from where (LAN or not), how, to what, ok or failed
+    who = (getattr(args, "user", None) or "").strip()
+    mine, matched = [], set()  # every entry of one account, newest first: when, from where, how, to what, ok or not
     if who:
         for x in items:
             descr = x.get("descr") or ""
-            user = (_LOG_USER.search(descr) or [None, ""])[1]
-            if user.lower() != who.lower():
+            # the account is typed by whoever signs in, so it may hold "] from [...": take DSM's own last
+            # "] from [" field (greedy account), never the first match
+            m = _LOG_USER_TAIL.match(descr)
+            if not m or m.group(1).casefold() != who.casefold():
                 continue
-            ip = _ip_of((_LOG_FROM.search(descr) or [None, ""])[1])
-            to = (_LOG_TO.search(descr) or [None, None])[1]
+            matched.add(m.group(1))
+            rest = descr[m.end(2):]  # after DSM's own source field: the account cannot reach here
+            ip = _ip_of(m.group(2))
+            bare = re.sub(r"\[[^\]]*\]", "[]", rest)
             mine.append({"time": x.get("time"), "ip": ip, "lan": _is_internal(ip),
-                         "via": (_LOG_VIA.search(descr) or [None, None])[1], "to": to, "ok": "fail" not in descr})
+                         "via": (_LOG_VIA.search(rest) or [None, None])[1],
+                         "to": (_LOG_TO.search(rest) or [None, None])[1], "ok": "fail" not in bare})
     data = {
         "fetched": len(items), "total_in_log": total, "since": since,
         "span": [times[0], times[-1]] if times else None,
@@ -807,7 +814,7 @@ def logs(s, args):
     }
     if who:
         by_ip = collections.Counter(e["ip"] for e in mine)
-        data["user"] = {"name": who, "entries": mine, "by_ip": by_ip.most_common(),
+        data["user"] = {"name": who, "matched": sorted(matched), "entries": mine, "by_ip": by_ip.most_common(),
                         "ok": sum(1 for e in mine if e["ok"]), "failed": sum(1 for e in mine if not e["ok"])}
     lines = [
         f"Connection log: {len(items)} entries fetched of {total} in the log"
@@ -829,13 +836,13 @@ def logs(s, args):
                      + ("" if mine else " in the entries read (widen --since / --limit to look further back)"))
         if mine:
             lines.append("  from: " + ", ".join(f"{clean(ip, 60)}{' (LAN)' if _is_internal(ip) else ''} ×{n}"
-                                                for ip, n in u["by_ip"][:args.top]))
-        for e in mine[:20]:
+                                                for ip, n in u["by_ip"][:max(1, args.top)]))
+        for e in mine[:_USER_LINES]:
             lines.append(f"  {clean(e['time'], 30)}  {'ok    ' if e['ok'] else 'FAILED'}  {clean(e['ip'], 60)}"
                          + (f"  to {clean(e['to'], 30)}" if e["to"] else "")
                          + (f"  via {clean(e['via'], 30)}" if e["via"] else ""))
-        if len(mine) > 20:
-            lines.append(f"  ... {len(mine) - 20} older (all in --json)")
+        if len(mine) > _USER_LINES:
+            lines.append(f"  ... {len(mine) - _USER_LINES} older (all in --json)")
     return lines, data
 
 
