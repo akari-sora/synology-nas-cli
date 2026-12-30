@@ -18,7 +18,7 @@ from nas import upgrade
 upgrade.time.sleep = lambda s: None  # no waiting in tests
 
 
-def good_pack(unique="synology_braswell_716+", build="90080", productversion="7.4.1", smallfixnum=1):
+def good_pack(unique="synology_braswell_716+", build="90080", productversion="7.4.1", smallfixnum=2):
     header = ("{'archive_type': 'update_pack', 'platform': 'braswell', "
               f"'buildnum': '{build}', 'major': '7', 'minor': '4', "
               f"'productversion': '{productversion}', 'smallfixnum': {smallfixnum}, "
@@ -29,7 +29,7 @@ def good_pack(unique="synology_braswell_716+", build="90080", productversion="7.
 # --- pure helpers -----------------------------------------------------------------
 
 h = upgrade._pack_header(good_pack())
-assert h["unique"] == "synology_braswell_716+" and h["smallfixnum"] == 1, h
+assert h["unique"] == "synology_braswell_716+" and h["smallfixnum"] == 2, h
 assert h["buildnum"] == "90080" and h["productversion"] == "7.4.1", h
 assert upgrade._pack_header(b"\x15\xad\xbe\xef" + b"\x00" * 8000) is None
 assert upgrade._pack_header(b"too short") is None
@@ -42,10 +42,10 @@ assert upgrade._update_pack_url("synology_braswell_716+", 90080, 1) == \
      "/90080-1/synology_braswell_716%2B.pat")
 
 info = {"system": {"detail": [{"items": [
-    {"build_ver": "7.4.1", "build_num": "90080", "latest_nano": 1},
+    {"build_ver": "7.4.1", "build_num": "90080", "latest_nano": 2},
     {"build_ver": "7.4", "build_num": "90075", "latest_nano": 0},
 ]}]}}
-assert upgrade._latest_nano(info, 90080) == 1
+assert upgrade._latest_nano(info, 90080) == 2
 assert upgrade._latest_nano(info, 1) is None
 assert upgrade._latest_nano({}, 90080) is None
 
@@ -148,9 +148,10 @@ def up_args(**kw):
 
 FW0 = "DSM 7.4.1-90080 Update 0"
 FW1 = "DSM 7.4.1-90080 Update 1"
+FW2 = "DSM 7.4.1-90080 Update 2"
 
 
-def stub_discovery(head=(200, 5340602, "faf9c1f6c2456ebe1df4e892b31ec646"), nano=1):
+def stub_discovery(head=(200, 5340602, "faf9c1f6c2456ebe1df4e892b31ec646"), nano=2):
     upgrade._download_info = lambda model, major, minor: info
     upgrade._head = lambda url: head
     assert upgrade._latest_nano(info, 90080) == nano
@@ -160,7 +161,7 @@ def stub_download(pack_bytes=None):
     blob = good_pack() if pack_bytes is None else pack_bytes
 
     def fake_download(url, dest_dir, subdir=None, md5=None):
-        assert subdir == "90080-1", subdir  # same-named packs never share a directory
+        assert subdir == "90080-2", subdir  # same-named packs never share a directory
         dest = os.path.join(dest_dir, subdir)
         os.makedirs(dest, exist_ok=True)
         path = os.path.join(dest, "synology_braswell_716+.pat")
@@ -187,7 +188,7 @@ lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
 text = "\n".join(lines)
 assert data["action"] == "dry-run", data
-assert "90080-1" in text and "synology_braswell_716%2B.pat" in text, text
+assert "90080-2" in text and "synology_braswell_716%2B.pat" in text, text
 assert s.calls == [("SYNO.Core.System", "info", 1)], s.calls  # read-only: no upload, no clean
 
 stub_discovery()
@@ -197,10 +198,10 @@ lines, data = upgrade.upgrade(s, up_args())
 restore_net()
 text = "\n".join(lines)
 assert data["action"] == "downloaded", data
-assert data["target"]["update_pack"] and data["target"]["update"] == 1, data
+assert data["target"]["update_pack"] and data["target"]["update"] == 2, data
 assert "--install-update --yes" in text, text
 assert s.calls == [("SYNO.Core.System", "info", 1)], s.calls
-assert data["target"]["file"].endswith("90080-1/synology_braswell_716+.pat")
+assert data["target"]["file"].endswith("90080-2/synology_braswell_716+.pat")
 
 # wrong-model pack with the same size: the header, not HTTP/the size, blocks it
 stub_discovery()
@@ -217,10 +218,10 @@ assert s.calls == [("SYNO.Core.System", "info", 1)], s.calls
 # install path: status idle, matching upload echo, PreCheck ok, version confirms
 stub_discovery()
 stub_download()
-s = FakeSession(FW0, info_script=[FW0, FW1])  # starts on Update 0, reports Update 1 after the install
+s = FakeSession(FW0, info_script=[FW0, FW2])  # starts on Update 0, reports Update 2 after the install
 lines, data = upgrade.upgrade(s, up_args(install_update=True, yes=True))
 restore_net()
-assert data["action"] == "installed" and data["after"] == FW1, data
+assert data["action"] == "installed" and data["after"] == FW2, data
 assert ("SYNO.Core.Upgrade", "start", 1) in s.calls, s.calls
 assert s.cleaned == 0, s.calls
 
@@ -240,7 +241,7 @@ assert s.cleaned == 0, s.calls
 # an unreadable upgrade status warns but proceeds (old DSM may lack the API)
 stub_discovery()
 stub_download()
-s = FakeSession(FW0, info_script=[FW0, FW1], status=NasError("no such api"))
+s = FakeSession(FW0, info_script=[FW0, FW2], status=NasError("no such api"))
 lines, data = upgrade.upgrade(s, up_args(install_update=True, yes=True))
 restore_net()
 assert data["action"] == "installed", data
@@ -249,7 +250,7 @@ assert data["action"] == "installed", data
 for bad_status in ({"ok": False, "error": {"code": 103}}, {"ok": True, "data": {}}):
     stub_discovery()
     stub_download()
-    s = FakeSession(FW0, info_script=[FW0, FW1], status=bad_status)
+    s = FakeSession(FW0, info_script=[FW0, FW2], status=bad_status)
     lines, data = upgrade.upgrade(s, up_args(install_update=True, yes=True))
     restore_net()
     assert data["action"] == "installed", (bad_status, data)
@@ -268,16 +269,14 @@ assert s.cleaned == 1, s.calls
 assert ("SYNO.Core.Upgrade", "start", 1) not in s.calls, s.calls
 
 # published Update is older than the advisory need: refuse before download
-upgrade._download_info = lambda model, major, minor: info
+old_info = {"system": {"detail": [{"items": [dict(info["system"]["detail"][0]["items"][0], latest_nano=1)]}]}}
+upgrade._download_info = lambda model, major, minor: old_info
 s = FakeSession("DSM 7.4.1-90080 Update 0")
 s.calls = []
-saved_check = advisories.needed_update
-advisories.needed_update = lambda fw: 2
 try:
     lines, data = upgrade.upgrade(s, up_args(dry_run=True))
     assert data["action"] == "none" and "Update 2" in "\n".join(lines), (lines, data)
 finally:
-    advisories.needed_update = saved_check
     restore_net()
 
 # missing dsm_unique: a clear setup error, not a wrong pack
@@ -298,7 +297,7 @@ full_info = {"system": {"detail": [{"items": [
      "files": [{"url": "https://example.invalid/DSM_DS716%2B_90080.pat?x=1"}]},
 ]}]}, "pubVers": [{"version": "7.4.1-90080"}]}
 upgrade._download_info = lambda model, major, minor: full_info
-s = FakeSession(FW1)
+s = FakeSession(FW2)
 lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
 assert data["action"] == "none" and "Already on the latest build" in "\n".join(lines), (lines, data)
@@ -307,45 +306,45 @@ assert "--force" not in "\n".join(lines)  # --force would refuse the downgrade, 
 # newest full build already installed, but Synology lists a newer Update for it
 # (no advisory gap): the pack route, not "nothing to do"
 newer_info = {"system": {"detail": [{"items": [dict(full_info["system"]["detail"][0]["items"][0],
-                                                    latest_nano=2)]}]},
+                                                    latest_nano=3)]}]},
               "pubVers": full_info["pubVers"]}
 upgrade._download_info = lambda model, major, minor: newer_info
 upgrade._head = lambda url: (200, 5340602, "")
-s = FakeSession(FW1)
+s = FakeSession(FW2)
 lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
-assert data["action"] == "dry-run" and data["pack"]["update"] == 2 and data["pack"]["needed"] is None, data
-assert "/90080-2/" in data["pack"]["url"], data
+assert data["action"] == "dry-run" and data["pack"]["update"] == 3 and data["pack"]["needed"] is None, data
+assert "/90080-3/" in data["pack"]["url"], data
 assert s.calls == [("SYNO.Core.System", "info", 1)], s.calls
 
 # same without dsm_unique: reported, not an error (no advisory needs it)
 config.get()["dsm_unique"] = ""
 upgrade._download_info = lambda model, major, minor: newer_info
-s = FakeSession(FW1)
+s = FakeSession(FW2)
 lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
 config.get()["dsm_unique"] = "synology_braswell_716+"
-assert data["action"] == "none" and "dsm_unique" in "\n".join(lines) and data["pack"]["update"] == 2, (lines, data)
+assert data["action"] == "none" and "dsm_unique" in "\n".join(lines) and data["pack"]["update"] == 3, (lines, data)
 
 # same, latest_nano equals the installed Update: nothing to do
 same_info = {"system": {"detail": [{"items": [dict(full_info["system"]["detail"][0]["items"][0],
-                                                   latest_nano=1)]}]},
+                                                   latest_nano=2)]}]},
              "pubVers": full_info["pubVers"]}
 upgrade._download_info = lambda model, major, minor: same_info
-s = FakeSession(FW1)
+s = FakeSession(FW2)
 lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
 assert data["action"] == "none" and "Already on the latest build and Update" in "\n".join(lines), (lines, data)
 
 # a pack whose header names another Update than the directory it was published in
 stub_discovery()
-stub_download(good_pack(smallfixnum=2))
+stub_download(good_pack(smallfixnum=3))
 s = FakeSession(FW0)
 try:
     upgrade.upgrade(s, up_args(install_update=True, yes=True))
     raise AssertionError("mislabelled pack accepted")
 except NasError as e:
-    assert "published as Update 1" in str(e), e
+    assert "published as Update 2" in str(e), e
 restore_net()
 assert ("SYNO.Core.Upgrade.Patch", "upload", 1) not in s.calls, s.calls
 
@@ -356,8 +355,8 @@ lines, data = upgrade.upgrade(s, up_args(dry_run=True))
 restore_net()
 assert data["action"] == "dry-run" and data["target"]["version"] == "7.4.1-90080", (lines, data)
 
-# --force never downgrades: full 90080 (Update 0) over Update 1 is refused
-s = FakeSession(FW1)
+# --force never downgrades: full 90080 (Update 0) over Update 2 is refused
+s = FakeSession(FW2)
 upgrade._download_info = lambda model, major, minor: full_info
 try:
     upgrade.upgrade(s, up_args(force=True))
@@ -371,7 +370,7 @@ import tempfile
 fd, pat_path = tempfile.mkstemp(suffix=".pat")
 os.write(fd, good_pack())
 os.close(fd)
-s = FakeSession(FW0, info_script=[FW0, FW1])
+s = FakeSession(FW0, info_script=[FW0, FW2])
 lines, data = upgrade.upgrade(s, up_args(pat=pat_path, yes=True))
 assert data["action"] == "installed" and data["target"]["update_pack"], data
 os.remove(pat_path)

@@ -13,7 +13,7 @@ import _env
 
 from nas import alert, cli
 
-SYSINFO = {"firmware_ver": "DSM 7.4.1-90080 Update 1", "time": "2026-11-26 01:00:00", "up_time": "48:00:00"}
+SYSINFO = {"firmware_ver": "DSM 7.4.1-90080 Update 2", "time": "2026-11-26 01:00:00", "up_time": "48:00:00"}
 BOOT = alert._boot_time(SYSINFO)
 
 

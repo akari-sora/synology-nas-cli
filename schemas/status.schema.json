@@ -10,6 +10,8 @@
     "sa_26_13",
     "sa_26_18",
     "sa_26_19",
+    "sa_26_20",
+    "sa_26_21",
     "dsm_patch",
     "latest_for_model"
   ],
@@ -98,6 +100,8 @@
     "sa_26_13": {"$ref": "#/$defs/verdict"},
     "sa_26_18": {"$ref": "#/$defs/verdict"},
     "sa_26_19": {"$ref": "#/$defs/verdict"},
+    "sa_26_20": {"$ref": "#/$defs/verdict"},
+    "sa_26_21": {"$ref": "#/$defs/verdict"},
     "dsm_patch": {"$ref": "#/$defs/verdict"}
   }
 }

@@ -63,24 +63,27 @@ CASES = [
     ("DSM 7.4.1-90075", "patched", "vulnerable", "vulnerable"),
     ("DSM 7.4.1-90080", "patched", "vulnerable", "vulnerable"),
     ("DSM 7.4.1-90080 Update 0", "patched", "vulnerable", "vulnerable"),
-    ("DSM 7.4.1-90080 Update 1", "patched", "patched", "patched"),
-    ("7.4.1-90080-1", "patched", "patched", "patched"),
+    ("DSM 7.4.1-90080 Update 1", "patched", "patched", "vulnerable"),
+    ("7.4.1-90080-1", "patched", "patched", "vulnerable"),
     ("DSM 7.4.1-90080 Update 2", "patched", "patched", "patched"),
     ("DSM 7.4.0-90080 Update 1", "patched", "vulnerable", "vulnerable"),
     ("DSM 7.4.1-1", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.4.2-1", "vulnerable", "patched", "vulnerable"),
     ("DSM 7.3.2-86009 Update 3", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.3.2-86009 Update 4", "patched", "vulnerable", "vulnerable"),
-    ("DSM 7.3.2-86009 Update 5", "patched", "patched", "patched"),
+    ("DSM 7.3.2-86009 Update 5", "patched", "patched", "vulnerable"),
+    ("DSM 7.3.2-86009 Update 6", "patched", "patched", "patched"),
     ("DSM 7.3.2-1 Update 0", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.3.1-86009 Update 5", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.3.1-86003 Update 4", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.2.2-72806 Update 8", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.2.2-72806 Update 9", "patched", "vulnerable", "vulnerable"),
-    ("DSM 7.2.2-72806 Update 10", "patched", "patched", "patched"),
+    ("DSM 7.2.2-72806 Update 10", "patched", "patched", "vulnerable"),
+    ("DSM 7.2.2-72806 Update 11", "patched", "patched", "patched"),
     ("DSM 7.2.1-69057 Update 11", "vulnerable", "vulnerable", "vulnerable"),
     ("DSM 7.2.1-69057 Update 12", "patched", "vulnerable", "vulnerable"),
-    ("DSM 7.2.1-69057 Update 13", "patched", "patched", "patched"),
+    ("DSM 7.2.1-69057 Update 13", "patched", "patched", "vulnerable"),
+    ("DSM 7.2.1-69057 Update 14", "patched", "patched", "patched"),
     ("DSM 7.5.0-100000", "unknown", "unknown", "unknown"),
     ("DSM 7.5-100000", "unknown", "unknown", "unknown"),
     ("DSM 7.1.1-42962 Update 9", "no_fix_for_branch", "no_fix_for_branch", "no_fix_for_branch"),
@@ -98,7 +101,9 @@ for fw, sa13, sa19, overall in CASES:
     if overall == "patched":
         assert sa13 == "patched" and sa19 == "patched" and "fixed_in" not in g, (fw, g)
     elif sa19 == "vulnerable":
-        assert overall != "patched" and g.get("fixed_in") == b["fixed_in"], (fw, g)
+        assert overall != "patched", (fw, g)
+        if g["advisories"]["sa_26_21"]["status"] == "vulnerable":
+            assert g.get("fixed_in") == g["advisories"]["sa_26_21"]["fixed_in"], (fw, g)
 assert advisories.dsm_advisory_verdict("DSM 7.4.1-90080 Update 1", "sa_26_13")["fixed_in"] == "7.4-90075"
 assert advisories.dsm_advisory_verdict("DSM 7.3.2-86009 Update 5", "sa_26_13")["fixed_in"] == "7.3.2-86009-4"
 assert advisories.dsm_advisory_verdict("DSM 7.2.2-72806 Update 10", "sa_26_13")["fixed_in"] == "7.2.2-72806-9"
@@ -110,6 +115,21 @@ assert advisories.dsm_advisory_verdict("DSM 7.2.1-69057 Update 13", "sa_26_19")[
 assert advisories.dsm_advisory_verdict("DSM 7.4.1-90080", "sa_26_19")["cves"] == ["CVE-2026-76954", "CVE-2026-85101"]
 assert "cves" not in advisories.dsm_advisory_verdict("DSM 7.4.1-90080", "sa_26_13")
 assert advisories.SA_26_19["published"] == "2026-11-10"
+# December advisories have the same fixed builds, including 7.1 and 6.2.
+for key, cve in (("sa_26_20", "CVE-2026-123007"), ("sa_26_21", "CVE-2026-120382")):
+    for before, after, fixed in (
+        ("7.4.1-90080-1", "7.4.1-90080-2", "7.4.1-90080-2"),
+        ("7.3.2-86009-5", "7.3.2-86009-6", "7.3.2-86009-6"),
+        ("7.2.2-72806-10", "7.2.2-72806-11", "7.2.2-72806-11"),
+        ("7.2.1-69057-13", "7.2.1-69057-14", "7.2.1-69057-14"),
+        ("7.1.1-42962-9", "7.1.1-42962-10", "7.1.1-42962-10"),
+        ("6.2.4-25556-8", "6.2.4-25556-9", "6.2.4-25556-9"),
+    ):
+        open_verdict = advisories.dsm_advisory_verdict(before, key)
+        assert open_verdict["status"] == "vulnerable" and open_verdict["fixed_in"] == fixed, (key, before)
+        assert open_verdict["cves"] == [cve], (key, before)
+        assert advisories.dsm_advisory_verdict(after, key)["status"] == "patched", (key, after)
+    assert advisories.dsm_advisory_verdict("DSM 7.5-100000", key)["status"] == "unknown"
 later_micro = advisories.dsm_verdict("DSM 7.4.2-1")
 assert later_micro["advisories"]["sa_26_13"]["status"] == "vulnerable"
 assert later_micro["advisories"]["sa_26_19"]["status"] == "patched"
@@ -127,7 +147,8 @@ assert "nas upgrade --dry-run" in advisories.dsm_advisory_verdict("DSM 7.3.1-860
 # only an Update on the installed build takes the pack route
 assert advisories.update_gap_only("DSM 7.4.1-90080 Update 0")
 assert advisories.update_gap_only("DSM 7.3.2-86009 Update 4")
-assert not advisories.update_gap_only("DSM 7.4.1-90080 Update 1")
+assert advisories.update_gap_only("DSM 7.4.1-90080 Update 1")
+assert not advisories.update_gap_only("DSM 7.4.1-90080 Update 2")
 assert not advisories.update_gap_only("DSM 7.4.0-90080")
 assert not advisories.update_gap_only("DSM 7.3.1-86009 Update 5")
 assert not advisories.update_gap_only("DSM 7.1.1-42962 Update 9")
@@ -141,15 +162,15 @@ for fw, want in (("DSM 7.4.1-90080", "vulnerable"), ("DSM 7.4.1-90080 Update 1",
     assert got18["status"] == want, (fw, got18)
 assert len(advisories.SA_26_18["cves"]) == 25 and len(advisories.SA_26_19["cves"]) == 2  # the "27 vulnerabilities"
 # not_affected never blocks the aggregate, and is named as such
-agg = advisories.dsm_verdict("DSM 7.2.2-72806 Update 10")
+agg = advisories.dsm_verdict("DSM 7.2.2-72806 Update 11")
 assert agg["status"] == "patched" and agg["advisories"]["sa_26_18"]["status"] == "not_affected", agg
-assert "SA-26:18 not affected" in advisories.dsm_detail("DSM 7.2.2-72806 Update 10", agg)
+assert "SA-26:18 not affected" in advisories.dsm_detail("DSM 7.2.2-72806 Update 11", agg)
 # advisories needing the same step share one note; the Update route still applies with SA-26:18 open
 u0 = advisories.dsm_verdict("DSM 7.4.1-90080")
 assert u0["note"].startswith("SA-26:18, SA-26:19: this build needs Update 1"), u0["note"]
-assert u0["note"].count("nas upgrade --install-update") == 1, u0["note"]
-assert advisories.update_gap_only("DSM 7.4.1-90080") and advisories.needed_update("DSM 7.4.1-90080") == 1
-assert advisories.update_gap_only("DSM 7.2.2-72806 Update 9") and advisories.needed_update("DSM 7.2.2-72806 Update 9") == 10
+assert "SA-26:20, SA-26:21: this build needs Update 2" in u0["note"], u0["note"]
+assert advisories.update_gap_only("DSM 7.4.1-90080") and advisories.needed_update("DSM 7.4.1-90080") == 2
+assert advisories.update_gap_only("DSM 7.2.2-72806 Update 9") and advisories.needed_update("DSM 7.2.2-72806 Update 9") == 11
 # packages: SA-26:14 fixes are per DSM release line; SA-26:17 Plex
 pv = advisories.package_verdict
 assert pv("PHP7.4", "7.4.33-0122", "DSM 7.1.1-42962 Update 9")["status"] == "patched"      # the 7.0-7.1 build
@@ -166,12 +187,13 @@ assert pv("PlexMediaServer", "1.43.5.11079-700011079", "DSM 7.2.2-72806 Update 1
 assert pv("PlexMediaServer", "1.43.5.11079-720011079", None)["status"] == "patched"
 assert pv("SynoFinder", "1.9.0-0900", "DSM 7.4.1-90080") is None
 # the Update pack route: needed_update is the highest Update closing every open advisory
-assert advisories.needed_update("DSM 7.4.1-90080 Update 0") == 1
-assert advisories.needed_update("DSM 7.3.2-86009 Update 4") == 5
-assert advisories.needed_update("DSM 7.3.2-86009 Update 3") == 5
-assert advisories.needed_update("DSM 7.2.2-72806 Update 9") == 10
-assert advisories.needed_update("DSM 7.2.1-69057 Update 12") == 13
-assert advisories.needed_update("DSM 7.4.1-90080 Update 1") is None
+assert advisories.needed_update("DSM 7.4.1-90080 Update 0") == 2
+assert advisories.needed_update("DSM 7.3.2-86009 Update 4") == 6
+assert advisories.needed_update("DSM 7.3.2-86009 Update 3") == 6
+assert advisories.needed_update("DSM 7.2.2-72806 Update 9") == 11
+assert advisories.needed_update("DSM 7.2.1-69057 Update 12") == 14
+assert advisories.needed_update("DSM 7.4.1-90080 Update 1") == 2
+assert advisories.needed_update("DSM 7.4.1-90080 Update 2") is None
 assert advisories.needed_update("DSM 7.4.0-90080") is None
 assert advisories.needed_update("DSM 7.3.1-86009 Update 5") is None
 assert advisories.needed_update("DSM 7.1.1-42962 Update 9") is None
@@ -190,6 +212,7 @@ class _Sys:
 lines, data = commands.status(_Sys(), cli.parse_args(["status"]))
 assert data["sa_26_13"]["status"] == "patched" and data["sa_26_13"]["advisory"] == "SA-26:13"
 assert data["sa_26_19"]["status"] == "vulnerable" and data["dsm_patch"]["status"] == "vulnerable"
+assert data["sa_26_20"]["status"] == "vulnerable" and data["sa_26_21"]["status"] == "vulnerable"
 text = "\n".join(lines)
 assert "SA-26:13     patched" in text and "SA-26:19     vulnerable" in text
 assert "DSM patch    vulnerable" in text and "DSM patch    patched" not in text
@@ -229,7 +252,10 @@ from nas import alert
 args = cli.parse_args(["alert", "--no-update"])
 open_19 = [f for f in alert.alert(_Alert("DSM 7.3.2-86009 Update 4"), args)[1] if f["code"] == "dsm_unpatched"]
 assert open_19 and "SA-26:19 vulnerable" in open_19[0]["message"] and "SA-26:13 patched" in open_19[0]["message"]
-closed = [f for f in alert.alert(_Alert("DSM 7.4.1-90080 Update 1"), args)[1] if f["code"] == "dsm_unpatched"]
+open_december = [f for f in alert.alert(_Alert("DSM 7.4.1-90080 Update 1"), args)[1] if f["code"] == "dsm_unpatched"]
+assert open_december and "SA-26:20 vulnerable" in open_december[0]["message"]
+assert "SA-26:21 vulnerable" in open_december[0]["message"]
+closed = [f for f in alert.alert(_Alert("DSM 7.4.1-90080 Update 2"), args)[1] if f["code"] == "dsm_unpatched"]
 assert closed == []
 old = [f for f in alert.alert(_Alert("DSM 7.1.1-42962 Update 9"), args)[1] if f["code"] == "dsm_unpatched"]
 assert old and "no_fix_for_branch" in old[0]["message"]

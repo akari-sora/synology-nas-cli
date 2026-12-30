@@ -1,5 +1,5 @@
 """`nas incident`: audit a DSM box against the C3RB3R / .L0CK3D ransomware campaign
-(Synology-SA-26:13, SA-26:18, SA-26:19, SA-26:14, SA-26:17), and `nas incident fix`: apply the hardening in one go.
+(Synology-SA-26:13, SA-26:18, SA-26:19, SA-26:20, SA-26:21, SA-26:14, SA-26:17), and `nas incident fix`: apply the hardening in one go.
 
 Audit (read-only): every item is PASS / WARN / FAIL / SKIP with a one-line hint;
 exit status 1 when any item is FAIL. --probe opens TCP connections to the public
@@ -237,7 +237,7 @@ def evaluate(f, args) -> list:
     add = items.append
     sysinfo, e_sys = f["sys"]
 
-    # 1. DSM build vs SA-26:13, SA-26:18 and SA-26:19 (PASS only when every tracked advisory is patched)
+    # 1. DSM build vs every tracked advisory (PASS only when all are patched)
     if sysinfo is None:
         add(item("dsm_version", SKIP, f"cannot read DSM version: {e_sys}"))
     else:
@@ -257,7 +257,7 @@ def evaluate(f, args) -> list:
                 add(item("dsm_version", FAIL, detail,
                          "nas upgrade --dry-run, then `nas incident fix --upgrade` (the NAS reboots)", "upgrade"))
 
-    # 1b. DSM installs security Updates by itself (SA-26:19 / SA-26:18 shipped as Updates)
+    # 1b. DSM installs security Updates by itself (SA-26:18/19/20/21 shipped as Updates)
     au, e_au = f.get("autoupd") or (None, "not read")
     if au is None:
         add(item("dsm_auto_update", SKIP, f"cannot read the DSM update settings: {e_au}"))

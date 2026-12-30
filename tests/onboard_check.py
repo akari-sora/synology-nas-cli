@@ -121,7 +121,7 @@ class DSM(BaseHTTPRequestHandler):
         if f.get("_sid") not in STATE["valid"]:
             return self._send({"success": False, "error": {"code": 119}})
         if f.get("api") == "SYNO.Core.System":
-            return self._send({"success": True, "data": {"model": "DS000", "firmware_ver": "DSM 7.4.1-90080 Update 1"}})
+            return self._send({"success": True, "data": {"model": "DS000", "firmware_ver": "DSM 7.4.1-90080 Update 2"}})
         if f.get("api") == "SYNO.Core.Hardware.BeepControl" and f.get("method") == "get":
             return self._send({"success": True, "data": dict({"fan_fail": True, "support_fan_fail": True},
                                                              **({"beep_reason": STATE["beep"]} if STATE["beep"] else {}))})
@@ -145,7 +145,7 @@ json.dump({"name": "keep-me", "deploy": {"stage_dir": "/files/.nas-cli-deploy"}}
 # setup: writes (merging), signs in once, pins the certificate, logs out
 rc, d, _, err = run(["setup", "--json", "--origin", ORIGIN, "--user", "ops", "--password-source", "env",
                      "--allowed-network", "192.0.2.0/24", "--allowed-network", "100.64.0.0/10"], env={"NAS_PASSWORD": "pw"})
-assert rc == 0 and d["login"] == "ok" and d["account"] == "ops" and d["dsm"] == "DSM 7.4.1-90080 Update 1", (rc, d, err)
+assert rc == 0 and d["login"] == "ok" and d["account"] == "ops" and d["dsm"] == "DSM 7.4.1-90080 Update 2", (rc, d, err)
 assert len(STATE["logins"]) == 1 and STATE["logouts"] == 1 and d["tls"]["mode"] == "pin" and len(d["tls"]["sha256"]) == 64
 written = json.load(open(CFG))
 assert written["name"] == "keep-me" and written["origins"] == [ORIGIN] and written["deploy"]["stage_dir"]

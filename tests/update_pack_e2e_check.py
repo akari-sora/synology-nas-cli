@@ -44,11 +44,11 @@ from nas import advisories, cli, upgrade  # noqa: E402
 UNIQUE = "synology_braswell_716+"
 OTHER = "synology_braswell_916+"
 FW0 = "DSM 7.4.1-90080"
-FW1 = "DSM 7.4.1-90080 Update 1"
+FW1 = "DSM 7.4.1-90080 Update 2"
 PACK_RE = re.compile(rb"\{'archive_type'\s*:\s*'update_pack'.*?\}", re.S)
 
 
-def crafted_pack(unique, magic, smallfixnum=1):
+def crafted_pack(unique, magic, smallfixnum=2):
     header = ("{'archive_type': 'update_pack', 'platform': 'braswell', 'buildnum': '90080', "
               "'major': '7', 'minor': '4', 'productversion': '7.4.1', "
               f"'smallfixnum': {smallfixnum}, 'unique': '{unique}'}}")
@@ -63,7 +63,7 @@ PACKS = {UNIQUE: crafted_pack(UNIQUE, b"\xb6\xad\xbe\xef"), OTHER: crafted_pack(
 
 class CDN(BaseHTTPRequestHandler):
     def _pack(self):
-        m = re.fullmatch(r"/update_pack/90080-1/(.+)\.pat", urllib.parse.urlsplit(self.path).path)
+        m = re.fullmatch(r"/update_pack/90080-2/(.+)\.pat", urllib.parse.urlsplit(self.path).path)
         return PACKS.get(urllib.parse.unquote(m.group(1))) if m else None
 
     def _reply(self, body, head_only=False, etag=None, ctype="application/octet-stream"):
@@ -87,7 +87,7 @@ class CDN(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/support/findDownloadInfo"):
             info = {"info": {"pubVers": [{"version": "7.4.1-90080"}], "system": {"detail": [{"items": [
-                {"build_ver": "7.4.1", "build_num": "90080", "latest_nano": 1, "required_ver": "7.4",
+                {"build_ver": "7.4.1", "build_num": "90080", "latest_nano": 2, "required_ver": "7.4",
                  "required_num": "90075", "files": [{"url": "https://example.invalid/DSM_DS716%2B_90080.pat"}]}]}]}}}
             self._reply(json.dumps(info).encode(), ctype="application/json")
             return
@@ -278,7 +278,7 @@ def nas(*argv):
 
 
 def pack_path(unique):
-    return os.path.join(cache, "90080-1", unique + ".pat")
+    return os.path.join(cache, "90080-2", unique + ".pat")
 
 
 # 1. dry run on the vulnerable build: the pack is found, nothing is fetched or staged
@@ -286,8 +286,8 @@ DSM.reset(FW0)
 assert advisories.dsm_verdict(FW0)["advisories"]["sa_26_19"]["status"] == "vulnerable"
 rc, data, err = nas("upgrade", "--dry-run")
 assert rc == 0 and data["action"] == "dry-run", (rc, data, err)
-assert data["pack"]["update"] == 1 and data["pack"]["needed"] == 1 and data["pack"]["status"] == 200, data
-assert data["pack"]["url"].endswith("/90080-1/synology_braswell_716%2B.pat"), data
+assert data["pack"]["update"] == 2 and data["pack"]["needed"] == 2 and data["pack"]["status"] == 200, data
+assert data["pack"]["url"].endswith("/90080-2/synology_braswell_716%2B.pat"), data
 assert not DSM.uploads and not os.path.exists(pack_path(UNIQUE)), DSM.uploads
 
 # 2. without --install-update: downloaded, checksum and header verified, nothing uploaded
@@ -306,7 +306,7 @@ rc, data, err = nas("upgrade", "--install-update", "--yes")
 assert rc != 0 and "busy" in err, (rc, err)
 assert not DSM.uploads and ("SYNO.Core.Upgrade", "start") not in DSM.calls, DSM.calls
 
-# 4. the install: upload, PreCheck, start, reboot, back on Update 1 -> both advisories patched
+# 4. the install: upload, PreCheck, start, reboot, back on Update 2 -> tracked advisories patched
 DSM.reset(FW0)
 rc, data, err = nas("upgrade", "--install-update", "--yes")
 assert rc == 0 and data["action"] == "installed", (rc, data, err)
@@ -314,7 +314,7 @@ assert data["after"] == FW1 and DSM.fw == FW1, (data, DSM.fw)
 assert len(DSM.uploads) == 1, DSM.uploads
 up_md5, up_size, up_header = DSM.uploads[0]
 assert up_md5 == local_md5 and up_size == os.path.getsize(pack_path(UNIQUE)), "uploaded bytes differ"
-assert up_header["unique"] == UNIQUE and up_header["smallfixnum"] == 1, up_header
+assert up_header["unique"] == UNIQUE and up_header["smallfixnum"] == 2, up_header
 assert ("SYNO.Core.Upgrade.Patch", "clean") not in DSM.calls, DSM.calls
 assert "DSM down" in err and DSM.logins >= 2, err  # went down, logged in again afterwards
 after = advisories.dsm_verdict(data["after"])
@@ -322,18 +322,18 @@ assert after["status"] == "patched", after
 assert after["advisories"]["sa_26_19"]["status"] == "patched", after
 assert after["advisories"]["sa_26_13"]["status"] == "patched", after
 
-# 5. already on Update 1: nothing to do, and the same pack by hand is refused
+# 5. already on Update 2: nothing to do, and the same pack by hand is refused
 DSM.reset(FW1)
 rc, data, err = nas("upgrade", "--dry-run")
 assert rc == 0 and data["action"] == "none", (rc, data, err)
 rc, data, err = nas("upgrade", "--pat", pack_path(UNIQUE), "--yes")
-assert rc != 0 and "already on Update 1" in err, (rc, err)
+assert rc != 0 and "already on Update 2" in err, (rc, err)
 assert not DSM.uploads, DSM.uploads
 
 # 6. another model's pack (same size class, other magic on the real 916+ file): refused by its header
 if LIVE:
-    other = upgrade._download(upgrade._update_pack_url(OTHER, 90080, 1), os.path.join(_env.TMP, "other"),
-                              subdir="90080-1")
+    other = upgrade._download(upgrade._update_pack_url(OTHER, 90080, 2), os.path.join(_env.TMP, "other"),
+                              subdir="90080-2")
 else:
     other = os.path.join(_env.TMP, OTHER + ".pat")
     with open(other, "wb") as f:

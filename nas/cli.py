@@ -21,7 +21,7 @@ COMMANDS = {
     "discover": (None, "find Synology boxes on the LAN (ARP, --subnet, --host) and tell DSM from Web Assistant "
                        "(DSM not installed / migratable / reset) from other devices; sends no credentials"),
     "whoami": (commands.whoami, "log in and show backend, origin, credential source, account, admin flag, DSM version"),
-    "status": (commands.status, "model, DSM version, uptime, SA-26:13, SA-26:18, SA-26:19 and overall DSM-patch verdict"),
+    "status": (commands.status, "model, DSM version, uptime, SA-26:13/18/19/20/21 and overall DSM-patch verdict"),
     "net": (commands.net, "interfaces, PPPoE, firewall | net static IFACE IP/PREFIX --gateway GW --dns DNS | "
                           "net dhcp IFACE (plan; --yes applies, with a check on the NAS that reverts to DHCP)"),
     "services": (commands.services, "SSH/FTP/SMB/AFP/NFS/rsync/QuickConnect/AutoBlock"),

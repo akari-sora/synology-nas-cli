@@ -105,6 +105,8 @@ def status(s, args):
         "sa_26_13": report["advisories"]["sa_26_13"],
         "sa_26_18": report["advisories"]["sa_26_18"],
         "sa_26_19": report["advisories"]["sa_26_19"],
+        "sa_26_20": report["advisories"]["sa_26_20"],
+        "sa_26_21": report["advisories"]["sa_26_21"],
         "dsm_patch": patch,
         "latest_for_model": latest,
     }
@@ -124,6 +126,8 @@ def status(s, args):
         _advisory_line(data["sa_26_13"]),
         _advisory_line(data["sa_26_18"]),
         _advisory_line(data["sa_26_19"]),
+        _advisory_line(data["sa_26_20"]),
+        _advisory_line(data["sa_26_21"]),
         _advisory_line(patch, "DSM patch"),
     ]
     if latest:

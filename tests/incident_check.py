@@ -63,7 +63,7 @@ pat.st.update(fw_on=True, qc=False, qc_upnp=False, ab=True, smb_min=1, admin="no
 pat.st["profile"] = {"name": "default", "global": {"policy": "none", "rules": []}, "eth0": {"policy": "drop", "rules": []},
                      "pppoe": {"policy": "drop", "rules": []}}
 orig = pat.handle
-pat.handle = lambda a, m, p: (ok({"firmware_ver": "DSM 7.4.1-90080 Update 1", "time": "2026-10-30 12:00:00"})
+pat.handle = lambda a, m, p: (ok({"firmware_ver": "DSM 7.4.1-90080 Update 2", "time": "2026-10-30 12:00:00"})
                               if (a, m) == ("SYNO.Core.System", "info") else
                               ok({"items": [], "total": 0}) if (a, m) == ("SYNO.Core.SyslogClient.Log", "list")
                               else orig(a, m, p))

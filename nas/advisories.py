@@ -36,6 +36,30 @@ SA_26_19 = {
     ],
 }
 
+# Synology-SA-26:20 and :21, checked 2026-12-31 against the official advisories.
+# Both require the next DSM Update on each listed release. The older 7.1/6.2
+# rows are advisory-specific; other tracked advisories still lack a fix there.
+_DECEMBER_DSM_FIXED = [
+    ("7.4", 90080, 2, "7.4.1"),
+    ("7.3", 86009, 6, "7.3.2"),
+    ("7.2.2", 72806, 11, None),
+    ("7.2.1", 69057, 14, None),
+    ("7.1", 42962, 10, "7.1.1"),
+    ("6.2", 25556, 9, "6.2.4"),
+]
+SA_26_20 = {
+    "url": "https://www.synology.com/en-us/security/advisory/Synology_SA_26_20",
+    "checked": "2026-12-31",
+    "cves": ["CVE-2026-123007"],
+    "fixed": _DECEMBER_DSM_FIXED,
+}
+SA_26_21 = {
+    "url": "https://www.synology.com/en-global/security/advisory/Synology_SA_26_21",
+    "checked": "2026-12-31",
+    "cves": ["CVE-2026-120382"],
+    "fixed": _DECEMBER_DSM_FIXED,
+}
+
 # Synology-SA-26:18 revision 1, published 2026-11-10 together with SA-26:19
 # (25 CVEs; with SA-26:19's two, the "27 DSM vulnerabilities" of 2026-11-10).
 # Only DSM 7.4 and 7.3 are listed; older branches the advisory does not list
@@ -86,11 +110,14 @@ SA_26_17 = {
 
 PACKAGE_ADVISORIES = {"sa_26_14": SA_26_14, "sa_26_17": SA_26_17}
 
-DSM_ADVISORIES = {"sa_26_13": SA_26_13, "sa_26_18": SA_26_18, "sa_26_19": SA_26_19}
+DSM_ADVISORIES = {
+    "sa_26_13": SA_26_13, "sa_26_18": SA_26_18, "sa_26_19": SA_26_19,
+    "sa_26_20": SA_26_20, "sa_26_21": SA_26_21,
+}
 _DSM_RE = re.compile(
     r"(?:DSM\s+)?(\d+)\.(\d+)(?:\.(\d+))?-(\d+)(?:(?:\s+Update\s+|-)(\d+))?"
 )
-_STATUS_ORDER = ("vulnerable", "no_fix_for_branch", "unknown", "patched", "not_affected")
+_STATUS_ORDER = ("no_fix_for_branch", "vulnerable", "unknown", "patched", "not_affected")
 _OK = ("patched", "not_affected")
 
 
@@ -261,15 +288,16 @@ def dsm_verdict(firmware_ver: str) -> dict:
     out = {"status": status, "advisories": results}
     if status != "patched":
         current = parse_dsm(firmware_ver)
-        for key in ("sa_26_19", "sa_26_18", "sa_26_13"):
-            v = results[key]
-            if v["status"] in _OK or not v.get("fixed_in"):
-                continue
-            target = parse_dsm("DSM " + v["fixed_in"])
-            if current and target and _branch_tuple(target["branch3"]) < _branch_tuple(current["branch3"]):
-                continue            # that fix belongs to an older product version than this box runs
-            out["fixed_in"] = v["fixed_in"]
-            break
+        if status == "vulnerable":
+            for key in reversed(tuple(DSM_ADVISORIES)):
+                v = results[key]
+                if v["status"] in _OK or not v.get("fixed_in"):
+                    continue
+                target = parse_dsm("DSM " + v["fixed_in"])
+                if current and target and _branch_tuple(target["branch3"]) < _branch_tuple(current["branch3"]):
+                    continue        # that fix belongs to an older product version than this box runs
+                out["fixed_in"] = v["fixed_in"]
+                break
         # advisories that need the same step share one note: "SA-26:18, SA-26:19: this build needs Update 1..."
         advice = {}
         for v in results.values():

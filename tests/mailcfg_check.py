@@ -361,7 +361,7 @@ real_run = ioc.run_root_python
 def local_root(sess, code, cfg, task, what, timeout=600, **kw):
     res = real_run(sess, code, cfg, task, what, root=tmp, timeout=timeout)
     s.log.append({"log_id": 99, "subject": cfg["subject"], "sender": cfg["from"], "rcpt": [cfg["to"]],
-                  "status": "complete", "status_detail": "", "timestamp": 1797999999})
+                  "status": "complete", "status_detail": "", "timestamp": int(time.time())})
     return res
 
 
