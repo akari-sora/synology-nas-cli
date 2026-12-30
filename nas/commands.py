@@ -353,7 +353,10 @@ _RANSOM_NAME = re.compile(r"(\.l[o0]ck3d$|^read-me3\.txt$)", re.I)
 
 
 def ransom_scan(s, args):
-    pattern = args.pattern or RANSOM_PATTERN
+    pattern = RANSOM_PATTERN if args.pattern is None else args.pattern
+    patterns = list(dict.fromkeys(p.strip() for p in pattern.split(",") if p.strip()))
+    if not patterns:
+        raise NasError("--pattern needs at least one non-empty glob")
     sh = need("SYNO.FileStation.List", s.call("SYNO.FileStation.List", "list_share", version=2))
     shares = [x["path"] for x in sh.get("shares", [])]
     lines = [f"Shares: {', '.join(shares)}", f"Pattern: {pattern}"]
@@ -372,15 +375,15 @@ def ransom_scan(s, args):
 
     # 2) Recursive File Station search across all shares. DSM 7.1 ignores
     # comma-separated globs (returns 0 hits), so run one task per pattern.
-    patterns = [p.strip() for p in pattern.split(",") if p.strip()]
     tasks = {}
-    for p in patterns:
-        st = need("SYNO.FileStation.Search", s.call("SYNO.FileStation.Search", "start", version=2, params={
-            "folder_path": shares, "recursive": "true", "pattern": p}))
-        tasks[p] = st["taskid"]
     results = {p: {"finished": False, "total": 0, "hits": []} for p in patterns}
-    deadline = time.time() + args.timeout
+    search_completed = False
     try:
+        for p in patterns:
+            st = need("SYNO.FileStation.Search", s.call("SYNO.FileStation.Search", "start", version=2, params={
+                "folder_path": shares, "recursive": "true", "pattern": p}))
+            tasks[p] = st["taskid"]
+        deadline = time.time() + args.timeout
         while True:
             pending = [p for p in patterns if not results[p]["finished"]]
             res = s.call_many([{"api": "SYNO.FileStation.Search", "method": "list", "version": 2,
@@ -396,9 +399,22 @@ def ransom_scan(s, args):
             if done == len(patterns) or time.time() > deadline:
                 break
             time.sleep(3)
+        search_completed = True
     finally:
-        s.call_many([{"api": "SYNO.FileStation.Search", "method": m, "version": 2,
-                      "params": {"taskid": json.dumps(t)}} for t in tasks.values() for m in ("stop", "clean")])
+        if tasks:
+            search_error = sys.exc_info()[1]
+            try:
+                s.call_many([{"api": "SYNO.FileStation.Search", "method": m, "version": 2,
+                              "params": {"taskid": json.dumps(t)}} for t in tasks.values() for m in ("stop", "clean")])
+            except (NasError, OSError) as e:
+                if search_completed:
+                    raise
+                # A rejected renewal needs its specific exit code even after a generic search error.
+                if (isinstance(search_error, NasError) and search_error.exit_code == 1
+                        and isinstance(e, NasError) and e.exit_code != 1):
+                    print(f"File Station search failed: {search_error}", file=sys.stderr)
+                    raise
+                print(f"File Station search cleanup also failed: {e}", file=sys.stderr)
 
     finished = all(r["finished"] for r in results.values())
     total = sum(r["total"] for r in results.values())

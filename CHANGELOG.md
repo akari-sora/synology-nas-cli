@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `nas ransom-scan` now stops and cleans up search tasks if a later pattern fails to start, reports cleanup failures, rejects blank patterns, and searches duplicate patterns only once. Offline regressions cover partial failure and authentication errors during cleanup.
+
 What changed in each release of `nas`, newest first. Each entry is a summary; the full notes (commands, fixes, what was verified and on which hardware, known limitations) are in [`docs/releases/`](docs/releases/) from 1.4.0 on and on the [GitLab releases page](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) for every version.
 
 Version numbers are MAJOR.MINOR.PATCH: so far a new command, MCP tool or output field has raised the minor version and a fix the patch version. The `--json` outputs are described by the JSON Schemas in [`schemas/`](schemas/).
