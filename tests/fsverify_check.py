@@ -80,6 +80,15 @@ starts = [p["file_path"] for a, m, p in s.sent if (a, m) == ("SYNO.FileStation.M
 assert sorted(starts[-3:]) == ["/archive/bk/dataset/a", "/archive/bk/dataset/b/c.bin", "/archive/bk/dataset/b/d.json"]
 # the manifest on the NAS is not counted on the next run
 assert run(s, "verify", "-r", src, "/archive/bk")[2] == 0
+# Verifying a child separately leaves another CLI-owned manifest in that folder. An ancestor verify
+# must still compare the user files, while an unrelated extra.txt remains a mismatch below.
+nested_manifest = os.path.join(top, "b", ".nas-verify-manifest.json")
+with open(nested_manifest, "w") as f:
+    f.write("{}\n")
+assert run(s, "verify", "-r", src, "/archive/bk")[2] == 0
+_, restore_plan, rc = run(s, "get", "-r", "/archive/bk/dataset", tempfile.mkdtemp(dir=BASE), "--dry-run")
+assert rc == 0 and [f["path"] for f in restore_plan["files"]] == ["a", "b/c.bin", "b/d.json"]
+os.remove(nested_manifest)
 
 # 2. a file put -r skipped by size but different on the NAS (same size, one byte changed): only verify finds it
 lines, data, rc = run(s, "put", "-r", src, "/archive/bk")

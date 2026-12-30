@@ -537,7 +537,9 @@ def _send_one(run: _Run, item: dict, check=None) -> dict:
         overwrite = item["action"] == "resend" or attempt > 1  # a retry replaces what the first try left
         t0, error, retry = time.time(), None, False
         try:
-            up = run.ls.upload(UPLOAD, "upload", run.upload_v, {"path": item["parent"], "create_parents": "true",
+            # put -r created every parent before starting workers. Asking each parallel upload to create
+            # it again can make DSM answer 414 (already exists) for one of the new files.
+            up = run.ls.upload(UPLOAD, "upload", run.upload_v, {"path": item["parent"], "create_parents": "false",
                                                                 "overwrite": "true" if overwrite else "false"},
                                item["local_path"], on_chunk=chunk)
         except FATAL:
@@ -1087,8 +1089,8 @@ def verify_tree(s, local: str, dest: str, args) -> tuple:
         raise NasError(f"{top}: no such folder on the NAS{hint}")
     tree = _walk(root, bool(args.follow_symlinks))
     nas = _nas_tree(s, top)
-    meta = (MANIFEST, VERIFY_MANIFEST)
-    nas_files = {r: v for r, v in nas["files"].items() if r not in meta}
+    nas_files = {r: v for r, v in nas["files"].items()
+                 if r != MANIFEST and posixpath.basename(r) != VERIFY_MANIFEST}
     local_files = {f["rel"]: f for f in tree["files"]}
     problems = [{"path": "", "problem": p} for p in tree["problems"]]
     problems += [{"path": r, "problem": "a name on the NAS that cannot be a local file"} for r in nas["odd"]]
@@ -1328,7 +1330,7 @@ def get_tree(s, nas_dir: str, local: str, args) -> tuple:
         raise NasError(f"{len(problems)} problem(s); nothing was fetched:\n  " + "\n  ".join(problems[:50]))
     items = []
     for r, f in sorted(nas["files"].items()):
-        if r in (MANIFEST, VERIFY_MANIFEST):
+        if r == MANIFEST or posixpath.basename(r) == VERIFY_MANIFEST:
             continue
         p = os.path.join(root, *r.split("/"))
         it = {"rel": r, "remote": f["path"], "size": f["size"], "local": p, "action": "new", "local_bytes": None}

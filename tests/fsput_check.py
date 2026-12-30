@@ -115,6 +115,7 @@ assert all(p["taskid"].startswith('"') for a, m, p in s.sent if a == "SYNO.FileS
     "a task id goes to a JSON-format API as a JSON string"
 ups = [p for a, m, p in s.sent if a == "SYNO.FileStation.Upload"]
 assert all(p["overwrite"] == "false" for p in ups[:3]) and ups[3]["overwrite"] == "true", ups  # manifest replaced
+assert all(p["create_parents"] == "false" for p in ups), ups  # put -r created every parent first
 assert "3 files: 3 sent" in lines[-2] and "3 checked by MD5" in lines[-2], lines
 assert lines[-1] == "2 symbolic link(s) recorded in .nas-put-symlinks.json, nothing sent for them", lines
 assert (sm["symlinks"], sm["symlinks_outside"]) == (2, 0), sm
@@ -135,7 +136,7 @@ lines, data, rc, _ = put(s, "-r", src, "/archive/backup")
 assert rc == 0 and data["summary"]["sent"] == 1 and data["summary"]["skipped"] == 2, data["summary"]
 assert os.path.getsize(os.path.join(top, "b", "c.bin")) == 2_000_000
 up = [p for a, m, p in s.sent if a == "SYNO.FileStation.Upload" and p["path"].endswith("/b")]
-assert up == [{"path": "/archive/backup/dataset/b", "create_parents": "true", "overwrite": "true"}], up
+assert up == [{"path": "/archive/backup/dataset/b", "create_parents": "false", "overwrite": "true"}], up
 # --force sends every file again
 lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--force")
 assert data["summary"]["sent"] == 3 and {f["action"] for f in data["files"]} == {"resend"}, data["summary"]
