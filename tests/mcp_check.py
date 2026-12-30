@@ -544,6 +544,16 @@ assert body["dry_run"] and body["force"] and body["files"][0]["action"] == "rese
 body = J(psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True, "force": True,
                                    "confirm": True}))
 assert body["summary"]["sent"] == 1 and not body["dry_run"], body
+body = J(psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True,
+                                   "check_skipped": True}))
+assert body["dry_run"] and body["check_skipped"] and body["skipped_md5_checked"] == 1, body
+with open(os.path.join(src, "sub", "a.bin"), "wb") as f:
+    f.write(b"y" * 1000)
+pfs.sent.clear()
+r = psrv.call_tool("fs_put", {"local": src, "dest": "/archive/b", "recursive": True,
+                               "check_skipped": True, "confirm": True})
+assert r["isError"] and "same size but MD5 differs" in r["content"][0]["text"], r
+assert not [x for x in pfs.sent if x[0] in ("SYNO.FileStation.CreateFolder", "SYNO.FileStation.Upload")], pfs.sent
 r = psrv.call_tool("fs_put", {"local": "tree", "dest": "/archive/b", "recursive": True, "confirm": True})
 assert r["isError"] and "an absolute path" in r["content"][0]["text"], r
 # share_list reads; share_create returns the plan, confirm: true creates it and reads it back

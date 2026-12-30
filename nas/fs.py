@@ -626,6 +626,9 @@ def _plan(s, root: str, dest: str, args) -> tuple:
     """Every read `put -r` makes before it writes anything: the local tree, the APIs, the share, what is on the NAS,
     the free space. Returns (lines, data, items, run context)."""
     follow, force, verify = bool(args.follow_symlinks), bool(args.force), args.verify or "md5"
+    check_skipped = bool(args.check_skipped)
+    if check_skipped and verify != "md5":
+        raise NasError("--check-skipped needs --verify md5; nothing was sent")
     name = os.path.basename(root)
     share = dest.split("/")[1]
     tree = _walk(root, follow)
@@ -676,6 +679,28 @@ def _plan(s, root: str, dest: str, args) -> tuple:
     if clash:
         raise NasError(f"{len(clash)} path(s) are a file on the NAS where the tree has a folder, or a folder where it "
                        "has a file; nothing was sent:\n  " + "\n  ".join(clash[:50]))
+    checked_skipped = 0
+    if check_skipped:
+        stop = threading.Event()
+        for item in items:
+            if item["action"] != "skip":
+                continue
+            local = {}
+
+            def read_local():
+                local["md5"], local["bytes"] = _local_md5(item["local_path"], stop)
+
+            try:
+                remote_md5 = nas_md5(s, apis[MD5], item["remote"], item["size"], meanwhile=read_local)
+            except OSError as e:
+                raise NasError(f"could not read {clean(item['rel'], 400)} for --check-skipped: {e}; "
+                               "nothing was sent") from e
+            if local["bytes"] != item["size"]:
+                raise NasError(f"{clean(item['rel'], 400)} changed size during --check-skipped; nothing was sent")
+            if local["md5"] != remote_md5:
+                raise NasError(f"{clean(item['rel'], 400)} has the same size but MD5 differs on the NAS; "
+                               "nothing was sent (use --force to replace existing copies)")
+            checked_skipped += 1
     manifest = None
     if tree["links"]:
         body = json.dumps({"version": 1, "written_by": "nas fs put -r", "root": name, "symlinks": tree["links"]},
@@ -691,13 +716,15 @@ def _plan(s, root: str, dest: str, args) -> tuple:
     new_dirs = [p for p in rdirs if found.get(p) is None]
     data = {"local": root, "dest": dest, "root": top, "dry_run": bool(args.dry_run), "verify": verify,
             "jobs": 2 if args.jobs is None else args.jobs, "follow_symlinks": follow, "force": force, "space": space,
+            "check_skipped": check_skipped, "skipped_md5_checked": checked_skipped,
             "folders_to_create": new_dirs, "symlinks": tree["links"], "manifest": manifest and manifest["path"],
             "not_sent": tree["other"]}
     n = {a: sum(1 for i in items if i["action"] == a) for a in ("new", "resend", "skip")}
+    skip_note = "size and MD5 (skipped)" if check_skipped else "size (skipped; not checked by MD5)"
     lines = [f"{root} -> {top}",
              f"{len(items)} files, {_size(sum(i['size'] for i in items))}: {n['new']} new, {n['resend']} to send "
              f"again ({'--force' if force else 'size differs on the NAS'}), {n['skip']} already there with the same "
-             "size (skipped)",
+             + skip_note,
              f"{len(new_dirs)} folder(s) to create; verify {verify}; {data['jobs']} upload(s) at a time"]
     if tree["links"]:
         lines.append(f"{len(tree['links'])} symbolic link(s) not followed, listed in {manifest['path']}:")
@@ -795,13 +822,14 @@ def put_tree(s, local: str, dest: str, args) -> tuple:
     sent_bytes = sum(f["bytes"] for f in done)
     data["summary"] = {"files": len(items), "sent": len(done), "bytes": sent_bytes,
                        "skipped": sum(1 for f in data["files"] if f["status"] == "skipped"),
-                       "failed": len(bad), "seconds": round(secs, 1),
+                       "skipped_md5_checked": data["skipped_md5_checked"], "failed": len(bad), "seconds": round(secs, 1),
                        "mb_per_s": round(sent_bytes / secs / 1e6, 1) if secs > 0 else 0.0,
                        "md5_checked": sum(1 for f in done if f.get("md5"))}
     data["retry"] = [f["local"] for f in bad]
     sm = data["summary"]
-    lines.append(f"{sm['files']} files: {sm['sent']} sent ({_size(sent_bytes)}), {sm['skipped']} skipped (the same "
-                 f"size was there; not checked by MD5 in this run), {sm['failed']} failed; {sm['seconds']} s, "
+    skip_note = "same size and MD5 checked" if data["check_skipped"] else "same size; not checked by MD5 in this run"
+    lines.append(f"{sm['files']} files: {sm['sent']} sent ({_size(sent_bytes)}), {sm['skipped']} skipped ("
+                 + skip_note + f"), {sm['failed']} failed; {sm['seconds']} s, "
                  f"{sm['mb_per_s']} MB/s" + (f"; {sm['md5_checked']} checked by MD5" if data["verify"] == "md5"
                                              else ""))
     links = data["symlinks"]
@@ -1415,7 +1443,7 @@ def get_tree(s, nas_dir: str, local: str, args) -> tuple:
 
 
 # which options each action takes (the others stop the command)
-ACTION_FLAGS = {"put": ("recursive", "jobs", "verify", "follow_symlinks", "dry_run"),
+ACTION_FLAGS = {"put": ("recursive", "jobs", "verify", "follow_symlinks", "check_skipped", "dry_run"),
                 "get": ("recursive", "jobs", "verify", "dry_run"),
                 "verify": ("recursive", "jobs", "follow_symlinks", "manifest")}
 
@@ -1463,7 +1491,7 @@ def fs(s, args):
                 raise NasError(f"{paths[0]} is a folder: nas fs put -r {paths[0]} {paths[1]} sends it and everything "
                                "in it")
             return put_tree(s, paths[0], dest, args)
-        for flag in ("jobs", "follow_symlinks"):
+        for flag in ("jobs", "follow_symlinks", "check_skipped"):
             if getattr(args, flag, None) not in (None, False):
                 raise NasError(f"--{flag.replace('_', '-')} goes with nas fs put -r LOCAL_DIR")
         return put(s, paths[0], dest, args.force, getattr(args, "verify", None) or "size",

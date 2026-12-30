@@ -140,6 +140,37 @@ assert up == [{"path": "/archive/backup/dataset/b", "create_parents": "true", "o
 lines, data, rc, _ = put(s, "-r", src, "/archive/backup", "--force")
 assert data["summary"]["sent"] == 3 and {f["action"] for f in data["files"]} == {"resend"}, data["summary"]
 
+# An opt-in checked resume verifies same-size files before any upload. A same-size conflict must leave the NAS
+# untouched, even if another local file would be new; --verify size cannot support this check.
+s_checked = session()
+src_checked = os.path.join(tempfile.mkdtemp(dir=BASE), "checked")
+os.makedirs(src_checked)
+with open(os.path.join(src_checked, "a"), "wb") as f:
+    f.write(b"alpha\n")
+assert put(s_checked, "-r", src_checked, "/archive/checked")[2] == 0
+s_checked.sent.clear()
+lines, data, rc, _ = put(s_checked, "-r", src_checked, "/archive/checked", "--check-skipped")
+assert rc == 0 and data["check_skipped"] and data["summary"]["skipped_md5_checked"] == 1, data
+assert not writes(s_checked) and sum(a == "SYNO.FileStation.MD5" and m == "start"
+                                     for a, m, _ in s_checked.sent) == 1, s_checked.sent
+s_checked.sent.clear()
+lines, data, rc, _ = put(s_checked, "-r", src_checked, "/archive/checked", "--check-skipped", "--dry-run")
+assert rc == 0 and data["dry_run"] and data["skipped_md5_checked"] == 1 and not writes(s_checked), data
+with open(os.path.join(src_checked, "a"), "wb") as f:
+    f.write(b"ALPHA\n")  # six bytes, like the NAS copy
+with open(os.path.join(src_checked, "new"), "wb") as f:
+    f.write(b"new content\n")
+s_checked.sent.clear()
+raises(NasError, put, s_checked, "-r", src_checked, "/archive/checked", "--check-skipped", want="same size but MD5 differs")
+assert not writes(s_checked) and open(s_checked.real("/archive/checked/checked/a"), "rb").read() == b"alpha\n"
+s_checked.sent.clear()
+raises(NasError, put, s_checked, "-r", src_checked, "/archive/checked", "--check-skipped", "--dry-run",
+       want="same size but MD5 differs")
+assert not writes(s_checked)
+raises(NasError, put, s_checked, "-r", src_checked, "/archive/checked", "--check-skipped", "--verify", "size",
+       want="--verify md5")
+assert put(s_checked, "-r", src_checked, "/archive/checked")[1]["summary"]["skipped"] == 1
+
 # 4. MD5 mismatch: the file is failed, its NAS copy removed, exit 1 with the retry list; the next run sends it
 s.sent.clear()
 with open(os.path.join(src, "a"), "wb") as f:

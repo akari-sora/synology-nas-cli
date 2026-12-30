@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `nas fs put -r --check-skipped` (and MCP `fs_put` `check_skipped`) compares same-size local and NAS files by MD5 before uploading. A mismatch stops the run without replacing anything; the plan and JSON summary show how many skipped files were checked.
 - `nas ransom-scan` now stops and cleans up search tasks if a later pattern fails to start, reports cleanup failures, rejects blank patterns, and searches duplicate patterns only once. Offline regressions cover partial failure and authentication errors during cleanup.
 
 What changed in each release of `nas`, newest first. Each entry is a summary; the full notes (commands, fixes, what was verified and on which hardware, known limitations) are in [`docs/releases/`](docs/releases/) from 1.4.0 on and on the [GitLab releases page](https://gitlab.com/aa22396584/synology-nas-cli/-/releases) for every version.

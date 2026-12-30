@@ -397,7 +397,8 @@ TOOLS = {
                "dest/NAME). Before sending: the share must be writable by the account and its volume must keep 5% "
                "free after the upload. Files of the same size already on the NAS are skipped (a second call "
                "resumes); a file of another size is sent again; force: true (with confirm: true) sends every file "
-               "again. Symbolic links are listed and written to dest/NAME/.nas-put-symlinks.json unless "
+               "again. check_skipped: true compares MD5 for same-size files before any upload and stops without "
+               "writing if one differs. Symbolic links are listed and written to dest/NAME/.nas-put-symlinks.json unless "
                "follow_symlinks. verify md5 (default for folders) compares the NAS's MD5 with the one computed while "
                "sending. Returns the plan; confirm: true sends. A large folder takes as long as the upload: for "
                "hours of transfer use `nas fs put -r` on the command line.",
@@ -408,11 +409,12 @@ TOOLS = {
                      "jobs": {"type": "integer", "minimum": 1, "maximum": 8,
                               "description": "uploads at a time (default 2)"},
                      "verify": {"type": "string", "enum": ["md5", "size"]},
+                     "check_skipped": {"type": "boolean", "description": "MD5-check same-size files before upload"},
                      "follow_symlinks": {"type": "boolean"},
                      "force": {"type": "boolean", "description": "send files of the same size again"},
                      "confirm": _CONFIRM}, ["local", "dest"]), WRITE,
                lambda a: ["fs", "put", a["local"], a["dest"]] + _flag(a, "recursive") + _opt(a, "jobs")
-               + _opt(a, "verify") + _flag(a, "follow_symlinks") + _flag(a, "force")
+               + _opt(a, "verify") + _flag(a, "follow_symlinks") + _flag(a, "check_skipped") + _flag(a, "force")
                + (_strict(a) if a.get("force") else _apply(a))),
     "share_list": ("Shared folders: name, File Station path, volume, the account's access (RW / RO), recycle bin, "
                    "data checksum, encryption, free space on the volume, description.", _obj(), READ, lambda a: ["share", "list"]),

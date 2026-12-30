@@ -13,6 +13,8 @@
     "jobs",
     "follow_symlinks",
     "force",
+    "check_skipped",
+    "skipped_md5_checked",
     "space",
     "folders_to_create",
     "symlinks",
@@ -50,6 +52,14 @@
     },
     "force": {
       "type": "boolean"
+    },
+    "check_skipped": {
+      "type": "boolean",
+      "description": "compare same-size local and NAS files by MD5 before uploading"
+    },
+    "skipped_md5_checked": {
+      "type": "integer",
+      "description": "same-size files checked by MD5 before the upload"
     },
     "space": {
       "type": "object",
@@ -164,6 +174,7 @@
         "sent",
         "bytes",
         "skipped",
+        "skipped_md5_checked",
         "failed",
         "seconds",
         "mb_per_s",
@@ -182,6 +193,9 @@
           "type": "integer"
         },
         "skipped": {
+          "type": "integer"
+        },
+        "skipped_md5_checked": {
           "type": "integer"
         },
         "failed": {

@@ -48,7 +48,7 @@ COMMANDS = {
     "time": (manage.time_cmd, "time zone, NTP server and the NAS clock | time set [--timezone ZONE] [--ntp SERVER]"),
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | get -r NAS_DIR "
                   "LOCAL_DIR | put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] "
-                  "[--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
+                  "[--check-skipped] [--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
     "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
                            "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
                            "--yes applies, then read back)"),
@@ -147,6 +147,8 @@ volume_status, else load_info). Then:
 --jobs N (default 2, at most 8) uploads at a time, each in its own HTTP connection on the same session.
 --verify md5 (default with -r): the MD5 of each file is computed while it is sent and compared with the MD5 the NAS
 computes (SYNO.FileStation.MD5); a mismatch removes the NAS copy and marks the file failed. --verify size: sizes only.
+--check-skipped: before any upload, compare local and NAS MD5 for every same-size file that would be skipped. If one
+differs, stop without uploading or replacing anything. Requires --verify md5; the check also runs with --dry-run.
 The next upload starts while the NAS checks the previous file (at most N checks at a time; an upload waits for one),
 so even --jobs 1 has the NAS take two streams: one upload and one MD5. An MD5 the NAS does not give (in time, or
 at all) keeps the copy and marks the file failed (not verified); the NAS gets more time for a bigger file and for
@@ -419,6 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
                                  "(default with -r), or the size only (default for one file)")
             sp.add_argument("--follow-symlinks", action="store_true",
                             help="put -r, verify -r: the content symbolic links point at instead of the links")
+            sp.add_argument("--check-skipped", action="store_true",
+                            help="put -r: MD5-check same-size files before uploading; stop on a conflict")
             sp.add_argument("--manifest", metavar="FILE",
                             help="verify -r: also write the manifest (path, size, MD5, links) to this local file")
             sp.add_argument("--dry-run", action="store_true",
