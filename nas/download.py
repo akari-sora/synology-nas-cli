@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import time
 import urllib.parse
 
 from .backends import NasError
@@ -13,6 +14,7 @@ from .ioc import clean
 from .mail import _apply
 
 TASK = "SYNO.DownloadStation.Task"
+POLL_SECONDS = 2
 
 
 def _api(s):
@@ -87,16 +89,47 @@ def _row(task):
             "url_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest() if source else None}
 
 
+def _wait(s, version, task_id, timeout):
+    started = time.monotonic()
+    polls = 0
+    while True:
+        data = need(TASK, s.call(TASK, "getinfo", version=version,
+                                 params={"id": task_id, "additional": "detail,transfer"})) or {}
+        tasks = data.get("tasks")
+        if (not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(tasks[0], dict)
+                or tasks[0].get("id") != task_id):
+            raise NasError("Download Station did not return the requested task; check 'nas download list'")
+        row = _row(tasks[0])
+        polls += 1
+        elapsed = max(0.0, time.monotonic() - started)
+        status = row["status"]
+        success = status in ("finished", "seeding")
+        timed_out = not success and status != "error" and elapsed >= timeout
+        if success or status == "error" or timed_out:
+            result = {"action": "wait", "task_id": task_id, "task": row, "success": success,
+                      "timed_out": timed_out, "polls": polls, "elapsed_seconds": round(elapsed, 1)}
+            state = "finished" if success else "failed" if status == "error" else "still running"
+            line = f"Task {clean(task_id, 64)}: {state} ({clean(str(status or 'unknown'), 32)})"
+            return [line], result, 0 if success else 1
+        time.sleep(min(POLL_SECONDS, max(0.0, timeout - elapsed)))
+
+
 def download(s, args):
     if args.action == "add":
-        if not args.url or not args.dest:
+        if args.timeout is not None or not args.url or not args.dest:
             raise NasError("download add needs URL and --dest /SHARE/folder")
         host, digest = _url(args.url)
         dest = _destination(args.dest)
+    elif args.action == "wait":
+        if (not args.url or len(args.url) > 128 or any(ord(c) < 33 or ord(c) == 127 for c in args.url)
+                or args.dest or args.dry_run or (args.timeout is not None and not 0 <= args.timeout <= 86400)):
+            raise NasError("download wait needs one task ID and optional --timeout 0..86400 (no --dest or --dry-run)")
     else:
-        if args.url or args.dest or args.dry_run:
-            raise NasError("download list takes no URL, --dest or --dry-run")
+        if args.url or args.dest or args.dry_run or args.timeout is not None:
+            raise NasError("download list takes no URL, --dest, --dry-run or --timeout")
     version = _api(s)
+    if args.action == "wait":
+        return _wait(s, version, args.url, 600 if args.timeout is None else args.timeout)
     before = _tasks(s, version)
     if args.action == "list":
         rows = [_row(task) for task in before]

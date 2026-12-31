@@ -251,6 +251,8 @@ Reihenfolge: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` 
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
 | DSM Web API direkt | `api_read`, `api_read_batch` | - |
 
+Mit `nas download wait TASK_ID --timeout 600` wartet die CLI auf einen Download-Station-Auftrag. Exitcode 0 bedeutet abgeschlossen, 1 Fehler oder Zeitüberschreitung. `--timeout 0` prüft nur einmal; die URL erscheint nicht im Ergebnis.
+
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm

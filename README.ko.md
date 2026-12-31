@@ -251,6 +251,8 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
 | DSM Web API 직접 호출 | `api_read`, `api_read_batch` | - |
 
+다운로드 스테이션 CLI에서 `nas download wait TASK_ID --timeout 600`으로 완료를 기다릴 수 있습니다. 성공 시 종료 코드는 0, 실패나 시간 초과 시 1입니다. `--timeout 0`은 한 번만 확인하며 결과에 URL을 표시하지 않습니다.
+
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm

@@ -21,6 +21,7 @@ class Session:
         self.calls = []
         self.read_fail = False
         self.registered = True
+        self.wait_states = []
 
     def call(self, api, method, params=None, version=None, timeout=None):
         self.calls.append((api, method, params, version))
@@ -38,6 +39,11 @@ class Session:
                                "additional": {"detail": {"uri": params["uri"],
                                                          "destination": params["destination"]}}})
             return {"ok": True, "data": {}}
+        if method == "getinfo":
+            assert params == {"id": "dbid_1", "additional": "detail,transfer"}
+            tasks = [dict(task, status=self.wait_states.pop(0) if self.wait_states else task["status"])
+                     for task in self.tasks if task["id"] == params["id"]]
+            return {"ok": True, "data": {"tasks": tasks}}
         raise AssertionError(method)
 
 
@@ -75,6 +81,36 @@ assert URL not in str(listed)
 for name, value in (("download-list", listed[1]), ("download-add", made[1])):
     schema = json.loads((Path(_env.ROOT) / "schemas" / (name + ".schema.json")).read_text())
     assert not validate(value, schema, schema), (name, value)
+
+# A poll is read-only, never prints the URL, and waits for the official terminal state.
+original_sleep = download.time.sleep
+download.time.sleep = lambda seconds: None
+try:
+    s.wait_states = ["waiting", "downloading", "finished"]
+    waited = run(s, "wait", "dbid_1", "--timeout", "60")
+    assert waited[2] == 0 and waited[1]["success"] and waited[1]["polls"] == 3
+    assert not waited[1]["timed_out"] and URL not in str(waited)
+    assert [c[1] for c in s.calls[-3:]] == ["getinfo"] * 3
+finally:
+    download.time.sleep = original_sleep
+schema = json.loads((Path(_env.ROOT) / "schemas/download-wait.schema.json").read_text())
+assert not validate(waited[1], schema, schema)
+s.wait_states = ["error"]
+failed = run(s, "wait", "dbid_1", "--timeout", "60")
+assert failed[2] == 1 and not failed[1]["success"] and not failed[1]["timed_out"]
+s.wait_states = ["waiting"]
+timed_out = run(s, "wait", "dbid_1", "--timeout", "0")
+assert timed_out[2] == 1 and timed_out[1]["timed_out"] and timed_out[1]["polls"] == 1
+try:
+    run(Session(), "wait", "dbid_1", "--timeout", "0")
+except NasError as e:
+    assert "did not return" in str(e)
+else:
+    raise AssertionError("missing task must fail")
+for argv in (("wait",), ("wait", "dbid_1", "--timeout", "-1"),
+             ("wait", "dbid_1", "--dest", "/Download"), ("wait", "dbid_1", "--dry-run"),
+             ("list", "--timeout", "1"), ("add", URL, "--dest", "/Download", "--timeout", "1")):
+    rejects(*argv)
 for bad in ("file:///tmp/x", "https://u:p@example.org/a", "https://example.org/a?token=secret",
             "https://example.org/a#part", "https://example.org/a,b", "https://example.org/a\nInjected",
             "http://127.0.0.1/private", "http://nas.local/file"):

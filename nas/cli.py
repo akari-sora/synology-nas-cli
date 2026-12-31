@@ -50,7 +50,7 @@ COMMANDS = {
                   "LOCAL_DIR | put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] "
                   "[--check-skipped] [--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
     "download": (download.download, "Download Station: list tasks | add one public HTTP(S) URL --dest /SHARE/folder "
-                                    "(plan; --yes creates, then checks the task list)"),
+                                    "(plan; --yes creates, then checks the task list) | wait TASK_ID [--timeout SEC]"),
     "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
                            "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
                            "--yes applies, then read back)"),
@@ -430,10 +430,11 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dry-run", action="store_true",
                             help="put, get -r: list what would be sent or fetched; change nothing")
         if name == "download":
-            sp.add_argument("action", nargs="?", choices=["list", "add"], default="list")
-            sp.add_argument("url", nargs="?", help="add: one public HTTP(S) URL without credentials or query")
+            sp.add_argument("action", nargs="?", choices=["list", "add", "wait"], default="list")
+            sp.add_argument("url", nargs="?", help="add: public HTTP(S) URL; wait: Download Station task ID")
             sp.add_argument("--dest", metavar="/SHARE/folder", help="add: NAS shared folder to save the file")
             sp.add_argument("--dry-run", action="store_true", help="add: show the plan without creating a task")
+            sp.add_argument("--timeout", type=int, metavar="SEC", help="wait: stop after 0..86400 seconds (default 600)")
         if name == "share":
             sp.add_argument("action", nargs="?", choices=["list", "create"], default="list")
             sp.add_argument("name", nargs="?", metavar="NAME",

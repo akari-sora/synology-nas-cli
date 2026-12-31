@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:download-wait",
+  "title": "nas --json download wait TASK_ID",
+  "type": "object",
+  "required": ["action", "task_id", "task", "success", "timed_out", "polls", "elapsed_seconds"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["wait"]},
+    "task_id": {"type": "string"},
+    "task": {
+      "type": "object",
+      "required": ["id", "title", "status", "size", "downloaded", "destination", "source_host", "url_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": ["string", "null"]},
+        "title": {"type": ["string", "null"]},
+        "status": {"type": ["string", "null"]},
+        "size": {"type": ["string", "integer", "null"]},
+        "downloaded": {"type": ["string", "integer", "null"]},
+        "destination": {"type": ["string", "null"]},
+        "source_host": {"type": ["string", "null"]},
+        "url_sha256": {"type": ["string", "null"]}
+      }
+    },
+    "success": {"type": "boolean"},
+    "timed_out": {"type": "boolean"},
+    "polls": {"type": "integer", "minimum": 1},
+    "elapsed_seconds": {"type": "number", "minimum": 0}
+  }
+}

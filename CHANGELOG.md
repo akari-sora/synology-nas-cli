@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `nas download wait TASK_ID [--timeout SEC]` polls one Download Station task without exposing its URL. Exit 0 means finished, exit 1 means the task failed or the wait timed out (default 600 seconds); `--timeout 0` checks once.
 - `nas download list|add` and MCP `download_list` / `download_add` manage public HTTP(S) Download Station tasks. `add` plans first, avoids an existing URL and destination, and checks the task list after creation; URLs stay out of output.
 - `nas fs verify -r` and `nas fs get -r` now ignore CLI-generated verification manifests in nested folders when checking or restoring a parent folder.
 - `nas fs put -r` now creates all destination folders before its upload workers and sends `create_parents=false`. A live DSM 7 test found that concurrent uploads into a new folder could otherwise return 414 (already exists) for one of the files.

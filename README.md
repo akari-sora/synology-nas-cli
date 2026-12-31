@@ -413,6 +413,7 @@ nas fs put -r ./dataset /archive/backup --check-skipped --dry-run   # compare sa
 nas download list                                   # Download Station tasks (URLs are hidden)
 nas download add https://downloads.example.org/tool.tar.gz --dest /Download/reuse --dry-run
 nas download add https://downloads.example.org/tool.tar.gz --dest /Download/reuse --yes
+nas download wait dbid_1 --timeout 600              # read-only; exit 0 when finished, 1 on error or timeout
 nas fs verify -r ./dataset /archive/backup --manifest dataset.json   # every file by MD5 on both sides; exit 0 = full match
 nas fs get -r /archive/backup/dataset ./restore   # the way back: resume by size, MD5, symbolic links recreated
 nas share | nas share create archive [--desc TEXT] [--recycle-bin] [--no-checksum]   # plan; --yes creates it, read back
@@ -519,7 +520,7 @@ nas docker ps | images | projects | logs CONTAINER | project get|build|start|sto
 nas fs ls [PATH] | fs mkdir PATH | fs get PATH [LOCAL | -o FILE] [--secret] | fs put LOCAL_FILE DEST_DIR | fs rm PATH --yes   # File Station
 nas fs put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] [--check-skipped] [--follow-symlinks] [--dry-run]   # folder tree; optionally MD5-check skipped files
 nas fs verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | fs get -r NAS_DIR LOCAL_DIR [--dry-run]   # full MD5 check (exit 0 = match); restore
-nas download list | download add PUBLIC_HTTP_URL --dest /SHARE/folder [--dry-run|--yes]   # NAS fetches into a shared folder
+nas download list | download add PUBLIC_HTTP_URL --dest /SHARE/folder [--dry-run|--yes] | download wait TASK_ID [--timeout SEC]   # NAS fetches into a shared folder; wait checks completion
 nas share [list] | share create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] [--dry-run]   # shared folders
 nas cert [list] | cert import --key F --cert F [--chain F] [--desc T] [--replace ID] [--assign SUB] | cert assign ID --subscriber S|--service S:V | cert delete ID   # certificates
 nas firewall [list] | firewall allow PORTS --name NAME [--proto tcp|udp] [--from all|CIDR] | firewall remove NAME [--force-firewall]   # firewall rules
@@ -557,7 +558,7 @@ nas mcp [--auto-confirm]                                      # MCP server on st
 - [`docs/ALERTS.md`](docs/ALERTS.md) — Alert codes, webhook payload, receivers, and deployment (`alert-deploy`, manual DSM task, cron/launchd).
 - [`docs/DSM-API-NOTES.md`](docs/DSM-API-NOTES.md) — DSM 7 Web API quirks and parameter encoding rules relied on by `nas`.
 - [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — CLI and MCP `_meta.exit_code` definitions (`0`–`7`, `130`).
-- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `fs-put`, `fs-put-tree`, `fs-verify`, `fs-get-tree`, `download-add`, `download-list`, `share-list`, `share-create`, `cert-list`, `cert-change`, `firewall`, `firewall-change`, `security`, `security-change`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, and `api-batch`.
+- [`schemas/`](schemas/) — JSON Schemas for `incident`, `incident-fix`, `incident-contain`, `incident-rescue`, `alert`, `status`, `health`, `storage`, `beep`, `discover`, `whoami`, `docker-ps`, `docker-images`, `docker-projects`, `docker-project`, `docker-stream`, `docker-logs`, `docker-project-update`, `fs-ls`, `fs-get`, `fs-put`, `fs-put-tree`, `fs-verify`, `fs-get-tree`, `download-add`, `download-list`, `download-wait`, `share-list`, `share-create`, `cert-list`, `cert-change`, `firewall`, `firewall-change`, `security`, `security-change`, `root-exec`, `net-change`, `time`, `task-list`, `mail-status`, `mail-queue`, `mail-log`, `mail-quarantine`, `mail-change`, `mail-config`, `mail-dkim`, `mail-dns`, `mail-blacklist`, `mail-verify`, and `api-batch`.
 - [`llms.txt`](llms.txt) — Entry-point index for LLM agents.
 - [`CHANGELOG.md`](CHANGELOG.md) — What changed in each release. [`SECURITY.md`](SECURITY.md) — How to report a vulnerability and the safeguards the code keeps. [`CONTRIBUTING.md`](CONTRIBUTING.md) — Tests, conventions and the checklist for a new command.
 

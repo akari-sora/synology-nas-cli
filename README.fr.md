@@ -243,6 +243,8 @@ Ordre : `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `q
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |
 | API Web DSM directe | `api_read`, `api_read_batch` | - |
 
+La CLI attend une tâche Download Station avec `nas download wait TASK_ID --timeout 600`. Le code de sortie est 0 si elle est terminée, 1 en cas d'erreur ou de délai dépassé. `--timeout 0` vérifie une seule fois ; l'URL n'apparaît pas dans le résultat.
+
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp --auto-confirm
