@@ -252,7 +252,7 @@ Reihenfolge: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` 
 | DSM Web API direkt | `api_read`, `api_read_batch` | - |
 
 Mit `nas download wait TASK_ID --timeout 600` wartet die CLI auf einen Download-Station-Auftrag. Exitcode 0 bedeutet abgeschlossen, 1 Fehler oder Zeitüberschreitung. `--timeout 0` prüft nur einmal; die URL erscheint nicht im Ergebnis.
-`nas download fetch URL --dest /Download/reuse --yes --timeout 600` verwendet einen Auftrag mit derselben URL und demselben Ziel erneut oder erstellt ihn und wartet auf den Abschluss. `--dry-run` zeigt nur den Plan. Der abgeschlossene Auftrag bestätigt keinen Datei-Hash.
+`nas download fetch URL --dest /Download/reuse --yes --timeout 600` verwendet einen Auftrag mit derselben URL und demselben Ziel erneut oder erstellt ihn und wartet auf den Abschluss. Mit `--file /Download/reuse/file --sha256 HEX` wird die NAS-Datei ohne lokale Kopie gestreamt und per SHA-256 geprüft; eine fehlende Datei oder ein abweichender Hash liefert Exitcode 1. Ohne diese Optionen bestätigt der abgeschlossene Auftrag weder die Datei noch ihren Hash.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp

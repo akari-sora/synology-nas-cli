@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import ipaddress
+import re
 import time
 import urllib.parse
 
@@ -119,36 +120,74 @@ def _fetch(s, args):
     """Reuse or create one task, then wait without submitting the URL twice."""
     if args.timeout is not None and not 0 <= args.timeout <= 86400:
         raise NasError("download fetch --timeout must be 0..86400 seconds")
+    if bool(args.sha256) != bool(args.file):
+        raise NasError("download fetch --sha256 needs --file /SHARE/folder/file (and vice versa)")
+    verify_path = None
+    if args.sha256:
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", args.sha256):
+            raise NasError("download fetch --sha256 needs 64 hexadecimal digits")
+        if not args.file.startswith("/"):
+            raise NasError("download fetch --file needs an absolute NAS path")
+        dest = "/" + _destination(args.dest)
+        verify_path = "/" + _destination(args.file)
+        if not verify_path.startswith(dest + "/"):
+            raise NasError("download fetch --file must be inside --dest")
     add_args = copy.copy(args)
     add_args.action = "add"
     add_args.timeout = None
+    add_args.file = add_args.sha256 = None
     result = download(s, add_args)
     lines, add_data = result[:2]
     code = result[2] if len(result) > 2 else 0
-    data = {"action": "fetch", "add": add_data, "wait": None}
+    data = {"action": "fetch", "add": add_data, "wait": None, "verify": None}
+    if verify_path:
+        lines = lines + [f"After completion, check SHA-256 of {clean(verify_path, 512)}"]
     if code or args.dry_run:
         return lines, data, code
     task_id = add_data.get("task_id") or add_data.get("existing_task")
     if not task_id:
         return lines + ["Task ID was not confirmed; check 'nas download list' before trying again"], data, 1
     waited, data["wait"], code = _wait(s, _api(s), task_id, 600 if args.timeout is None else args.timeout)
-    return lines + waited, data, code
+    lines += waited
+    if code or not verify_path:
+        return lines, data, code
+    task = data["wait"]["task"]
+    if (str(task.get("destination") or "").strip("/") != add_data["destination"]
+            or task.get("url_sha256") != add_data["url_sha256"]):
+        return lines + ["Task source or destination changed while waiting; file was not verified"], data, 1
+    backend = getattr(s, "backend", None)
+    if not callable(getattr(backend, "download_to", None)):
+        raise NasError("SHA-256 verification needs the password backend's File Station download")
+    digest = hashlib.sha256()
+    expected = args.sha256.lower()
+    try:
+        size = backend.download_to(verify_path, None, on_chunk=digest.update)
+    except (NasError, OSError) as exc:
+        data["verify"] = {"path": verify_path, "expected_sha256": expected, "actual_sha256": None,
+                          "bytes": None, "match": False, "error": clean(str(exc), 200)}
+        return lines + ["File Station could not read the requested file for SHA-256 verification"], data, 1
+    actual = digest.hexdigest()
+    matched = actual == expected
+    data["verify"] = {"path": verify_path, "expected_sha256": expected, "actual_sha256": actual,
+                      "bytes": size, "match": matched}
+    return lines + [f"SHA-256 {'matches' if matched else 'differs'} for {clean(verify_path, 512)}"], data, 0 if matched else 1
 
 
 def download(s, args):
     if args.action == "fetch":
         return _fetch(s, args)
     if args.action == "add":
-        if args.timeout is not None or not args.url or not args.dest:
+        if args.timeout is not None or args.sha256 or args.file or not args.url or not args.dest:
             raise NasError("download add needs URL and --dest /SHARE/folder")
         host, digest = _url(args.url)
         dest = _destination(args.dest)
     elif args.action == "wait":
         if (not args.url or len(args.url) > 128 or any(ord(c) < 33 or ord(c) == 127 for c in args.url)
-                or args.dest or args.dry_run or (args.timeout is not None and not 0 <= args.timeout <= 86400)):
+                or args.dest or args.dry_run or args.sha256 or args.file
+                or (args.timeout is not None and not 0 <= args.timeout <= 86400)):
             raise NasError("download wait needs one task ID and optional --timeout 0..86400 (no --dest or --dry-run)")
     else:
-        if args.url or args.dest or args.dry_run or args.timeout is not None:
+        if args.url or args.dest or args.dry_run or args.timeout is not None or args.sha256 or args.file:
             raise NasError("download list takes no URL, --dest, --dry-run or --timeout")
     version = _api(s)
     if args.action == "wait":

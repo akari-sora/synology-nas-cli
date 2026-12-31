@@ -51,7 +51,8 @@ COMMANDS = {
                   "[--check-skipped] [--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
     "download": (download.download, "Download Station: list tasks | add one public HTTP(S) URL --dest /SHARE/folder "
                                     "(plan; --yes creates, then checks the task list) | wait TASK_ID [--timeout SEC] "
-                                    "| fetch URL --dest /SHARE/folder [--timeout SEC] (reuse/add, then wait)"),
+                                    "| fetch URL --dest /SHARE/folder [--timeout SEC] [--file /SHARE/folder/file --sha256 HEX] "
+                                    "(reuse/add, wait, optionally verify bytes)"),
     "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
                            "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
                            "--yes applies, then read back)"),
@@ -436,6 +437,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dest", metavar="/SHARE/folder", help="add/fetch: NAS shared folder to save the file")
             sp.add_argument("--dry-run", action="store_true", help="add/fetch: show the plan without creating a task")
             sp.add_argument("--timeout", type=int, metavar="SEC", help="wait/fetch: stop after 0..86400 seconds (default 600)")
+            sp.add_argument("--file", metavar="/SHARE/folder/file", help="fetch --sha256: exact NAS file to verify")
+            sp.add_argument("--sha256", metavar="HEX", help="fetch: stream --file back to check its SHA-256 without a local copy")
         if name == "share":
             sp.add_argument("action", nargs="?", choices=["list", "create"], default="list")
             sp.add_argument("name", nargs="?", metavar="NAME",

@@ -12,6 +12,7 @@ returned, printed, or written anywhere.
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import http.client
 import json
 import os
@@ -747,9 +748,8 @@ class PasswordBackend:
             return {"ok": True, "data": r.get("data"), "version": version}
         return {"ok": False, "error": r.get("error"), "version": version}
 
-    def download_to(self, fs_path: str, local_path: str, timeout: float = 600, on_chunk=None) -> int:
-        """Stream one File Station file (e.g. /share/dir/file) to a new local file (mode 600). Returns bytes.
-        on_chunk(bytes) sees each block as it is written; an exception it raises stops the download."""
+    def download_to(self, fs_path: str, local_path: str | None, timeout: float = 600, on_chunk=None) -> int:
+        """Stream one File Station file to a new mode-600 file; None writes no local copy."""
         if not self._sid:
             self.login()
         origin = self.select_origin()
@@ -764,13 +764,14 @@ class PasswordBackend:
             first = r.read(1 << 20)
             if ctype.startswith("application/json") and first.lstrip().startswith(b'{"error"'):
                 raise NasError(f"download {fs_path}: {first[:200].decode('utf-8', 'replace')}")
-            fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as out:
+            fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600) if local_path is not None else None
+            with os.fdopen(fd, "wb") if fd is not None else contextlib.nullcontext() as out:
                 block = first
                 while block:
                     if on_chunk is not None:
                         on_chunk(block)
-                    out.write(block)
+                    if out is not None:
+                        out.write(block)
                     n += len(block)
                     block = r.read(1 << 20)
         return n

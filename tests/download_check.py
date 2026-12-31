@@ -1,6 +1,8 @@
 """Offline Download Station contract: plan, create, dedupe, read-back and MCP confirmation."""
 
 import json
+import hashlib
+import copy
 from pathlib import Path
 
 import _env
@@ -118,6 +120,65 @@ reused = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--yes", "--timeout", "0
 assert reused[2] == 0 and reused[1]["add"]["existing_task"] == "dbid_1"
 assert [c[1] for c in fresh.calls].count("create") == 1
 assert not validate(reused[1], fetch_schema, fetch_schema)
+
+# An optional expected hash reads the explicit File Station file as a stream;
+# no local copy is made and the task's source/destination must still match.
+PAYLOAD = b"one reusable public package\n"
+SHA = hashlib.sha256(PAYLOAD).hexdigest()
+FILE = "/Download/reuse/tool.tar.gz"
+
+
+class Stream:
+    def __init__(self, content=PAYLOAD, error=None):
+        self.content, self.error, self.paths = content, error, []
+
+    def download_to(self, path, local_path, on_chunk=None, timeout=600):
+        self.paths.append((path, local_path))
+        if self.error:
+            raise NasError(self.error)
+        for chunk in (self.content[:7], self.content[7:]):
+            on_chunk(chunk)
+        return len(self.content)
+
+
+fresh.backend = Stream()
+fresh.wait_states = ["finished"]
+verified = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--file", FILE,
+               "--sha256", SHA, "--yes", "--timeout", "0")
+assert verified[2] == 0 and verified[1]["verify"] == {"path": FILE, "expected_sha256": SHA,
+                                                       "actual_sha256": SHA, "bytes": len(PAYLOAD), "match": True}
+assert fresh.backend.paths == [(FILE, None)] and not validate(verified[1], fetch_schema, fetch_schema)
+fresh.backend = Stream(b"wrong content")
+fresh.wait_states = ["finished"]
+mismatch = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--file", FILE,
+               "--sha256", SHA, "--yes", "--timeout", "0")
+assert mismatch[2] == 1 and not mismatch[1]["verify"]["match"]
+assert not validate(mismatch[1], fetch_schema, fetch_schema)
+fresh.backend = Stream(error="file not found")
+fresh.wait_states = ["finished"]
+missing_file = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--file", FILE,
+                   "--sha256", SHA, "--yes", "--timeout", "0")
+assert missing_file[2] == 1 and missing_file[1]["verify"]["error"] == "file not found"
+assert not validate(missing_file[1], fetch_schema, fetch_schema)
+fresh.backend = Stream()
+fresh.wait_states = ["finished"]
+normal_call = fresh.call
+def changed_destination(api, method, params=None, version=None, timeout=None):
+    result = copy.deepcopy(normal_call(api, method, params, version, timeout))
+    if method == "getinfo":
+        result["data"]["tasks"][0]["additional"]["detail"]["destination"] = "Other"
+    return result
+fresh.call = changed_destination
+moved = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--file", FILE,
+            "--sha256", SHA, "--yes", "--timeout", "0")
+assert moved[2] == 1 and moved[1]["verify"] is None and not fresh.backend.paths
+fresh.call = normal_call
+
+planned_hash = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--file", FILE,
+                   "--sha256", SHA, "--dry-run")
+assert planned_hash[2] == 0 and planned_hash[1]["verify"] is None
+assert any("SHA-256" in line for line in planned_hash[0])
+assert not fresh.backend.paths and not validate(planned_hash[1], fetch_schema, fetch_schema)
 fresh.wait_states = ["error"]
 fetch_failed = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--yes", "--timeout", "0")
 assert fetch_failed[2] == 1 and fetch_failed[1]["wait"]["task"]["status"] == "error"
@@ -139,7 +200,14 @@ else:
 for argv in (("wait",), ("wait", "dbid_1", "--timeout", "-1"),
              ("wait", "dbid_1", "--dest", "/Download"), ("wait", "dbid_1", "--dry-run"),
              ("list", "--timeout", "1"), ("add", URL, "--dest", "/Download", "--timeout", "1"),
-             ("fetch", URL, "--dest", "/Download", "--timeout", "-1")):
+             ("fetch", URL, "--dest", "/Download", "--timeout", "-1"),
+             ("fetch", URL, "--dest", "/Download", "--sha256", SHA),
+             ("fetch", URL, "--dest", "/Download", "--file", FILE),
+             ("fetch", URL, "--dest", "/Download", "--file", FILE, "--sha256", "bad"),
+             ("fetch", URL, "--dest", "/Download", "--file", "/other/file", "--sha256", SHA),
+             ("add", URL, "--dest", "/Download", "--sha256", SHA),
+             ("wait", "dbid_1", "--file", FILE),
+             ("list", "--sha256", SHA)):
     rejects(*argv)
 for bad in ("file:///tmp/x", "https://u:p@example.org/a", "https://example.org/a?token=secret",
             "https://example.org/a#part", "https://example.org/a,b", "https://example.org/a\nInjected",

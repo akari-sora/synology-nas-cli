@@ -252,7 +252,7 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 | DSM Web API 직접 호출 | `api_read`, `api_read_batch` | - |
 
 다운로드 스테이션 CLI에서 `nas download wait TASK_ID --timeout 600`으로 완료를 기다릴 수 있습니다. 성공 시 종료 코드는 0, 실패나 시간 초과 시 1입니다. `--timeout 0`은 한 번만 확인하며 결과에 URL을 표시하지 않습니다.
-`nas download fetch URL --dest /Download/reuse --yes --timeout 600`은 같은 URL과 저장 위치의 작업을 재사용하거나 새로 만들고 완료될 때까지 기다립니다. `--dry-run`은 계획만 보여 줍니다. 작업 완료 상태는 파일 해시 검증을 뜻하지 않습니다.
+`nas download fetch URL --dest /Download/reuse --yes --timeout 600`은 같은 URL과 저장 위치의 작업을 재사용하거나 새로 만들고 완료될 때까지 기다립니다. `--file /Download/reuse/file --sha256 HEX`를 추가하면 로컬 사본 없이 NAS 파일을 스트리밍하여 SHA-256을 확인합니다. 파일이 없거나 해시가 다르면 종료 코드 1입니다. 지정하지 않으면 작업 완료만으로 파일 존재나 해시를 확인할 수 없습니다.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp

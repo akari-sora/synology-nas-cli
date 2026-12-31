@@ -244,7 +244,7 @@ JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.sc
 | 原始 DSM Web API | `api_read`、`api_read_batch` | - |
 
 下载站 CLI 可用 `nas download wait TASK_ID --timeout 600` 等待任务完成；成功退出码为 0，失败或超时为 1，`--timeout 0` 只检查一次。结果不显示下载网址。
-要一次完成排队和等待，可用 `nas download fetch URL --dest /Download/reuse --yes --timeout 600`；相同网址和目标目录会沿用原任务。`--dry-run` 只显示计划；下载站报告完成不代表文件哈希已验证。
+要一次完成排队和等待，可用 `nas download fetch URL --dest /Download/reuse --yes --timeout 600`；相同网址和目标目录会沿用原任务。加 `--file /Download/reuse/文件名 --sha256 HEX` 可串流读回 NAS 文件核对 SHA-256，不留本地副本；文件不存在或哈希不符时退出码为 1。不加这两项时，下载站报告完成不代表文件仍在或哈希正确。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp

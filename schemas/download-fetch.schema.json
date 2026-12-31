@@ -3,7 +3,7 @@
   "$id": "urn:synology-nas-cli:schema:download-fetch",
   "title": "nas --json download fetch URL --dest /SHARE/folder",
   "type": "object",
-  "required": ["action", "add", "wait"],
+  "required": ["action", "add", "wait", "verify"],
   "additionalProperties": false,
   "properties": {
     "action": {"type": "string", "enum": ["fetch"]},
@@ -23,6 +23,24 @@
         "verified": {"type": "boolean"},
         "verify_error": {"type": "string"}
       }
+    },
+    "verify": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["path", "expected_sha256", "actual_sha256", "bytes", "match"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {"type": "string"},
+            "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "actual_sha256": {"type": ["string", "null"]},
+            "bytes": {"type": ["integer", "null"], "minimum": 0},
+            "match": {"type": "boolean"},
+            "error": {"type": "string"}
+          }
+        }
+      ]
     },
     "wait": {
       "oneOf": [
