@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import ipaddress
 import time
@@ -114,7 +115,29 @@ def _wait(s, version, task_id, timeout):
         time.sleep(min(POLL_SECONDS, max(0.0, timeout - elapsed)))
 
 
+def _fetch(s, args):
+    """Reuse or create one task, then wait without submitting the URL twice."""
+    if args.timeout is not None and not 0 <= args.timeout <= 86400:
+        raise NasError("download fetch --timeout must be 0..86400 seconds")
+    add_args = copy.copy(args)
+    add_args.action = "add"
+    add_args.timeout = None
+    result = download(s, add_args)
+    lines, add_data = result[:2]
+    code = result[2] if len(result) > 2 else 0
+    data = {"action": "fetch", "add": add_data, "wait": None}
+    if code or args.dry_run:
+        return lines, data, code
+    task_id = add_data.get("task_id") or add_data.get("existing_task")
+    if not task_id:
+        return lines + ["Task ID was not confirmed; check 'nas download list' before trying again"], data, 1
+    waited, data["wait"], code = _wait(s, _api(s), task_id, 600 if args.timeout is None else args.timeout)
+    return lines + waited, data, code
+
+
 def download(s, args):
+    if args.action == "fetch":
+        return _fetch(s, args)
     if args.action == "add":
         if args.timeout is not None or not args.url or not args.dest:
             raise NasError("download add needs URL and --dest /SHARE/folder")

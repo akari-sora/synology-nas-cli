@@ -244,6 +244,7 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 | DSM Web API の直接呼び出し | `api_read`、`api_read_batch` | - |
 
 ダウンロードステーションの CLI では `nas download wait TASK_ID --timeout 600` で完了を待てます。成功時は終了コード 0、失敗またはタイムアウト時は 1 です。`--timeout 0` は一度だけ確認します。結果に URL は表示されません。
+`nas download fetch URL --dest /Download/reuse --yes --timeout 600` は同じ URL と保存先のタスクを再利用または作成し、完了まで待ちます。`--dry-run` は計画のみを表示します。完了は Download Station の状態であり、ファイルのハッシュ検証ではありません。
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp

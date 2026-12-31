@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `nas download fetch URL --dest /SHARE/folder [--timeout SEC]` combines the existing plan/create-or-reuse step with a read-only completion wait. It creates a task only with `--yes`, reports a failed or timed-out task as exit 1, and keeps the URL out of output. JSON has a `download-fetch` schema.
 - `nas download wait TASK_ID [--timeout SEC]` polls one Download Station task without exposing its URL. Exit 0 means finished, exit 1 means the task failed or the wait timed out (default 600 seconds); `--timeout 0` checks once.
 - `nas download list|add` and MCP `download_list` / `download_add` manage public HTTP(S) Download Station tasks. `add` plans first, avoids an existing URL and destination, and checks the task list after creation; URLs stay out of output.
 - `nas fs verify -r` and `nas fs get -r` now ignore CLI-generated verification manifests in nested folders when checking or restoring a parent folder.

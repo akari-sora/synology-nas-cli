@@ -244,6 +244,7 @@ Ordre : `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `q
 | API Web DSM directe | `api_read`, `api_read_batch` | - |
 
 La CLI attend une tâche Download Station avec `nas download wait TASK_ID --timeout 600`. Le code de sortie est 0 si elle est terminée, 1 en cas d'erreur ou de délai dépassé. `--timeout 0` vérifie une seule fois ; l'URL n'apparaît pas dans le résultat.
+`nas download fetch URL --dest /Download/reuse --yes --timeout 600` réutilise ou crée la tâche pour la même URL et destination, puis attend sa fin. `--dry-run` montre seulement le plan. La fin de la tâche ne vérifie pas l'empreinte du fichier.
 
 ```bash
 claude mcp add synology-nas --scope user -- /path/to/synology-nas-cli/bin/nas mcp

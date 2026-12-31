@@ -95,6 +95,35 @@ finally:
     download.time.sleep = original_sleep
 schema = json.loads((Path(_env.ROOT) / "schemas/download-wait.schema.json").read_text())
 assert not validate(waited[1], schema, schema)
+
+# One command plans, creates once, then polls that exact task. A second call
+# reuses the task instead of starting another download.
+fetch_schema = json.loads((Path(_env.ROOT) / "schemas/download-fetch.schema.json").read_text())
+fresh = Session()
+planned = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--dry-run")
+assert planned[2] == 0 and planned[1]["add"]["dry_run"] and planned[1]["wait"] is None
+assert not any(c[1] == "create" for c in fresh.calls)
+assert not validate(planned[1], fetch_schema, fetch_schema)
+unconfirmed = run(fresh, "fetch", URL, "--dest", "/" + DEST)
+assert unconfirmed[2] == 3 and unconfirmed[1]["wait"] is None
+assert not any(c[1] == "create" for c in fresh.calls)
+fresh.wait_states = ["finished"]
+fetched = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--yes", "--timeout", "0")
+assert fetched[2] == 0 and fetched[1]["add"]["task_id"] == "dbid_1"
+assert fetched[1]["wait"]["success"] and fetched[1]["wait"]["polls"] == 1
+assert [c[1] for c in fresh.calls].count("create") == 1 and URL not in str(fetched)
+assert not validate(fetched[1], fetch_schema, fetch_schema)
+fresh.wait_states = ["finished"]
+reused = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--yes", "--timeout", "0")
+assert reused[2] == 0 and reused[1]["add"]["existing_task"] == "dbid_1"
+assert [c[1] for c in fresh.calls].count("create") == 1
+assert not validate(reused[1], fetch_schema, fetch_schema)
+fresh.wait_states = ["error"]
+fetch_failed = run(fresh, "fetch", URL, "--dest", "/" + DEST, "--yes", "--timeout", "0")
+assert fetch_failed[2] == 1 and fetch_failed[1]["wait"]["task"]["status"] == "error"
+assert [c[1] for c in fresh.calls].count("create") == 1
+assert not validate(fetch_failed[1], fetch_schema, fetch_schema)
+
 s.wait_states = ["error"]
 failed = run(s, "wait", "dbid_1", "--timeout", "60")
 assert failed[2] == 1 and not failed[1]["success"] and not failed[1]["timed_out"]
@@ -109,7 +138,8 @@ else:
     raise AssertionError("missing task must fail")
 for argv in (("wait",), ("wait", "dbid_1", "--timeout", "-1"),
              ("wait", "dbid_1", "--dest", "/Download"), ("wait", "dbid_1", "--dry-run"),
-             ("list", "--timeout", "1"), ("add", URL, "--dest", "/Download", "--timeout", "1")):
+             ("list", "--timeout", "1"), ("add", URL, "--dest", "/Download", "--timeout", "1"),
+             ("fetch", URL, "--dest", "/Download", "--timeout", "-1")):
     rejects(*argv)
 for bad in ("file:///tmp/x", "https://u:p@example.org/a", "https://example.org/a?token=secret",
             "https://example.org/a#part", "https://example.org/a,b", "https://example.org/a\nInjected",
@@ -136,6 +166,10 @@ class LostRead(Session):
 
 lost = run(LostRead(), "add", URL, "--dest", "/Download/reuse", "--yes")
 assert lost[2] == 1 and lost[1]["applied"] and "verify_error" in lost[1]
+lost_fetch = run(LostRead(), "fetch", URL, "--dest", "/Download/reuse", "--yes")
+assert lost_fetch[2] == 1 and lost_fetch[1]["add"]["applied"]
+assert lost_fetch[1]["wait"] is None
+assert not validate(lost_fetch[1], fetch_schema, fetch_schema)
 
 m = Session()
 tools = {t["name"]: t for t in mcp.tool_list()}
