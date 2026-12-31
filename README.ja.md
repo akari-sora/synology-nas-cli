@@ -228,7 +228,7 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 
 ### MCP サーバー（`nas mcp`）
 
-`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、71 個のツールを公開します。各ツールには読み取り専用か書き込みかの注釈が付いているため、クライアントは変更を伴うツールを呼び出す前に確認できます。
+`nas mcp` は stdio 上で Model Context Protocol サーバー（JSON-RPC 2.0、プロトコルバージョン `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）を実行し、73 個のツールを公開します。各ツールには読み取り専用か書き込みかの注釈が付いているため、クライアントは変更を伴うツールを呼び出す前に確認できます。
 
 | 分野 | 読み取り | 変更を伴う |
 |---|---|---|
@@ -237,6 +237,7 @@ JSON スキーマ: [`schemas/incident-rescue.schema.json`](schemas/incident-resc
 | インシデントとアラート | `alert`、`incident_audit` | `incident_fix` |
 | コンテナ（Container Manager） | `docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs` | `docker_project_update` |
 | ファイルと共有フォルダ（File Station） | `fs_ls`、`share_list` | `fs_get`（NAS ではなく、このコンピューターにファイルを 1 つ書き込みます）、`fs_put`、`share_create` |
+| ダウンロードステーション | `download_list` | `download_add` |
 | 証明書 | `cert_list` | `cert_import`、`cert_assign`、`cert_delete` |
 | ファイアウォールとセキュリティ設定 | `firewall_list`、`security_show` | - |
 | MailPlus Server | `mail_status`、`mail_queue`、`mail_log`、`mail_quarantine`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_dkim`、`mail_dns`、`mail_verify`、`mail_blacklist_check` | `mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim_set`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_verify_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_send_test` |

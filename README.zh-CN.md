@@ -228,7 +228,7 @@ JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.sc
 
 ### MCP 服务器（`nas mcp`）
 
-`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 71 个工具。每个工具都标注为只读或写入，客户端可以在调用会更改内容的工具前先询问：
+`nas mcp` 通过标准输入输出（stdio）运行 Model Context Protocol 服务器（JSON-RPC 2.0；支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 73 个工具。每个工具都标注为只读或写入，客户端可以在调用会更改内容的工具前先询问：
 
 | 范围 | 读取 | 会更改内容 |
 |---|---|---|
@@ -237,6 +237,7 @@ JSON Schema：[`schemas/incident-rescue.schema.json`](schemas/incident-rescue.sc
 | 安全事件与警报 | `alert`、`incident_audit` | `incident_fix` |
 | 容器（Container Manager） | `docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs` | `docker_project_update` |
 | 文件与共享文件夹（File Station） | `fs_ls`、`share_list` | `fs_get`（在本机写入一个文件，不会写入 NAS）、`fs_put`、`share_create` |
+| 下载站 | `download_list` | `download_add` |
 | 证书 | `cert_list` | `cert_import`、`cert_assign`、`cert_delete` |
 | 防火墙与安全设置 | `firewall_list`、`security_show` | - |
 | MailPlus Server | `mail_status`、`mail_queue`、`mail_log`、`mail_quarantine`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_dkim`、`mail_dns`、`mail_verify`、`mail_blacklist_check` | `mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim_set`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_verify_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_send_test` |

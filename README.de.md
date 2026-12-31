@@ -236,7 +236,7 @@ Reihenfolge: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` 
 
 ### MCP-Server (`nas mcp`)
 
-`nas mcp` startet einen Model-Context-Protocol-Server über stdio (JSON-RPC 2.0; Protokollversionen `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) mit 71 Werkzeugen. Jedes Werkzeug ist als nur lesend oder als schreibend gekennzeichnet, sodass ein Client nachfragen kann, bevor er eines aufruft, das etwas ändert:
+`nas mcp` startet einen Model-Context-Protocol-Server über stdio (JSON-RPC 2.0; Protokollversionen `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) mit 73 Werkzeugen. Jedes Werkzeug ist als nur lesend oder als schreibend gekennzeichnet, sodass ein Client nachfragen kann, bevor er eines aufruft, das etwas ändert:
 
 | Bereich | Lesen | Ändert etwas |
 |---|---|---|
@@ -245,6 +245,7 @@ Reihenfolge: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` 
 | Vorfall und Warnmeldungen | `alert`, `incident_audit` | `incident_fix` |
 | Container (Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
 | Dateien und freigegebene Ordner (File Station) | `fs_ls`, `share_list` | `fs_get` (schreibt eine Datei auf diesem Computer, nie auf dem NAS), `fs_put`, `share_create` |
+| Download Station | `download_list` | `download_add` |
 | Zertifikate | `cert_list` | `cert_import`, `cert_assign`, `cert_delete` |
 | Firewall und Sicherheitseinstellungen | `firewall_list`, `security_show` | - |
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |

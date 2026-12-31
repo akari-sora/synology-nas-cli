@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:synology-nas-cli:schema:download-add",
+  "title": "nas --json download add URL --dest /SHARE/folder",
+  "type": "object",
+  "required": ["action", "destination", "source_host", "url_sha256", "existing_task", "applied", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["add"]},
+    "destination": {"type": "string"},
+    "source_host": {"type": "string"},
+    "url_sha256": {"type": "string"},
+    "existing_task": {"type": ["string", "null"]},
+    "applied": {"type": "boolean"},
+    "dry_run": {"type": "boolean"},
+    "task_id": {"type": ["string", "null"]},
+    "verified": {"type": "boolean"},
+    "verify_error": {"type": "string"}
+  }
+}

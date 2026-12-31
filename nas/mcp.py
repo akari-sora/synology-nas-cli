@@ -4,7 +4,7 @@ JSON-RPC 2.0, one message per line on stdin/stdout (stdout carries nothing else;
 stderr). Each tool runs the matching `nas` command with the same arguments and returns the same JSON
 as `nas --json <command>` as text content; `_meta.exit_code` is the exit status the command would
 have. Prompts answer with exit code 3 (`--no-input`). The write tools (`incident_fix`, `fs_put`,
-`share_create`, `cert_import`, `cert_assign`, `cert_delete` and the `mail_*` tools annotated WRITE) return the plan,
+`share_create`, `download_add`, `cert_import`, `cert_assign`, `cert_delete` and the `mail_*` tools annotated WRITE) return the plan,
 or apply it when the call has `"confirm": true`, or omits `confirm` on a server started with `--auto-confirm`;
 `"confirm": false` is always a dry run. `mail_queue_flush` / `mail_queue_delete` with `"all": true`,
 `mail_quarantine_release` with `"kind": "virus"`, `fs_put` with `"force": true`, `cert_import` with `replace` and
@@ -36,7 +36,7 @@ INSTRUCTIONS = (
     "{missing: [{field, why, ask_user}]} for anything a person provides. Results are the JSON of `nas --json "
     "<command>`; _meta.exit_code is the CLI exit status (0 ok, 1 findings/failure, 3 input needed, 4 login failed, "
     "5 AutoBlock, 6 unreachable, 7 certificate changed). Write tools (incident_fix, mail_queue_flush, "
-    "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update, fs_put, "
+    "mail_queue_delete, mail_quarantine_release, mail_quarantine_delete, mail_antispam_update, fs_put, download_add, "
     "share_create, cert_import, cert_assign, cert_delete) return the plan; "
     "confirm: true applies it, confirm: false is always a dry run, and a call without confirm applies it only on a "
     "server started with --auto-confirm (mail_queue_flush / mail_queue_delete with all: true, "
@@ -211,6 +211,17 @@ TOOLS = {
               "size, time, owner, mode and whether an ACL applies.",
               _obj({"path": {"type": "string", "description": "File Station path, e.g. /docker/app"}}), READ,
               lambda a: ["fs", "ls"] + ([a["path"]] if a.get("path") else [])),
+    "download_list": ("List Download Station tasks without exposing their URLs. Returns task id, status, "
+                      "destination, source host and a URL SHA-256 fingerprint.", _obj(), READ,
+                      lambda a: ["download", "list"]),
+    "download_add": ("Ask Download Station to fetch one public HTTP(S) URL into a NAS shared folder. "
+                     "A task with the same URL and destination is reused. The URL must have no embedded "
+                     "credentials or query. Returns a plan unless confirm: true (or --auto-confirm) applies it.",
+                     _obj({"url": {"type": "string", "minLength": 1},
+                           "dest": {"type": "string", "minLength": 1,
+                                    "description": "NAS shared folder path, e.g. /Download/archive"},
+                           "confirm": _CONFIRM}, ["url", "dest"]), WRITE,
+                     lambda a: ["download", "add", a["url"], "--dest", a["dest"]] + _apply(a)),
     "mail_status": ("MailPlus Server in one call: package and setup state, servers and cluster health, SMTP / "
                     "IMAP / POP3 settings, host name, message size limit, domains, licenses in use, queue size, "
                     "anti-spam and anti-virus status with threat counts, and the server's own diagnosis. problems "
@@ -514,7 +525,8 @@ def tool_list() -> list:
 
 
 # tool -> arguments whose strings become positional CLI arguments (a leading '-' would read as an option)
-POSITIONAL = {"fs_ls": ("path",), "logs": ("user",), "docker_logs": ("container",), "docker_project": ("project",),
+POSITIONAL = {"fs_ls": ("path",), "download_add": ("url", "dest"), "logs": ("user",),
+              "docker_logs": ("container",), "docker_project": ("project",),
               "api_read": ("api", "method"), "mail_queue_flush": ("ids",), "mail_queue_delete": ("ids",),
               "mail_quarantine": ("kind",), "mail_quarantine_release": ("kind", "uids"),
               "mail_quarantine_delete": ("kind", "uids"), "mail_reported": ("kind",),

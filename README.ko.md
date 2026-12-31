@@ -236,7 +236,7 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 
 ### MCP 서버 (`nas mcp`)
 
-`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 71개의 도구를 노출합니다. 각 도구에는 읽기 전용인지 쓰기인지가 표시되어 있어, 클라이언트가 변경을 일으키는 도구를 호출하기 전에 확인할 수 있습니다:
+`nas mcp`는 stdio를 통해 Model Context Protocol 서버(JSON-RPC 2.0; 프로토콜 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)를 실행하며 73개의 도구를 노출합니다. 각 도구에는 읽기 전용인지 쓰기인지가 표시되어 있어, 클라이언트가 변경을 일으키는 도구를 호출하기 전에 확인할 수 있습니다:
 
 | 영역 | 읽기 | 변경 |
 |---|---|---|
@@ -245,6 +245,7 @@ JSON: [`schemas/incident-rescue.schema.json`](schemas/incident-rescue.schema.jso
 | 인시던트 및 알림 | `alert`, `incident_audit` | `incident_fix` |
 | 컨테이너(Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
 | 파일과 공유 폴더(File Station) | `fs_ls`, `share_list` | `fs_get` (NAS가 아니라 이 컴퓨터에 파일 하나를 기록), `fs_put`, `share_create` |
+| 다운로드 스테이션 | `download_list` | `download_add` |
 | 인증서 | `cert_list` | `cert_import`, `cert_assign`, `cert_delete` |
 | 방화벽과 보안 설정 | `firewall_list`, `security_show` | - |
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |

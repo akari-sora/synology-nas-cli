@@ -9,7 +9,7 @@ import re
 import sys
 import traceback
 
-from . import (__version__, alert, cert, commands, config, discover, docker, fs, incident, mail, manage, onboard,
+from . import (__version__, alert, cert, commands, config, discover, docker, download, fs, incident, mail, manage, onboard,
                rootexec, security, selfmon, share, storage, tasks, upgrade)
 from .backends import NasError, PasswordBackend, open_session
 from .errors import set_no_input
@@ -49,6 +49,8 @@ COMMANDS = {
     "fs": (fs.fs, "File Station: ls [PATH] | mkdir PATH | get PATH [LOCAL | -o FILE] [--secret] | get -r NAS_DIR "
                   "LOCAL_DIR | put LOCAL_FILE DEST_DIR | put -r LOCAL_DIR DEST_DIR [--jobs N] [--verify md5|size] "
                   "[--check-skipped] [--dry-run] | verify -r LOCAL_DIR DEST_DIR [--manifest FILE] | rm PATH --yes"),
+    "download": (download.download, "Download Station: list tasks | add one public HTTP(S) URL --dest /SHARE/folder "
+                                    "(plan; --yes creates, then checks the task list)"),
     "share": (share.share, "shared folders: list (volume, access, recycle bin, data checksum, encryption, free "
                            "space) | create NAME [--desc TEXT] [--vol /volumeN] [--recycle-bin] [--no-checksum] (plan; "
                            "--yes applies, then read back)"),
@@ -427,6 +429,11 @@ def build_parser() -> argparse.ArgumentParser:
                             help="verify -r: also write the manifest (path, size, MD5, links) to this local file")
             sp.add_argument("--dry-run", action="store_true",
                             help="put, get -r: list what would be sent or fetched; change nothing")
+        if name == "download":
+            sp.add_argument("action", nargs="?", choices=["list", "add"], default="list")
+            sp.add_argument("url", nargs="?", help="add: one public HTTP(S) URL without credentials or query")
+            sp.add_argument("--dest", metavar="/SHARE/folder", help="add: NAS shared folder to save the file")
+            sp.add_argument("--dry-run", action="store_true", help="add: show the plan without creating a task")
         if name == "share":
             sp.add_argument("action", nargs="?", choices=["list", "create"], default="list")
             sp.add_argument("name", nargs="?", metavar="NAME",

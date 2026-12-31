@@ -109,7 +109,7 @@ tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
 assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health", "storage", "beep_status", "net",
                       "services",
                       "logs", "alert", "incident_audit", "incident_fix", "pkg_list", "volume_list", "tailscale_status",
-                      "time", "task_list", "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls",
+                      "time", "task_list", "docker_ps", "docker_images", "docker_projects", "docker_project", "docker_logs", "fs_ls", "download_list", "download_add",
                       "mail_status", "mail_queue", "mail_queue_flush", "mail_queue_delete", "mail_log", "mail_quarantine",
                       "mail_quarantine_release", "mail_quarantine_delete", "mail_reported", "mail_domains", "mail_users",
                       "mail_aliases", "mail_license", "mail_diagnose", "mail_security", "mail_antispam_update",
@@ -120,7 +120,7 @@ assert set(tools) == {"setup", "doctor", "discover", "whoami", "status", "health
                       "mail_verify", "mail_verify_set", "fs_put", "share_list", "share_create",
                       "cert_list", "cert_import", "cert_assign", "cert_delete", "firewall_list", "security_show",
                       "api_read"}, set(tools)
-assert len(tools) == 71
+assert len(tools) == 73
 MAIL_WRITES = {"mail_queue_flush", "mail_queue_delete", "mail_quarantine_release", "mail_quarantine_delete",
                "mail_antispam_update", "mail_setup", "mail_domain_add", "mail_domain_primary", "mail_domain_delete",
                "mail_hostname", "mail_dkim_set", "mail_antispam_set", "mail_antivirus_set", "mail_postscreen_set",

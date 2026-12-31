@@ -228,7 +228,7 @@ Orden: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 
 ### Servidor MCP (`nas mcp`)
 
-`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 71 herramientas. Cada herramienta está marcada como de solo lectura o de escritura, de modo que un cliente puede preguntar antes de llamar a una que cambia algo:
+`nas mcp` ejecuta un servidor del protocolo Model Context Protocol sobre stdio (JSON-RPC 2.0; versiones de protocolo `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) que expone 73 herramientas. Cada herramienta está marcada como de solo lectura o de escritura, de modo que un cliente puede preguntar antes de llamar a una que cambia algo:
 
 | Área | Lectura | Cambia algo |
 |---|---|---|
@@ -237,6 +237,7 @@ Orden: `snapshot_worm` -> `snapshots` -> `packages` -> `smb_min_protocol` -> `qu
 | Incidente y alertas | `alert`, `incident_audit` | `incident_fix` |
 | Contenedores (Container Manager) | `docker_ps`, `docker_images`, `docker_projects`, `docker_project`, `docker_logs` | `docker_project_update` |
 | Archivos y carpetas compartidas (File Station) | `fs_ls`, `share_list` | `fs_get` (escribe un archivo en este equipo, nunca en el NAS), `fs_put`, `share_create` |
+| Download Station | `download_list` | `download_add` |
 | Certificados | `cert_list` | `cert_import`, `cert_assign`, `cert_delete` |
 | Cortafuegos y ajustes de seguridad | `firewall_list`, `security_show` | - |
 | MailPlus Server | `mail_status`, `mail_queue`, `mail_log`, `mail_quarantine`, `mail_reported`, `mail_domains`, `mail_users`, `mail_aliases`, `mail_license`, `mail_diagnose`, `mail_security`, `mail_dkim`, `mail_dns`, `mail_verify`, `mail_blacklist_check` | `mail_queue_flush`, `mail_queue_delete`, `mail_quarantine_release`, `mail_quarantine_delete`, `mail_antispam_update`, `mail_setup`, `mail_domain_add`, `mail_domain_primary`, `mail_domain_delete`, `mail_hostname`, `mail_dkim_set`, `mail_antispam_set`, `mail_antivirus_set`, `mail_postscreen_set`, `mail_verify_set`, `mail_license_activate`, `mail_license_deactivate`, `mail_send_test` |

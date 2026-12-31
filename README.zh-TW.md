@@ -228,7 +228,7 @@ JSON 結構定義：[`schemas/incident-rescue.schema.json`](schemas/incident-res
 
 ### MCP 伺服器（`nas mcp`）
 
-`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 71 項工具。每項工具都標註為唯讀或寫入，用戶端可以在呼叫會變更內容的工具前先詢問：
+`nas mcp` 會在 stdio 上執行 Model Context Protocol 伺服器（JSON-RPC 2.0；協定版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），提供 73 項工具。每項工具都標註為唯讀或寫入，用戶端可以在呼叫會變更內容的工具前先詢問：
 
 | 範圍 | 讀取 | 會變更內容 |
 |---|---|---|
@@ -237,6 +237,7 @@ JSON 結構定義：[`schemas/incident-rescue.schema.json`](schemas/incident-res
 | 資安事件與警報 | `alert`、`incident_audit` | `incident_fix` |
 | 容器（Container Manager） | `docker_ps`、`docker_images`、`docker_projects`、`docker_project`、`docker_logs` | `docker_project_update` |
 | 檔案與共用資料夾（File Station） | `fs_ls`、`share_list` | `fs_get`（在這台電腦寫入一個檔案，不會寫入 NAS）、`fs_put`、`share_create` |
+| 下載站 | `download_list` | `download_add` |
 | 憑證 | `cert_list` | `cert_import`、`cert_assign`、`cert_delete` |
 | 防火牆與安全性設定 | `firewall_list`、`security_show` | - |
 | MailPlus Server | `mail_status`、`mail_queue`、`mail_log`、`mail_quarantine`、`mail_reported`、`mail_domains`、`mail_users`、`mail_aliases`、`mail_license`、`mail_diagnose`、`mail_security`、`mail_dkim`、`mail_dns`、`mail_verify`、`mail_blacklist_check` | `mail_queue_flush`、`mail_queue_delete`、`mail_quarantine_release`、`mail_quarantine_delete`、`mail_antispam_update`、`mail_setup`、`mail_domain_add`、`mail_domain_primary`、`mail_domain_delete`、`mail_hostname`、`mail_dkim_set`、`mail_antispam_set`、`mail_antivirus_set`、`mail_postscreen_set`、`mail_verify_set`、`mail_license_activate`、`mail_license_deactivate`、`mail_send_test` |
